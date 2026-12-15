@@ -90,9 +90,9 @@ class AidaBank:
         return ent.get("text") or "", k
 
 
-def get_bank() -> AidaBank:
+def get_bank(*, reload: bool = False) -> AidaBank:
     global _bank
     with _lock:
-        if _bank is None:
+        if _bank is None or reload:
             _bank = AidaBank()
         return _bank

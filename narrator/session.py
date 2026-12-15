@@ -595,7 +595,12 @@ class NarratorSession:
         if not text or not v["ok"]:
             return self.step_after_callback()
         ln = self.script.lines[self.pos]
-        evs = [self.engine.speak(text, line=self.pos, seg=ln.seg, who="host")]
+        # 「（間）」で分割：後半は定型なので常に事前クリップ、前半は listener の語を含むのでヒットすれば使う
+        evs = []
+        for k, part in enumerate(p for p in text.split("（間）") if p.strip()):
+            if k:
+                evs.append(self.engine.emit("pause", 0.6))
+            evs.append(self.engine.speak(part.strip(), line=self.pos, seg=ln.seg, who="host", callback=True))
         self.log.append({"type": "callback", "word": item["word"]})
         self.callback_text = text
         return self._pack("callback", evs, text, extra={"callback": {"word": item["word"], "segment": item["segment"]}})

@@ -179,18 +179,39 @@ class ApiAidaTests(unittest.TestCase):
         self.assertEqual(st["settings"]["default_reply_mode"], "prepared")
 
 
+class CallbackSplitTests(unittest.TestCase):
+    def test_callback_splits_at_pause_and_second_half_has_audio(self):
+        path = ROOT / "scripts" / "sample_narrator.md"
+        s = NarratorSession(load_script(path), backend=LocalFileBackend(), reply_mode="prepared")
+        s.opening()
+        while s.pos < 8:
+            s.step()
+        s.interrupt("そういえば、昨日見た映画が最高でした", hold=False)
+        # 締めまで進めて callback
+        while True:
+            r = s.step()
+            if r.get("kind") == "callback" or r.get("done"):
+                break
+        self.assertEqual(r.get("kind"), "callback")
+        speech = [e for e in r["events"] if e.get("kind") == "speech"]
+        pauses = [e for e in r["events"] if e.get("kind") == "pause"]
+        self.assertGreaterEqual(len(speech), 2)
+        self.assertGreaterEqual(len(pauses), 1)
+        # 後半は定型クリップ
+        self.assertTrue(speech[-1].get("audio"), speech[-1].get("text"))
+        self.assertIn(speech[-1].get("audio_key"), ("4bbf8f284825cc86", "b77d3eb10d90d7d0"))
+
+
 class MissingManifestReport(unittest.TestCase):
     """E2E で話す文のうちマニフェストに無いものを列挙（レポート用）。"""
 
-    def _spoken_texts(self, script_name):
-        if script_name.endswith(".json"):
-            script = load_json_script(ROOT / "scripts_json" / script_name)
-        else:
-            script = load_script(ROOT / "scripts" / script_name)
-        s = NarratorSession(script, backend=LocalFileBackend(), reply_mode="prepared")
-        s.opening()
+    GREETING_COMBOS = [
+        # opening_style, say_name → intro via app.intro_for
+        ("A", True), ("A", False), ("B", True), ("B", False), ("C", True), ("C", False),
+    ]
+
+    def _collect(self, s):
         texts = []
-        # opening events
         for ev in s.engine.events:
             if ev.get("kind") == "speech" and ev.get("text"):
                 texts.append(ev["text"])
@@ -202,36 +223,72 @@ class MissingManifestReport(unittest.TestCase):
             if r.get("done"):
                 break
             if r.get("awaiting_listener") or r.get("pickup"):
-                # silence + interrupt prepared reply + resume bridge
                 sil = s.silence_line()
                 for ev in sil.get("events") or []:
                     if ev.get("kind") == "speech" and ev.get("text"):
                         texts.append(ev["text"])
-                ir = s.interrupt("そうですね", hold=False)
-                for ev in ir.get("events") or []:
-                    if ev.get("kind") == "speech" and ev.get("text"):
-                        texts.append(ev["text"])
+                # 定型ワード＋脱線（コールバック用に預ける）
+                for utt in ("そうですね", "こんにちは", "そういえば、昨日見た映画が最高でした"):
+                    if s.held:
+                        s.resume()
+                    ir = s.interrupt(utt, hold=False)
+                    for ev in ir.get("events") or []:
+                        if ev.get("kind") == "speech" and ev.get("text"):
+                            texts.append(ev["text"])
+                    break  # 1回預けて続きへ
         return texts
 
+    def _spoken_texts(self, script_name, opening_style="A", say_name=True):
+        import app as appmod
+        if script_name.endswith(".json"):
+            script = load_json_script(ROOT / "scripts_json" / script_name)
+        else:
+            script = load_script(ROOT / "scripts" / script_name)
+        before, after = appmod.intro_for(opening_style, say_name)
+        s = NarratorSession(script, backend=LocalFileBackend(), reply_mode="prepared",
+                            intro_lines=before, intro_after_first=after)
+        s.opening()
+        return self._collect(s)
+
     def test_report_missing(self):
-        bank = get_bank()
+        bank = get_bank(reload=True)
         missing = {}
         for name in ("sample_narrator.md", "future-song-now-01.json"):
-            try:
-                texts = self._spoken_texts(name)
-            except Exception as e:
-                self.fail(f"{name}: {e}")
+            all_texts = []
+            for style, name_on in self.GREETING_COMBOS:
+                try:
+                    all_texts.extend(self._spoken_texts(name, style, name_on))
+                except Exception as e:
+                    self.fail(f"{name} opening={style} name={name_on}: {e}")
+            # unique preserve order
+            seen, texts = set(), []
+            for t in all_texts:
+                if t not in seen:
+                    seen.add(t)
+                    texts.append(t)
             miss = []
             for t in texts:
-                url, _, k = bank.lookup(t)
+                url, _, _k = bank.lookup(t)
                 if not url:
                     miss.append(t)
             missing[name] = miss
             print(f"\n=== missing aida clips for {name} ({len(miss)}/{len(texts)}) ===")
             for t in miss:
                 print("-", t)
-        # テスト自体は失敗させない（レポート用）。ただし bank は生きていること
         self.assertTrue(bank.available)
+        # 前回報告の6本＋コールバック後半は必ずヒット
+        must = [
+            "では、階段を一段踏み外した、あの0.5秒の話へ。",
+            "ここで切り替えて、次は締めの話。",
+            "では、「将来」になっていたの話へ。",
+            "ここで切り替えて、次は今はどんな歌を聞けばいいのかの話。",
+            "では、締めの話へ。",
+            "今日はもう時間なので、宿題にします。次の休憩時間に、続きを聞かせてください。",
+            "今日は拾いきれなかったので、次回の最初に置いておきますね。",
+        ]
+        for t in must:
+            url, _, _ = bank.lookup(t)
+            self.assertTrue(url, f"expected clip for: {t}")
 
 
 if __name__ == "__main__":
