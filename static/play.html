@@ -39,6 +39,21 @@
       </label>
       <p class="hint" id="setVoiceHint"></p>
       <p class="note" id="voiceCredit"></p>
+      <div id="browserVoiceOpts" class="browser-voice">
+        <label class="field">端末の日本語の声
+          <select id="setTtsVoice"></select>
+        </label>
+        <p class="hint">iPhone / iPad では「設定」→「アクセシビリティ」→「読み上げコンテンツ」→「声」→「日本語」から、拡張・高品質の声をダウンロードできます。</p>
+        <div class="notion-row">
+          <button type="button" id="ttsTry">試しに聴く</button>
+        </div>
+        <label class="field range">速さ
+          <span class="range-row"><input type="range" id="setRate" min="70" max="120" step="1"> <span id="rateVal"></span></span>
+        </label>
+        <label class="field range">高さ
+          <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
+        </label>
+      </div>
     </section>
 
     <section class="set-group" aria-labelledby="g-open">

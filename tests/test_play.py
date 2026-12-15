@@ -430,16 +430,19 @@ class Frontend(unittest.TestCase):
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"',
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setAutoMic"',
                   'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
-                  'id="setShowCues"', 'id="vol"', "ヘッドホン"):
+                  'id="setShowCues"', 'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
+                  'id="setRate"', 'id="setPitch"', "ヘッドホン"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)
         self.assertIn("効果音・BGMの合図を表示", html)
+        self.assertIn("読み上げコンテンツ", html)
         # 音量はフッターではなく設定内
         self.assertNotIn('class="vol"', html)
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition", "Mixer.duck()", "isEcho", "Voice.stop()"):
+        for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition",
+                  "Mixer.duck()", "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences"):
             self.assertIn(k, js)
         self.assertIn('unapproved: "1"', js)          # テスト用に「確認待ちも出す」が既定
         self.assertIn('profile: "dandy"', js)

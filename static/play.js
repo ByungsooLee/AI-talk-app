@@ -39,7 +39,7 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0", ttsv: "", rate: "92", pitch: "85" };
   const cfg = (k) => LS(k, DEF[k]);
   const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
   const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
@@ -79,8 +79,12 @@
     $("setShowCues").checked = cfg("showcues") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
     $("setWindow").value = cfg("window"); $("setTurns").value = cfg("turns");
+    $("setRate").value = cfg("rate"); $("rateVal").textContent = (cfg("rate") / 100).toFixed(2);
+    $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (cfg("pitch") / 100).toFixed(2);
     $("voiceCredit").textContent = vo.credit || "";
     applyShowCues();
+    syncBrowserVoiceOpts();
+    Voice.refreshTtsVoices();
     syncHint("setProfile", "setProfileHint");
     syncHint("setVoice", "setVoiceHint");
     syncHint("setOpening", "setOpeningHint");
@@ -90,15 +94,26 @@
       setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
       setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
       setLS("showcues", $("setShowCues").checked ? 1 : 0);
-      $("sensVal").textContent = $("setSens").value; voiceBadge(); applyShowCues();
+      setLS("ttsv", $("setTtsVoice").value); setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
+      $("sensVal").textContent = $("setSens").value;
+      $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
+      $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
+      voiceBadge(); applyShowCues(); syncBrowserVoiceOpts();
       syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
       syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
+    $("setRate").addEventListener("input", save);
+    $("setPitch").addEventListener("input", save);
     $("setUnapproved").addEventListener("change", () => { save(); loadScripts(); });
     $("setAutoMic").addEventListener("change", () => { if (S.running) { if ($("setAutoMic").checked) Mic.start(); else Mic.stopAuto(); } });
+    $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
     voiceBadge();
+  }
+  function syncBrowserVoiceOpts() {
+    const browser = ($("setVoice").value || "browser") === "browser";
+    $("browserVoiceOpts").classList.toggle("hidden", !browser);
   }
   function voiceBadge() { const o = $("setVoice").selectedOptions[0]; $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—"); }
   $("gear").onclick = () => {
@@ -109,8 +124,9 @@
 
   // ---------------- 声 ----------------
   const Voice = (() => {
-    let src = null, utter = null, resolveCur = null, gainNode = null;
-    const cache = new Map();          // text -> Promise<AudioBuffer|null>
+    let src = null, utter = null, resolveCur = null, gainNode = null, cancelled = false;
+    const utterKeep = [];              // GC 防止（Safari）
+    const cache = new Map();
     const sayText = (t) => t.replace(/teatender/gi, "ティーテンダー").replace(/（間）/g, "、").replace(/\[[^\]]*\]/g, "").trim();
     function provider() { return $("setVoice").value || "browser"; }
     function fetchBuf(voice, text) {
@@ -132,55 +148,236 @@
       const v = provider(); if (v === "browser") return;
       for (const t of texts || []) { const s = sayText(t); if (s) fetchBuf(v === "algieba" ? "algieba" : v, s); }
     }
-    function fallbackVoice() {      // Algieba の作り置きが無い行・エンジン停止時の予備
+    function fallbackVoice() {
       const vo = S.status && S.status.voices; return vo && vo.aivis ? "aivis_fumifumi" : "browser";
     }
-    function jaVoice() { const vs = (window.speechSynthesis && speechSynthesis.getVoices()) || []; return vs.find((v) => /ja/i.test(v.lang) && /Google/.test(v.name)) || vs.find((v) => /ja/i.test(v.lang)) || null; }
-    function speakBrowser(text) {
+
+    function jaVoices() {
+      if (!window.speechSynthesis) return [];
+      return (speechSynthesis.getVoices() || []).filter((v) => /ja/i.test(v.lang || ""));
+    }
+    function scoreVoice(v) {
+      const n = v.name || "";
+      let s = 0;
+      if (/Enhanced|Premium|拡張|高品質|プレミアム/i.test(n)) s += 100;
+      if (/Otoya|Hattori|男|Male/i.test(n)) s += 50;
+      else if (/Kyoko|O-ren|Oren|Siri|女|Female/i.test(n)) s += 10;
+      if (/Compact|圧縮/i.test(n)) s -= 30;
+      return s;
+    }
+    function pickJaVoice() {
+      const vs = jaVoices();
+      if (!vs.length) return null;
+      const pref = cfg("ttsv");
+      if (pref) { const hit = vs.find((v) => v.name === pref); if (hit) return hit; }
+      return vs.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || null;
+    }
+    function waitVoices(timeoutMs) {
+      const ready = jaVoices();
+      if (ready.length) return Promise.resolve(ready);
+      if (!window.speechSynthesis) return Promise.resolve([]);
       return new Promise((resolve) => {
-        if (!window.speechSynthesis) { setTimeout(() => resolve("done"), Math.min(8000, text.length * 120)); return; }
-        try { speechSynthesis.cancel(); } catch (_) {}
-        const u = new SpeechSynthesisUtterance(text); u.lang = "ja-JP"; const v = jaVoice(); if (v) u.voice = v; u.rate = 1.0; u.pitch = 0.85;
-        utter = u; resolveCur = resolve;
-        const guard = setTimeout(() => { if (resolveCur === resolve) { resolveCur = null; resolve("done"); } }, 4000 + text.length * 250);
-        u.onend = u.onerror = () => { clearTimeout(guard); if (resolveCur === resolve) { resolveCur = null; utter = null; resolve("done"); } };
-        speechSynthesis.speak(u);
+        let done = false;
+        const finish = () => { if (done) return; done = true; try { speechSynthesis.removeEventListener("voiceschanged", onCh); } catch (_) {} resolve(jaVoices()); };
+        const onCh = () => finish();
+        try { speechSynthesis.addEventListener("voiceschanged", onCh); } catch (_) {}
+        setTimeout(finish, timeoutMs || 1500);
       });
     }
-    async function speakBuffer(buf) {
+    function refreshTtsVoices() {
+      const sel = $("setTtsVoice"); if (!sel) return;
+      const prev = cfg("ttsv") || sel.value;
+      const fill = (vs) => {
+        sel.innerHTML = "";
+        const auto = document.createElement("option"); auto.value = ""; auto.textContent = "自動（高品質・男性を優先）"; sel.appendChild(auto);
+        const sorted = vs.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a));
+        for (const v of sorted) {
+          const o = document.createElement("option");
+          o.value = v.name;
+          const enh = /Enhanced|Premium|拡張|高品質|プレミアム/i.test(v.name);
+          o.textContent = v.name + (enh ? " ★" : "");
+          sel.appendChild(o);
+        }
+        if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+        else sel.value = "";
+      };
+      fill(jaVoices());
+      waitVoices(2000).then(fill);
+    }
+    function splitSentences(text) {
+      const raw = []; let buf = "";
+      for (const ch of text) {
+        buf += ch;
+        if (/[。！？!?]/.test(ch)) { const t = buf.trim(); if (t) raw.push(t); buf = ""; }
+      }
+      if (buf.trim()) raw.push(buf.trim());
+      const out = [];
+      for (const p of raw.length ? raw : [text]) {
+        if (p.length <= 55) { out.push(p); continue; }
+        let i = 0;
+        while (i < p.length) {
+          let end = Math.min(i + 48, p.length);
+          if (end < p.length) {
+            const win = p.slice(i, Math.min(i + 64, p.length));
+            const br = win.search(/[、，,\s]/);
+            if (br >= 16) end = i + br + 1;
+          }
+          const piece = p.slice(i, end).trim();
+          if (piece) out.push(piece);
+          i = end;
+        }
+      }
+      return out.filter(Boolean);
+    }
+    function unlock() {
+      // ユーザー操作の同期中に呼ぶ（iOS Safari の読み上げ解禁）
+      if (!window.speechSynthesis) return;
+      try {
+        const syn = speechSynthesis;
+        try { syn.cancel(); } catch (_) {}
+        const u = new SpeechSynthesisUtterance(" ");
+        u.volume = 0.01; u.rate = 1.2; u.lang = "ja-JP";
+        utterKeep.push(u);
+        syn.speak(u);
+        try { if (syn.paused) syn.resume(); } catch (_) {}
+      } catch (_) {}
+      waitVoices(800);
+    }
+    function ratePitch() {
+      return {
+        rate: Math.max(0.6, Math.min(1.3, (+cfg("rate") || 92) / 100)),
+        pitch: Math.max(0.6, Math.min(1.4, (+cfg("pitch") || 85) / 100)),
+      };
+    }
+    function pacedFallback(text, onStart) {
+      return new Promise((resolve) => {
+        if (onStart) onStart();
+        const ms = Math.min(9000, Math.max(900, text.length * 95));
+        const t = setTimeout(() => { if (resolveCur) { resolveCur = null; resolve("done"); } }, ms);
+        resolveCur = (status) => { clearTimeout(t); resolve(status || "cut"); };
+      });
+    }
+    function speakChunk(text, onStart) {
+      return new Promise((resolve) => {
+        if (cancelled) return resolve("cut");
+        if (!window.speechSynthesis) return pacedFallback(text, onStart).then(resolve);
+
+        const syn = speechSynthesis;
+        try { if (syn.paused) syn.resume(); } catch (_) {}
+
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = "ja-JP";
+        const v = pickJaVoice(); if (v) { u.voice = v; u.lang = v.lang || "ja-JP"; }
+        const rp = ratePitch(); u.rate = rp.rate; u.pitch = rp.pitch;
+        utter = u; utterKeep.push(u); if (utterKeep.length > 24) utterKeep.shift();
+
+        let started = false, finished = false;
+        const safetyMs = Math.max(2800, 700 + text.length * 160);
+        const watch = setInterval(() => { try { if (syn.speaking && syn.paused) syn.resume(); } catch (_) {} }, 200);
+        const guard = setTimeout(() => {
+          if (finished) return;
+          try { if (syn.speaking && syn.paused) syn.resume(); } catch (_) {}
+          setTimeout(() => {
+            if (finished) return;
+            if (!started && onStart) { started = true; onStart(); }
+            // 読み上げが止まった／始まらない → キャプションだけ進めて続行
+            finish(cancelled ? "cut" : "done");
+          }, 600);
+        }, safetyMs);
+
+        const finish = (status) => {
+          if (finished) return;
+          finished = true;
+          clearTimeout(guard); clearInterval(watch);
+          if (resolveCur) { resolveCur = null; resolve(status); }
+        };
+        resolveCur = (forced) => finish(forced || "cut");
+
+        u.onstart = () => { if (!started) { started = true; if (onStart) onStart(); } };
+        u.onend = () => finish(cancelled ? "cut" : "done");
+        u.onerror = () => {
+          if (!started) {
+            started = true;
+            if (onStart) onStart();
+            const ms = Math.min(5000, Math.max(700, text.length * 85));
+            setTimeout(() => finish(cancelled ? "cut" : "done"), ms);
+            return;
+          }
+          finish(cancelled ? "cut" : "done");
+        };
+        try {
+          syn.speak(u);
+          setTimeout(() => { try { if (syn.paused) syn.resume(); } catch (_) {} }, 40);
+        } catch (_) {
+          pacedFallback(text, onStart).then((st) => finish(st));
+        }
+      });
+    }
+    async function speakBrowser(text, onCaption) {
+      cancelled = false;
+      const chunks = splitSentences(text);
+      let shown = false;
+      const show = () => { if (!shown) { shown = true; if (onCaption) onCaption(); } };
+      if (!chunks.length) { show(); return "done"; }
+      await waitVoices(1200);
+      for (let i = 0; i < chunks.length; i++) {
+        if (cancelled || S.cutPending) return "cut";
+        const r = await speakChunk(chunks[i], i === 0 ? show : null);
+        if (r === "cut") return "cut";
+      }
+      if (!shown) show();
+      return "done";
+    }
+    async function speakBuffer(buf, onCaption) {
       const ctx = Mixer.ensure(); if (ctx.state === "suspended") await ctx.resume();
       if (!gainNode) { gainNode = ctx.createGain(); gainNode.gain.value = 1.0; gainNode.connect(Mixer.out); }
       return new Promise((resolve) => {
+        if (cancelled) return resolve("cut");
         const s = ctx.createBufferSource(); s.buffer = buf; s.connect(gainNode);
-        src = s; resolveCur = resolve;
-        s.onended = () => { if (resolveCur === resolve) { resolveCur = null; src = null; resolve("done"); } };
-        s.start();
+        src = s;
+        resolveCur = (forced) => { try { s.stop(); } catch (_) {} src = null; resolve(forced || "cut"); };
+        s.onended = () => { if (resolveCur) { resolveCur = null; src = null; resolve(cancelled ? "cut" : "done"); } };
+        if (onCaption) onCaption();
+        try { s.start(); } catch (_) { if (onCaption) onCaption(); resolve("done"); }
       });
     }
-    async function speak(text) {
+    async function speak(text, opts) {
       const say = sayText(text); if (!say) return "done";
-      S.curSpeech = text; $("nowText").textContent = text; $("now").classList.remove("cut");
+      let how = provider();
+      const onCaption = () => {
+        S.curSpeech = text;
+        $("nowText").textContent = text;
+        $("now").classList.remove("cut");
+        log("speak", { text, voice: how });
+        if (opts && opts.onLog) opts.onLog();
+      };
       Mixer.narration("voice", true);
-      let how = provider(), r = "done";
+      let r = "done";
       try {
         if (how !== "browser") {
           let buf = await fetchBuf(how === "algieba" ? "algieba" : how, say);
           if (!buf && how === "algieba") { how = fallbackVoice(); buf = how === "browser" ? null : await fetchBuf(how, say); }
           if (S.cutPending) return "cut";
-          if (buf) { log("speak", { text, voice: how }); r = await speakBuffer(buf); }
-          else { log("speak", { text, voice: "browser(予備)" }); r = await speakBrowser(say); }
-        } else { log("speak", { text, voice: "browser" }); r = await speakBrowser(say); }
-      } finally { Mixer.narration("voice", false); S.curSpeech = ""; }
+          if (buf) { r = await speakBuffer(buf, onCaption); }
+          else { how = how === "browser" ? how : "browser(予備)"; r = await speakBrowser(say, onCaption); }
+        } else { r = await speakBrowser(say, onCaption); }
+      } finally { Mixer.narration("voice", false); }
       return r;
     }
     function stop() {
+      cancelled = true;
       if (src) { try { src.stop(); } catch (_) {} src = null; }
       if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
       if (resolveCur) { const r = resolveCur; resolveCur = null; r("cut"); }
       Mixer.narration("voice", false);
     }
+    function tryListen() {
+      const sample = "こんばんは。teatender です。少しだけお付き合いください。";
+      cancelled = false;
+      speakBrowser(sample, () => { $("nowText").textContent = sample; });
+    }
     const speaking = () => !!resolveCur;
-    return { speak, stop, prefetch, speaking, sayText };
+    return { speak, stop, prefetch, speaking, sayText, unlock, refreshTtsVoices, tryListen, waitVoices, pickJaVoice, splitSentences };
   })();
 
   // ---------------- マイク（音量VAD）と音声認識 ----------------
@@ -310,9 +507,12 @@
       const ev = evs[i];
       if (S.cutPending) { chip(body, "cut", "✂ ここで割り込み"); return { cut: true, rest: evs.slice(i), r, d, body }; }
       if (ev.kind === "speech") {
-        const sp = document.createElement("span"); sp.textContent = ev.text + " "; body.appendChild(sp);
+        const sp = document.createElement("span");
         setState("speaking");
-        const res = await Voice.speak(ev.text);
+        // キャプション／ログは読み上げ開始（onstart）まで出さない
+        const res = await Voice.speak(ev.text, {
+          onLog: () => { sp.textContent = ev.text + " "; if (!sp.parentNode) body.appendChild(sp); },
+        });
         if (res === "cut") { chip(body, "cut", "✂ ここで割り込み"); return { cut: true, rest: evs.slice(i), r, d, body }; }
       } else if (ev.kind === "pause") { await sleep(Math.min(900, (ev.dur || 0.6) * 700)); }
       else if (ev.kind === "sfx") {
@@ -407,7 +607,9 @@
   }
 
   async function start() {
+    // unlock は click ハンドラ側で同期実行済み
     Mixer.ensure();
+    try { if (Mixer.ensure().state === "suspended") await Mixer.ensure().resume(); } catch (_) {}
     const body = {
       engine: "narrator", script: $("script").value, llm: $("llm").value,
       scene_profile: $("setProfile").value, opening_style: $("setOpening").value, say_name: $("setName").checked,
@@ -415,6 +617,7 @@
     };
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
+      await Voice.waitVoices(800);
       const r = await api("/api/start", body);
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cut = null; S.cutPending = false;
       setAI(r.ai); log("start", { settings: r.settings });
@@ -438,7 +641,11 @@
   }
 
   // ---------------- ボタン ----------------
-  $("startBtn").onclick = start;
+  $("startBtn").onclick = () => {
+    // iOS Safari: ユーザー操作の同期スタック内で speechSynthesis を解禁する
+    Voice.unlock();
+    start();
+  };
   $("newBtn").onclick = reset;
   $("talkBtn").onclick = () => { if (S.state === "listening") Mic.pushEnd(); else Mic.pushStart(); };
   const sendText = () => { const t = $("text").value.trim(); if (!t) return; $("text").value = ""; onUserText(t, "text"); };
@@ -506,5 +713,5 @@
     return loadScripts().then(() => pollNotion(8));
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
 
-  window.__tt = { S, Voice, Mic, Mixer, onUserText, onSpeechStart, events: () => S.events, state: () => S.state };
+  window.__tt = { S, Voice, Mic, Mixer, onUserText, onSpeechStart, events: () => S.events, state: () => S.state, unlock: () => Voice.unlock() };
 })();
