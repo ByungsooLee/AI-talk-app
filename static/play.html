@@ -103,12 +103,19 @@
       <summary>詳細</summary>
       <div class="details-body">
         <label class="chk"><input type="checkbox" id="setShowCues"> 効果音・BGMの合図を表示</label>
+        <label class="chk"><input type="checkbox" id="setSpeechDebug"> 読み上げのデバッグログを表示</label>
+        <div id="speechDebugBox" class="speech-debug hidden">
+          <pre id="speechDebugLog" class="speech-debug-log" aria-live="polite"></pre>
+          <button type="button" id="speechDebugCopy">コピー</button>
+          <button type="button" id="speechDebugClear" class="stop">消去</button>
+        </div>
         <p class="meta-line"><span id="aiBadge">AI: —</span></p>
         <p class="meta-line"><span id="voiceBadge">声: —</span></p>
         <p class="meta-line" id="nowPlaying"></p>
         <p class="hint">判定や効果音の内訳は、会話ログの「裏方」から開けます。</p>
       </div>
     </details>
+    <p id="speechFailNote" class="err speech-fail hidden" role="status"></p>
   </aside>
 
   <section id="setup" class="hero">

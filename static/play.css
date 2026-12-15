@@ -204,6 +204,21 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 }
 .hint, .note { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
 .browser-voice { display: flex; flex-direction: column; gap: 10px; margin-top: 4px; }
+.speech-debug { display: flex; flex-direction: column; gap: 8px; }
+.speech-debug-log {
+  margin: 0;
+  max-height: 160px;
+  overflow: auto;
+  font-size: 11px;
+  line-height: 1.4;
+  background: #1e1a16;
+  color: #f2e8d8;
+  border-radius: 10px;
+  padding: 8px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.speech-fail { margin: 8px 0 0; font-size: 13px; }
 .notion-row {
   display: flex;
   flex-wrap: wrap;

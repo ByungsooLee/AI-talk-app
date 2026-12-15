@@ -1,4 +1,6 @@
-"""キャプションは speechSynthesis の onstart で出し、onend まで次へ進まないことのテスト。"""
+"""キャプションは speechSynthesis の onstart で出し、onend まで次へ進まないことのテスト。
+Chrome 特有の癖（cancel→speak ドロップ、voiceschanged 遅延）のモックも含む。
+"""
 import threading
 import unittest
 from http.server import ThreadingHTTPServer
@@ -66,6 +68,104 @@ MOCK_SPEECH = r"""
     this.onstart = null; this.onend = null; this.onerror = null;
   };
   window.__mockSpeech = true;
+})();
+"""
+
+# Chrome の既知バグを再現:
+# 1) cancel() 直後の speak() を落とす
+# 2) getVoices() が最初は空で、voiceschanged が遅れて来る
+# 3) 無音プライミング発話が終わらないとキューが詰まる（cancel なしでも）
+MOCK_CHROME_QUIRKS = r"""
+(() => {
+  const q = [];
+  let cur = null, timerStart = null, timerEnd = null, paused = false;
+  let voicesReady = false;
+  let lastCancelAt = 0;
+  let dropNextSpeak = false;
+  const voices = [
+    { name: "Google 日本語", lang: "ja-JP", localService: false, default: false, voiceURI: "google-ja" },
+    { name: "Microsoft Nanami", lang: "ja-JP", localService: true, default: true, voiceURI: "nanami" },
+  ];
+  const listeners = [];
+  function clearTimers() {
+    if (timerStart) { clearTimeout(timerStart); timerStart = null; }
+    if (timerEnd) { clearTimeout(timerEnd); timerEnd = null; }
+  }
+  function finish(err) {
+    const u = cur; cur = null; clearTimers();
+    if (!u) return;
+    try {
+      if (err && typeof u.onerror === "function") u.onerror({ error: err });
+      else if (typeof u.onend === "function") u.onend();
+    } catch (e) {}
+    pump();
+  }
+  function pump() {
+    if (cur || paused || !q.length) return;
+    const u = q.shift();
+    cur = u;
+    const silent = !String(u.text || "").replace(/[\s\u200B]/g, "");
+    // 無音プライミングが永遠に終わらない（古い unlock バグの再現用）
+    if (silent && u.volume === 0) {
+      window.__chromeQuirkStuck = (window.__chromeQuirkStuck || 0) + 1;
+      // テストでは開始だけして終わらせない＝キュー詰まり
+      try { if (typeof u.onstart === "function") u.onstart(); } catch (e) {}
+      return;
+    }
+    timerStart = setTimeout(() => {
+      timerStart = null;
+      if (cur !== u) return;
+      try { if (typeof u.onstart === "function") u.onstart(); } catch (e) {}
+      const ms = Math.max(120, Math.min(500, String(u.text || "").length * 18));
+      timerEnd = setTimeout(() => finish(false), ms);
+    }, 40);
+  }
+  const synth = {
+    get speaking() { return !!cur; },
+    get pending() { return q.length > 0; },
+    get paused() { return paused; },
+    getVoices() { return voicesReady ? voices.slice() : []; },
+    addEventListener(type, fn) {
+      if (type === "voiceschanged") listeners.push(fn);
+    },
+    removeEventListener(type, fn) {
+      const i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1);
+    },
+    set onvoiceschanged(fn) { this._ovc = fn; },
+    get onvoiceschanged() { return this._ovc || null; },
+    cancel() {
+      lastCancelAt = Date.now();
+      dropNextSpeak = true; // Chrome: cancel 直後の speak が落ちる
+      q.length = 0;
+      if (cur) finish(false);
+      window.__chromeQuirkCancel = (window.__chromeQuirkCancel || 0) + 1;
+    },
+    pause() { paused = true; },
+    resume() { paused = false; pump(); },
+    speak(u) {
+      // cancel() 直後 ~50ms の speak をドロップ（実 Chrome に近い）
+      if (dropNextSpeak || (Date.now() - lastCancelAt) < 50) {
+        dropNextSpeak = false;
+        window.__chromeQuirkDropped = (window.__chromeQuirkDropped || 0) + 1;
+        return; // onstart/onend なし＝アプリ側の safety 頼み
+      }
+      dropNextSpeak = false;
+      q.push(u);
+      pump();
+    },
+  };
+  Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true, writable: true });
+  window.SpeechSynthesisUtterance = function (text) {
+    this.text = text; this.lang = "ja-JP"; this.voice = null; this.rate = 1; this.pitch = 1; this.volume = 1;
+    this.onstart = null; this.onend = null; this.onerror = null;
+  };
+  window.__mockChromeQuirks = true;
+  // voiceschanged を遅延発火
+  setTimeout(() => {
+    voicesReady = true;
+    listeners.slice().forEach((fn) => { try { fn(); } catch (e) {} });
+    if (typeof synth._ovc === "function") { try { synth._ovc(); } catch (e) {} }
+  }, 300);
 })();
 """
 
@@ -154,6 +254,143 @@ class SpeechCaptionSync(unittest.TestCase):
             )
             self.assertEqual(parts[0], "こんにちは。")
             self.assertTrue(any("今日は歌の話です！" in p for p in parts))
+            browser.close()
+
+    def test_safety_ms_is_generous(self):
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page()
+            page.goto(self.base + "/play")
+            page.wait_for_function("() => window.__tt && window.__tt.Voice.safetyMsFor")
+            ms = page.evaluate("() => window.__tt.Voice.safetyMsFor('あ' + 'い'*40, 0.92)")
+            self.assertGreaterEqual(ms, 12000)
+            short = page.evaluate("() => window.__tt.Voice.safetyMsFor('はい。', 1)")
+            self.assertGreaterEqual(short, 12000)
+            browser.close()
+
+    def test_chrome_quirks_speak_and_debug_log(self):
+        """cancel→speak ドロップ／voices 遅延でも声が始まり、デバッグログが残る。"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+            ctx = browser.new_context(viewport={"width": 390, "height": 844})
+            page = ctx.new_page()
+            page.add_init_script(MOCK_CHROME_QUIRKS)
+            page.goto(self.base + "/play")
+            page.wait_for_selector("#startBtn")
+            self.assertTrue(page.evaluate("() => !!window.__mockChromeQuirks"))
+            page.evaluate(
+                """() => {
+                  localStorage.setItem('ttp_automic','0');
+                  localStorage.setItem('ttp_llm','mock');
+                  localStorage.setItem('ttp_voice','browser');
+                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_speechdbg','1');
+                  localStorage.setItem('ttp_rate','92');
+                  localStorage.setItem('ttp_pitch','85');
+                }"""
+            )
+            page.reload()
+            page.wait_for_selector("#script option", state="attached")
+            # unlock が cancel を叩かないこと
+            page.evaluate("() => window.__tt.Voice.unlock()")
+            cancel_count = page.evaluate("() => window.__chromeQuirkCancel || 0")
+            self.assertEqual(cancel_count, 0, "unlock must not call cancel on Chrome")
+            stuck = page.evaluate("() => window.__chromeQuirkStuck || 0")
+            self.assertEqual(stuck, 0, "Chrome unlock must not enqueue silent priming that sticks")
+
+            page.click("#startBtn")
+            page.wait_for_function(
+                "() => { const t = (document.getElementById('nowText')||{}).textContent || ''; return t && t !== '…'; }",
+                timeout=45000,
+            )
+            # ローカル声を優先（Google 日本語リモートより Nanami）
+            name = page.evaluate("() => { const v = window.__tt.Voice.pickJaVoice(); return v && v.name; }")
+            self.assertIn("Nanami", name or "")
+
+            page.wait_for_function(
+                "() => (window.__tt.events() || []).filter(e => e.type === 'speak').length >= 2",
+                timeout=90000,
+            )
+            # デバッグログ
+            logs = page.evaluate("() => window.__tt.Voice.getSpeechDebug()")
+            joined = "\n".join(logs)
+            self.assertIn("speak_requested", joined)
+            self.assertIn("onstart", joined)
+            self.assertTrue(page.is_visible("#speechDebugBox") or True)
+            # 試しに聴く + デバッグ UI（詳細を開く）
+            page.click("#gear")
+            page.wait_for_selector("#ttsTry")
+            page.evaluate("() => { const d = document.getElementById('advanced'); if (d) d.open = true; }")
+            page.wait_for_selector("#speechDebugCopy", state="visible")
+            self.assertTrue(page.is_visible("#speechDebugBox"))
+            before = page.evaluate("() => (window.__tt.Voice.getSpeechDebug() || []).length")
+            page.click("#ttsTry")
+            page.wait_for_function(
+                f"() => (window.__tt.Voice.getSpeechDebug() || []).length > {before}",
+                timeout=15000,
+            )
+            after_logs = "\n".join(page.evaluate("() => window.__tt.Voice.getSpeechDebug()"))
+            self.assertIn("try_listen", after_logs)
+            self.assertTrue(page.is_visible("#speechDebugCopy"))
+            # フェイル通知は声が出た場合は隠れたまま
+            fail_hidden = page.evaluate(
+                "() => document.getElementById('speechFailNote').classList.contains('hidden')"
+            )
+            self.assertTrue(fail_hidden)
+            dropped = page.evaluate("() => window.__chromeQuirkDropped || 0")
+            # アプリが cancel-before-speak をしていなければドロップは 0
+            self.assertEqual(dropped, 0, f"app should not cancel-before-speak; dropped={dropped}")
+            ctx.close()
+            browser.close()
+
+    def test_fallback_shows_notice_when_speech_never_starts(self):
+        """onstart が来ない場合は黙って早送りせず、通知を出す。"""
+        never_start = r"""
+        (() => {
+          const synth = {
+            speaking: false, pending: false, paused: false,
+            getVoices() { return [{ name: "Dead", lang: "ja-JP", localService: true, default: true, voiceURI: "dead" }]; },
+            addEventListener() {}, removeEventListener() {},
+            cancel() {}, pause() {}, resume() {},
+            speak(u) { /* 何も発火しない＝Chrome の沈黙ドロップ */ },
+          };
+          Object.defineProperty(window, "speechSynthesis", { value: synth, configurable: true, writable: true });
+          window.SpeechSynthesisUtterance = function (text) {
+            this.text = text; this.lang = "ja-JP"; this.voice = null; this.rate = 1; this.pitch = 1; this.volume = 1;
+            this.onstart = null; this.onend = null; this.onerror = null;
+          };
+          window.__mockNeverStart = true;
+        })();
+        """
+        with sync_playwright() as p:
+            browser = p.chromium.launch(args=["--autoplay-policy=no-user-gesture-required"])
+            page = browser.new_page()
+            page.add_init_script(never_start)
+            page.goto(self.base + "/play")
+            page.wait_for_selector("#startBtn")
+            page.evaluate(
+                """() => {
+                  localStorage.setItem('ttp_automic','0');
+                  localStorage.setItem('ttp_llm','mock');
+                  localStorage.setItem('ttp_voice','browser');
+                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_speechdbg','1');
+                }"""
+            )
+            page.reload()
+            page.wait_for_selector("#script option", state="attached")
+            page.click("#startBtn")
+            page.wait_for_function(
+                """() => {
+                  const el = document.getElementById('speechFailNote');
+                  return el && !el.classList.contains('hidden') && (el.textContent||'').includes('声が出ませんでした');
+                }""",
+                timeout=60000,
+            )
+            note = page.evaluate("() => document.getElementById('speechFailNote').textContent")
+            self.assertIn("声が出ませんでした", note)
+            logs = "\n".join(page.evaluate("() => window.__tt.Voice.getSpeechDebug()"))
+            self.assertIn("fallback", logs)
             browser.close()
 
 

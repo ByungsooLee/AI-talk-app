@@ -39,7 +39,7 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0", ttsv: "", rate: "92", pitch: "85" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
   const cfg = (k) => LS(k, DEF[k]);
   const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
   const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
@@ -77,12 +77,13 @@
     $("setName").checked = cfg("name") === "1"; $("setUnapproved").checked = cfg("unapproved") === "1";
     $("setAutoMic").checked = cfg("automic") === "1";
     $("setShowCues").checked = cfg("showcues") === "1";
+    $("setSpeechDebug").checked = cfg("speechdbg") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
     $("setWindow").value = cfg("window"); $("setTurns").value = cfg("turns");
     $("setRate").value = cfg("rate"); $("rateVal").textContent = (cfg("rate") / 100).toFixed(2);
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (cfg("pitch") / 100).toFixed(2);
     $("voiceCredit").textContent = vo.credit || "";
-    applyShowCues();
+    applyShowCues(); applySpeechDebug();
     syncBrowserVoiceOpts();
     Voice.refreshTtsVoices();
     syncHint("setProfile", "setProfileHint");
@@ -93,23 +94,36 @@
       setLS("profile", $("setProfile").value); setLS("voice", $("setVoice").value); setLS("opening", $("setOpening").value);
       setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
       setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
-      setLS("showcues", $("setShowCues").checked ? 1 : 0);
+      setLS("showcues", $("setShowCues").checked ? 1 : 0); setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
       setLS("ttsv", $("setTtsVoice").value); setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
       $("sensVal").textContent = $("setSens").value;
       $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
-      voiceBadge(); applyShowCues(); syncBrowserVoiceOpts();
+      voiceBadge(); applyShowCues(); applySpeechDebug(); syncBrowserVoiceOpts();
       syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
       syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
     $("setRate").addEventListener("input", save);
     $("setPitch").addEventListener("input", save);
     $("setUnapproved").addEventListener("change", () => { save(); loadScripts(); });
     $("setAutoMic").addEventListener("change", () => { if (S.running) { if ($("setAutoMic").checked) Mic.start(); else Mic.stopAuto(); } });
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
+    $("speechDebugCopy").onclick = async () => {
+      const t = $("speechDebugLog").textContent || "";
+      try { await navigator.clipboard.writeText(t); $("speechDebugCopy").textContent = "コピー済み"; setTimeout(() => { $("speechDebugCopy").textContent = "コピー"; }, 1200); }
+      catch (_) { $("speechDebugCopy").textContent = "失敗"; setTimeout(() => { $("speechDebugCopy").textContent = "コピー"; }, 1200); }
+    };
+    $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
     voiceBadge();
+  }
+  function applySpeechDebug() {
+    const on = $("setSpeechDebug").checked;
+    $("speechDebugBox").classList.toggle("hidden", !on);
+    if (on && $("speechDebugLog")) {
+      try { $("speechDebugLog").textContent = Voice.getSpeechDebug().join("\n"); } catch (_) {}
+    }
   }
   function syncBrowserVoiceOpts() {
     const browser = ($("setVoice").value || "browser") === "browser";
@@ -159,18 +173,37 @@
     function scoreVoice(v) {
       const n = v.name || "";
       let s = 0;
+      if (v.localService) s += 40;
       if (/Enhanced|Premium|拡張|高品質|プレミアム/i.test(n)) s += 100;
       if (/Otoya|Hattori|男|Male/i.test(n)) s += 50;
       else if (/Kyoko|O-ren|Oren|Siri|女|Female/i.test(n)) s += 10;
+      if (/Google/i.test(n) && !v.localService) s -= 15; // リモートは使えるが優先度を下げる
       if (/Compact|圧縮/i.test(n)) s -= 30;
       return s;
+    }
+    function isSafariLike() {
+      const ua = navigator.userAgent || "";
+      return /iPad|iPhone|iPod/.test(ua) || (/Safari/i.test(ua) && !/Chrome|CriOS|Chromium|Edg|Android/i.test(ua));
     }
     function pickJaVoice() {
       const vs = jaVoices();
       if (!vs.length) return null;
       const pref = cfg("ttsv");
-      if (pref) { const hit = vs.find((v) => v.name === pref); if (hit) return hit; }
-      return vs.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || null;
+      if (pref) {
+        const hit = vs.find((v) => v.name === pref) || vs.find((v) => v.voiceURI === pref);
+        if (hit) return hit;
+      }
+      const local = vs.filter((v) => v.localService);
+      const pool = local.length ? local : vs;
+      return pool.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a))[0] || null;
+    }
+    function liveVoice(ref) {
+      if (!ref) return null;
+      const vs = jaVoices();
+      return vs.find((v) => v.name === ref.name && v.lang === ref.lang)
+        || vs.find((v) => v.name === ref.name)
+        || vs.find((v) => v.voiceURI && ref.voiceURI && v.voiceURI === ref.voiceURI)
+        || null;
     }
     function waitVoices(timeoutMs) {
       const ready = jaVoices();
@@ -178,9 +211,17 @@
       if (!window.speechSynthesis) return Promise.resolve([]);
       return new Promise((resolve) => {
         let done = false;
-        const finish = () => { if (done) return; done = true; try { speechSynthesis.removeEventListener("voiceschanged", onCh); } catch (_) {} resolve(jaVoices()); };
+        const finish = () => {
+          if (done) return;
+          done = true;
+          try { speechSynthesis.onvoiceschanged = null; } catch (_) {}
+          try { speechSynthesis.removeEventListener("voiceschanged", onCh); } catch (_) {}
+          resolve(jaVoices());
+        };
         const onCh = () => finish();
         try { speechSynthesis.addEventListener("voiceschanged", onCh); } catch (_) {}
+        try { speechSynthesis.onvoiceschanged = onCh; } catch (_) {}
+        try { speechSynthesis.getVoices(); } catch (_) {}
         setTimeout(finish, timeoutMs || 1500);
       });
     }
@@ -189,13 +230,13 @@
       const prev = cfg("ttsv") || sel.value;
       const fill = (vs) => {
         sel.innerHTML = "";
-        const auto = document.createElement("option"); auto.value = ""; auto.textContent = "自動（高品質・男性を優先）"; sel.appendChild(auto);
+        const auto = document.createElement("option"); auto.value = ""; auto.textContent = "自動（端末の声・高品質優先）"; sel.appendChild(auto);
         const sorted = vs.slice().sort((a, b) => scoreVoice(b) - scoreVoice(a));
         for (const v of sorted) {
           const o = document.createElement("option");
           o.value = v.name;
           const enh = /Enhanced|Premium|拡張|高品質|プレミアム/i.test(v.name);
-          o.textContent = v.name + (enh ? " ★" : "");
+          o.textContent = v.name + (enh ? " ★" : "") + (v.localService ? "" : "（ネット）");
           sel.appendChild(o);
         }
         if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
@@ -229,19 +270,51 @@
       }
       return out.filter(Boolean);
     }
+    const speechDbg = [];
+    function speechLog(msg, data) {
+      const line = "[" + new Date().toISOString().slice(11, 23) + "] " + msg
+        + (data ? " " + JSON.stringify(data) : "");
+      speechDbg.push(line);
+      if (speechDbg.length > 200) speechDbg.shift();
+      if ($("setSpeechDebug") && $("setSpeechDebug").checked) {
+        $("speechDebugLog").textContent = speechDbg.join("\n");
+        $("speechDebugLog").scrollTop = $("speechDebugLog").scrollHeight;
+      }
+    }
+    function clearSpeechDebug() {
+      speechDbg.length = 0;
+      if ($("speechDebugLog")) $("speechDebugLog").textContent = "";
+    }
+    function showSpeechFail(msg) {
+      const el = $("speechFailNote");
+      if (!el) return;
+      el.textContent = msg || "声が出ませんでした（ブラウザの読み上げが使えません）";
+      el.classList.remove("hidden");
+    }
+    function hideSpeechFail() {
+      const el = $("speechFailNote");
+      if (!el) return;
+      el.textContent = "";
+      el.classList.add("hidden");
+    }
     function unlock() {
-      // ユーザー操作の同期中に呼ぶ（iOS Safari の読み上げ解禁）
+      // ユーザー操作の同期スタック内で呼ぶ。
+      // 重要: Chrome では cancel()→speak() すると次の発話が落ちる／無音発話が終わらずキューが詰まる。
       if (!window.speechSynthesis) return;
       try {
         const syn = speechSynthesis;
-        try { syn.cancel(); } catch (_) {}
-        const u = new SpeechSynthesisUtterance(" ");
-        u.volume = 0.01; u.rate = 1.2; u.lang = "ja-JP";
-        utterKeep.push(u);
-        syn.speak(u);
+        try { syn.getVoices(); } catch (_) {}
         try { if (syn.paused) syn.resume(); } catch (_) {}
-      } catch (_) {}
-      waitVoices(800);
+        if (isSafariLike()) {
+          // iOS/Safari だけ、ジェスチャ内の実 speak が必要なことが多い（cancel はしない）
+          const u = new SpeechSynthesisUtterance("\u200B");
+          u.volume = 0; u.rate = 1; u.lang = "ja-JP";
+          utterKeep.push(u);
+          syn.speak(u);
+          try { if (syn.paused) syn.resume(); } catch (_) {}
+        }
+        speechLog("unlock", { safari: isSafariLike() });
+      } catch (e) { speechLog("unlock_error", { e: String(e) }); }
     }
     function ratePitch() {
       return {
@@ -249,67 +322,125 @@
         pitch: Math.max(0.6, Math.min(1.4, (+cfg("pitch") || 85) / 100)),
       };
     }
-    function pacedFallback(text, onStart) {
+    function safetyMsFor(text, rate) {
+      // 日本語おおよそ 3.2 文字/秒（rate=1）+ 余裕。短すぎると Chrome で声より先に進む
+      const cps = Math.max(1.5, 3.2 * (rate || 1));
+      return Math.max(12000, Math.round(text.length / cps * 1000) + 8000);
+    }
+    function waitSynthIdle(maxMs) {
+      if (!window.speechSynthesis) return Promise.resolve();
+      const syn = speechSynthesis;
+      const t0 = Date.now();
       return new Promise((resolve) => {
+        const tick = () => {
+          try { if (syn.paused) syn.resume(); } catch (_) {}
+          if (!syn.speaking && !syn.pending) return resolve();
+          if (Date.now() - t0 >= (maxMs || 2500)) return resolve();
+          setTimeout(tick, 40);
+        };
+        tick();
+      });
+    }
+    function pacedFallback(text, onStart, reason) {
+      return new Promise((resolve) => {
+        speechLog("fallback", { reason: reason || "unknown", chars: text.length });
+        showSpeechFail("声が出ませんでした（ブラウザの読み上げが使えません）");
         if (onStart) onStart();
-        const ms = Math.min(9000, Math.max(900, text.length * 95));
-        const t = setTimeout(() => { if (resolveCur) { resolveCur = null; resolve("done"); } }, ms);
+        const ms = Math.min(10000, Math.max(1200, text.length * 110));
+        const t = setTimeout(() => resolve("done"), ms);
+        // 外部の stop() から切れるようにする（finish 本体は呼び出し側が .then で繋ぐ）
         resolveCur = (status) => { clearTimeout(t); resolve(status || "cut"); };
       });
     }
     function speakChunk(text, onStart) {
-      return new Promise((resolve) => {
+      return new Promise(async (resolve) => {
         if (cancelled) return resolve("cut");
-        if (!window.speechSynthesis) return pacedFallback(text, onStart).then(resolve);
+        if (!window.speechSynthesis) return pacedFallback(text, onStart, "no_api").then(resolve);
 
         const syn = speechSynthesis;
+        // 前の発話が残っていると Chrome で次が始まらないことがある → cancel せず待つ
+        await waitSynthIdle(2000);
+        if (cancelled) return resolve("cut");
         try { if (syn.paused) syn.resume(); } catch (_) {}
 
         const u = new SpeechSynthesisUtterance(text);
         u.lang = "ja-JP";
-        const v = pickJaVoice(); if (v) { u.voice = v; u.lang = v.lang || "ja-JP"; }
+        const picked = liveVoice(pickJaVoice());
+        // 声オブジェクトは発話直前に getVoices() から取り直す
+        if (picked) {
+          u.voice = picked;
+          u.lang = picked.lang || "ja-JP";
+        }
         const rp = ratePitch(); u.rate = rp.rate; u.pitch = rp.pitch;
         utter = u; utterKeep.push(u); if (utterKeep.length > 24) utterKeep.shift();
 
-        let started = false, finished = false;
-        const safetyMs = Math.max(2800, 700 + text.length * 160);
-        const watch = setInterval(() => { try { if (syn.speaking && syn.paused) syn.resume(); } catch (_) {} }, 200);
-        const guard = setTimeout(() => {
-          if (finished) return;
-          try { if (syn.speaking && syn.paused) syn.resume(); } catch (_) {}
-          setTimeout(() => {
-            if (finished) return;
-            if (!started && onStart) { started = true; onStart(); }
-            // 読み上げが止まった／始まらない → キャプションだけ進めて続行
-            finish(cancelled ? "cut" : "done");
-          }, 600);
-        }, safetyMs);
+        speechLog("speak_requested", {
+          text: text.slice(0, 40), chars: text.length,
+          voice: picked ? picked.name : "(default)",
+          lang: u.lang, local: picked ? !!picked.localService : null,
+          rate: rp.rate, pitch: rp.pitch,
+        });
 
+        let started = false, finished = false;
+        const safetyMs = safetyMsFor(text, rp.rate);
+        const startDeadline = Math.min(6000, Math.max(2500, Math.floor(safetyMs * 0.35)));
+        const watch = setInterval(() => { try { if (syn.speaking && syn.paused) syn.resume(); } catch (_) {} }, 250);
+
+        // 重要: finish は必ずこの Promise の resolve を呼ぶ（resolveCur 経由だとフォールバック時に握りつぶされる）
         const finish = (status) => {
           if (finished) return;
           finished = true;
-          clearTimeout(guard); clearInterval(watch);
-          if (resolveCur) { resolveCur = null; resolve(status); }
+          clearTimeout(startGuard); clearTimeout(endGuard); clearInterval(watch);
+          resolveCur = null;
+          resolve(status);
         };
         resolveCur = (forced) => finish(forced || "cut");
 
-        u.onstart = () => { if (!started) { started = true; if (onStart) onStart(); } };
-        u.onend = () => finish(cancelled ? "cut" : "done");
-        u.onerror = () => {
+        const endGuard = setTimeout(() => {
+          if (finished) return;
+          if (started) {
+            speechLog("safety_end", { chars: text.length, safetyMs });
+            // 開始済みならもう少し待ってから諦める（声が遅い端末向け）
+            setTimeout(() => { if (!finished) { speechLog("safety_end_force"); finish(cancelled ? "cut" : "done"); } }, 4000);
+          }
+        }, safetyMs);
+
+        const startGuard = setTimeout(() => {
+          if (finished || started) return;
+          try { if (syn.paused) syn.resume(); } catch (_) {}
+          setTimeout(() => {
+            if (finished || started) return;
+            speechLog("safety_no_start", { chars: text.length });
+            // 始まらない → 明示フォールバック（サイレントに早送りしない）
+            pacedFallback(text, onStart, "no_onstart").then((st) => finish(st));
+          }, 800);
+        }, startDeadline);
+
+        u.onstart = () => {
           if (!started) {
             started = true;
+            hideSpeechFail();
+            speechLog("onstart", { voice: (u.voice && u.voice.name) || picked && picked.name || "(default)" });
             if (onStart) onStart();
-            const ms = Math.min(5000, Math.max(700, text.length * 85));
-            setTimeout(() => finish(cancelled ? "cut" : "done"), ms);
+          }
+        };
+        u.onend = () => { speechLog("onend"); finish(cancelled ? "cut" : "done"); };
+        u.onerror = (ev) => {
+          const code = (ev && ev.error) || "error";
+          speechLog("onerror", { error: code });
+          if (!started) {
+            pacedFallback(text, onStart, "onerror:" + code).then((st) => finish(st));
             return;
           }
           finish(cancelled ? "cut" : "done");
         };
         try {
+          // 重要: speak の直前に cancel() しない（Chrome が次の発話を落とす）
           syn.speak(u);
-          setTimeout(() => { try { if (syn.paused) syn.resume(); } catch (_) {} }, 40);
-        } catch (_) {
-          pacedFallback(text, onStart).then((st) => finish(st));
+          setTimeout(() => { try { if (syn.paused) syn.resume(); } catch (_) {} }, 30);
+        } catch (e) {
+          speechLog("speak_throw", { e: String(e) });
+          pacedFallback(text, onStart, "throw").then((st) => finish(st));
         }
       });
     }
@@ -319,11 +450,14 @@
       let shown = false;
       const show = () => { if (!shown) { shown = true; if (onCaption) onCaption(); } };
       if (!chunks.length) { show(); return "done"; }
-      await waitVoices(1200);
+      await waitVoices(1500);
+      speechLog("chunks", { n: chunks.length, first: chunks[0] && chunks[0].slice(0, 24) });
       for (let i = 0; i < chunks.length; i++) {
         if (cancelled || S.cutPending) return "cut";
         const r = await speakChunk(chunks[i], i === 0 ? show : null);
         if (r === "cut") return "cut";
+        // チャンク間は cancel せず、エンジンが空くのを待つ
+        if (i + 1 < chunks.length) await waitSynthIdle(1500);
       }
       if (!shown) show();
       return "done";
@@ -352,6 +486,7 @@
         if (opts && opts.onLog) opts.onLog();
       };
       Mixer.narration("voice", true);
+      hideSpeechFail();
       let r = "done";
       try {
         if (how !== "browser") {
@@ -366,18 +501,29 @@
     }
     function stop() {
       cancelled = true;
+      speechLog("stop_cancel");
       if (src) { try { src.stop(); } catch (_) {} src = null; }
+      // ユーザー割り込み時のみ cancel。通常のチャンク間では使わない
       if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
       if (resolveCur) { const r = resolveCur; resolveCur = null; r("cut"); }
       Mixer.narration("voice", false);
     }
-    function tryListen() {
+    async function tryListen() {
       const sample = "こんばんは。teatender です。少しだけお付き合いください。";
       cancelled = false;
-      speakBrowser(sample, () => { $("nowText").textContent = sample; });
+      hideSpeechFail();
+      speechLog("try_listen");
+      // 試しに聴く: cancel せず、キューが空いてから発話（Chrome 対策）
+      if (window.speechSynthesis) await waitSynthIdle(2000);
+      return speakBrowser(sample, () => { $("nowText").textContent = sample; });
     }
     const speaking = () => !!resolveCur;
-    return { speak, stop, prefetch, speaking, sayText, unlock, refreshTtsVoices, tryListen, waitVoices, pickJaVoice, splitSentences };
+    return {
+      speak, stop, prefetch, speaking, sayText, unlock, refreshTtsVoices, tryListen,
+      waitVoices, pickJaVoice, splitSentences, clearSpeechDebug, speechLog,
+      getSpeechDebug: () => speechDbg.slice(),
+      safetyMsFor, waitSynthIdle, isSafariLike,
+    };
   })();
 
   // ---------------- マイク（音量VAD）と音声認識 ----------------
