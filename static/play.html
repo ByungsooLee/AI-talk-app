@@ -95,14 +95,23 @@
         </div>
 
         <div id="geminiVoiceOpts" class="voice-pick hidden">
+          <h4 class="voice-pick-title">話し方のスタイル</h4>
+          <p class="hint">Gemini TTS のみ。Chirp 3 HD にはスタイルを付けられません</p>
+          <label class="field">スタイル
+            <select id="setSpeakingStyle"></select>
+          </label>
+          <p class="hint" id="speakingStyleHint"></p>
+          <div class="notion-row">
+            <button type="button" id="speakingStyleTry">▶ 試す</button>
+          </div>
           <h4 class="voice-pick-title">Gemini TTS の声</h4>
-          <p class="hint">言語ごとに保存。未選択時はサーバー既定</p>
+          <p class="hint">言語ごとに保存。未選択時はサーバー既定。ダンディープリセットは Algieba 固定</p>
           <div id="geminiVoiceList" class="voice-pick-list" role="list"></div>
         </div>
 
         <div id="chirpVoiceOpts" class="voice-pick hidden">
           <h4 class="voice-pick-title">Chirp 3 HD の声</h4>
-          <p class="hint">ja-JP / en-US / ko-KR。言語ごとに保存</p>
+          <p class="hint">ja-JP / en-US / ko-KR。言語ごとに保存。スタイル指示は Gemini TTS のみ</p>
           <div id="chirpVoiceList" class="voice-pick-list" role="list"></div>
         </div>
       </div>

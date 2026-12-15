@@ -393,12 +393,20 @@
     function ttsVoiceParam(voiceName) {
       const lang = S.lang || "ja";
       if (voiceName === "gemini_tts") {
+        const styleId = LS("gemini_style_" + lang, "") || (S.status && S.status.voices && S.status.voices.default_speaking_style) || "dandy_algieba";
+        if (styleId === "dandy_algieba") return "Algieba";
         return LS("gemini_voice_" + lang, "") || "";
       }
       if (voiceName === "chirp3_hd") {
         return LS("chirp_voice_" + lang, "") || "";
       }
       return "";
+    }
+    function ttsStyleParam(voiceName) {
+      if (voiceName !== "gemini_tts") return "";
+      const lang = S.lang || "ja";
+      const def = (S.status && S.status.voices && S.status.voices.default_speaking_style) || "dandy_algieba";
+      return LS("gemini_style_" + lang, "") || def;
     }
     function speechLog(msg, data) {
       const line = "[" + new Date().toISOString().slice(11, 23) + "] " + msg + (data ? " " + JSON.stringify(data) : "");
@@ -522,6 +530,9 @@
         });
         const tv = ttsVoiceParam(voiceName);
         if (tv) q.set("tts_voice", tv);
+        const ts = ttsStyleParam(voiceName);
+        if (ts && ts !== "none") q.set("tts_style", ts);
+        else if (voiceName === "gemini_tts") q.set("tts_style", "none");
         const res = await fetch("/api/tts?" + q.toString());
         if (!res.ok) {
           let reason = "tts_error";
@@ -1277,6 +1288,11 @@
       if ($("setLotteryChat")) setLS("lottery_chat", $("setLotteryChat").value || "60");
       if ($("setLotterySource")) setLS("lottery_source", "builtin");
       if ($("setAiSfx")) setLS("ai_sfx", $("setAiSfx").value || "soft");
+      if ($("setSpeakingStyle")) {
+        const lang = $("setLang").value || "ja";
+        setLS("gemini_style_" + lang, $("setSpeakingStyle").value || "none");
+        if ($("setSpeakingStyle").value === "dandy_algieba") setLS("gemini_voice_" + lang, "Algieba");
+      }
       $("sensVal").textContent = $("setSens").value;
       $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
@@ -1295,8 +1311,27 @@
         ].filter(Boolean).join(" ／ ");
       }
     };
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setupTopic"]
+    fillSpeakingStyleSelect(st);
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setupTopic", "setSpeakingStyle"]
       .forEach((id) => { const el = $(id); if (el) el.addEventListener("change", save); });
+    if ($("setSpeakingStyle") && !$("setSpeakingStyle").dataset.styleBound) {
+      $("setSpeakingStyle").dataset.styleBound = "1";
+      $("setSpeakingStyle").addEventListener("change", () => {
+        const lang = $("setLang").value || "ja";
+        const sid = $("setSpeakingStyle").value || "none";
+        setLS("gemini_style_" + lang, sid);
+        if (sid === "dandy_algieba") setLS("gemini_voice_" + lang, "Algieba");
+        updateSpeakingStyleHint(st);
+        VoicePick.render(S.status || st);
+      });
+    }
+    if ($("speakingStyleTry") && !$("speakingStyleTry").dataset.bound) {
+      $("speakingStyleTry").dataset.bound = "1";
+      $("speakingStyleTry").onclick = () => {
+        Voice.unlock();
+        VoicePick.previewStyle(S.status || st);
+      };
+    }
     $("setupLang").addEventListener("change", () => {
       $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value;
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
@@ -1334,6 +1369,38 @@
     if ($("chirpVoiceOpts")) $("chirpVoiceOpts").classList.toggle("hidden", !eng.anyChirp);
   }
   function syncBrowserVoiceOpts() { syncVoiceEngineOpts(); }
+  function fillSpeakingStyleSelect(st) {
+    const sel = $("setSpeakingStyle");
+    if (!sel) return;
+    const styles = (st.voices && st.voices.speaking_styles) || [];
+    const lang = ($("setLang") && $("setLang").value) || S.lang || "ja";
+    const def = (st.voices && st.voices.default_speaking_style) || "dandy_algieba";
+    let cur = LS("gemini_style_" + lang, "");
+    if (!cur) cur = def;
+    // おすすめを先頭に（サーバー順が既にそうでも念のため）
+    const ordered = styles.slice().sort((a, b) => (b.recommended ? 1 : 0) - (a.recommended ? 1 : 0));
+    sel.innerHTML = "";
+    ordered.forEach((p) => {
+      const o = document.createElement("option");
+      o.value = p.id;
+      o.textContent = p.label || p.id;
+      sel.appendChild(o);
+    });
+    if ([...sel.options].some((x) => x.value === cur)) sel.value = cur;
+    else if ([...sel.options].some((x) => x.value === def)) sel.value = def;
+    else if (sel.options.length) sel.selectedIndex = 0;
+    setLS("gemini_style_" + lang, sel.value || "none");
+    if (sel.value === "dandy_algieba") setLS("gemini_voice_" + lang, "Algieba");
+    updateSpeakingStyleHint(st);
+  }
+  function updateSpeakingStyleHint(st) {
+    const el = $("speakingStyleHint");
+    if (!el) return;
+    const styles = (st && st.voices && st.voices.speaking_styles) || [];
+    const sid = ($("setSpeakingStyle") && $("setSpeakingStyle").value) || "";
+    const p = styles.find((x) => x.id === sid);
+    el.textContent = (p && p.hint) || "スタイルは Gemini TTS のみ適用されます";
+  }
   function voiceBadge() {
     const eng = activeVoiceEngines();
     const name = S.paid ? eng.paidV : eng.freeV;
@@ -1389,6 +1456,7 @@
       document.querySelectorAll("[data-vpick-btn]").forEach((b) => {
         if (!b.disabled) b.textContent = BTN_PLAY;
       });
+      if ($("speakingStyleTry")) $("speakingStyleTry").textContent = BTN_PLAY;
       activeId = null;
     }
     function sampleLine(st, lang) {
@@ -1402,12 +1470,12 @@
       setLS(kind + "_voice_" + lang, name || "");
       render(S.status);
     }
-    async function preview(kind, name, st) {
+    async function playTtsPreview(opts) {
+      const { id, voiceName, text, lang, ttsVoice, ttsStyle, btn } = opts;
       if (S.running && !S.ended) {
         add("sys", "番組中は試せません");
         return;
       }
-      const id = kind + ":" + name;
       if (activeId === id) { stopAll(); return; }
       stopAll();
       if (typeof TryLab !== "undefined" && TryLab.stopAll) {
@@ -1416,17 +1484,16 @@
       const myGen = gen;
       ctrl = new AbortController();
       activeId = id;
-      const btn = document.querySelector('[data-vpick-id="' + id + '"] [data-vpick-btn]');
       if (btn) btn.textContent = BTN_STOP;
-      const lang = S.lang || ($("setLang") && $("setLang").value) || "ja";
-      const text = sampleLine(st, lang);
-      const voiceName = kind === "gemini" ? "gemini_tts" : "chirp3_hd";
+      const styleBtn = $("speakingStyleTry");
+      if (styleBtn && id.indexOf("style:") === 0) styleBtn.textContent = BTN_STOP;
       try {
         const q = new URLSearchParams({
           voice: voiceName, text, lang,
           paid: voiceName === "chirp3_hd" ? "1" : "0",
-          tts_voice: name,
         });
+        if (ttsVoice) q.set("tts_voice", ttsVoice);
+        if (voiceName === "gemini_tts") q.set("tts_style", ttsStyle || "none");
         const res = await fetch("/api/tts?" + q.toString(), { signal: ctrl.signal });
         if (!res.ok) throw new Error("TTS " + res.status);
         if (myGen !== gen) return;
@@ -1452,10 +1519,36 @@
       } finally {
         if (myGen === gen) {
           if (btn) btn.textContent = BTN_PLAY;
+          if (styleBtn) styleBtn.textContent = BTN_PLAY;
           activeId = null;
           ctrl = null;
         }
       }
+    }
+    async function preview(kind, name, st) {
+      const lang = S.lang || ($("setLang") && $("setLang").value) || "ja";
+      const text = sampleLine(st, lang);
+      const voiceName = kind === "gemini" ? "gemini_tts" : "chirp3_hd";
+      const styleId = kind === "gemini"
+        ? (($("setSpeakingStyle") && $("setSpeakingStyle").value) || LS("gemini_style_" + lang, "") || "dandy_algieba")
+        : "none";
+      const btn = document.querySelector('[data-vpick-id="' + kind + ":" + name + '"] [data-vpick-btn]');
+      await playTtsPreview({
+        id: kind + ":" + name, voiceName, text, lang, ttsVoice: name,
+        ttsStyle: styleId, btn,
+      });
+    }
+    async function previewStyle(st) {
+      const lang = S.lang || ($("setLang") && $("setLang").value) || "ja";
+      const text = sampleLine(st, lang);
+      const sid = ($("setSpeakingStyle") && $("setSpeakingStyle").value) || LS("gemini_style_" + lang, "") || "dandy_algieba";
+      const styles = (st && st.voices && st.voices.speaking_styles) || [];
+      const p = styles.find((x) => x.id === sid);
+      const voice = (p && p.voice) || LS("gemini_voice_" + lang, "") || "Algieba";
+      await playTtsPreview({
+        id: "style:" + sid, voiceName: "gemini_tts", text, lang,
+        ttsVoice: voice, ttsStyle: sid, btn: $("speakingStyleTry"),
+      });
     }
     function fillList(host, kind, items, st) {
       if (!host) return;
@@ -1501,7 +1594,7 @@
       fillList($("chirpVoiceList"), "chirp", st.voices.chirp_speakers, st);
       syncVoiceEngineOpts();
     }
-    return { render, stopAll };
+    return { render, stopAll, previewStyle };
   })();
 
   // ---- 設定の「その場で試す」カード ----
@@ -1595,8 +1688,14 @@
         voice: voiceName, text, lang,
         paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
       });
-      const tvKey = voiceName === "gemini_tts" ? ("gemini_voice_" + lang) : (voiceName === "chirp3_hd" ? ("chirp_voice_" + lang) : "");
-      const tv = tvKey ? (LS(tvKey, "") || "") : "";
+      let tv = "";
+      if (voiceName === "gemini_tts") {
+        const sid = LS("gemini_style_" + lang, "") || (S.status && S.status.voices && S.status.voices.default_speaking_style) || "dandy_algieba";
+        tv = (sid === "dandy_algieba") ? "Algieba" : (LS("gemini_voice_" + lang, "") || "");
+        q.set("tts_style", sid || "none");
+      } else if (voiceName === "chirp3_hd") {
+        tv = LS("chirp_voice_" + lang, "") || "";
+      }
       if (tv) q.set("tts_voice", tv);
       const res = await fetch("/api/tts?" + q.toString(), { signal });
       if (!res.ok) throw new Error("TTS " + res.status);
