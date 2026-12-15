@@ -875,7 +875,8 @@ def make_handler(state, passcode=None):
                     txt = (q.get("text") or [""])[0]
                     lang = (q.get("lang") or ["ja"])[0]
                     paid = str((q.get("paid") or ["0"])[0]).lower() in ("1", "true", "yes", "on")
-                    data, ctype = voice.synth(vox, txt, lang=lang, paid=paid)
+                    tts_voice = (q.get("tts_voice") or q.get("voice_name") or [""])[0] or None
+                    data, ctype = voice.synth(vox, txt, lang=lang, paid=paid, tts_voice=tts_voice)
                 except voice.VoiceUnavailable as e:
                     return self._send(404 if e.reason == "not_cached" else 503, {"error": e.reason})
                 except ValueError as e:

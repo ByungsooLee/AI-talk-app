@@ -30,13 +30,141 @@ GOOGLE_TTS_KEY_ENV = "GOOGLE_TTS_API_KEY"
 GOOGLE_TTS_SA_ENV = "GOOGLE_TTS_SERVICE_ACCOUNT_JSON"
 CHIRP_TTS_URL = "https://texttospeech.googleapis.com/v1/text:synthesize"
 
-# Chirp 3 HD 既定ボイス（言語ごと）。公式 REST の voice.name。
-CHIRP_VOICES = {
-    "ja": os.environ.get("TEATENDER_CHIRP_VOICE_JA") or "ja-JP-Chirp3-HD-Aoede",
-    "en": os.environ.get("TEATENDER_CHIRP_VOICE_EN") or "en-US-Chirp3-HD-Aoede",
-    "ko": os.environ.get("TEATENDER_CHIRP_VOICE_KO") or "ko-KR-Chirp3-HD-Aoede",
-}
+# Chirp 3 HD / Gemini TTS の声一覧は公式ドキュメントから（確認日: 2026-12-15）。
+# Chirp: https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd
+# Gemini speech-generation: https://ai.google.dev/gemini-api/docs/speech-generation
+# 実在の人物名は使わない・模倣しない。note は公式の短い特性のみ（未記載は空）。
+
+# Chirp 3 HD スピーカー名（locale-Chirp3-HD-{Name}）。Gender は公式表のみ。
+CHIRP_HD_SPEAKERS = (
+    {"name": "Achernar", "gender": "Female", "note_ja": "女性"},
+    {"name": "Achird", "gender": "Male", "note_ja": "男性"},
+    {"name": "Algenib", "gender": "Male", "note_ja": "男性"},
+    {"name": "Algieba", "gender": "Male", "note_ja": "男性"},
+    {"name": "Alnilam", "gender": "Male", "note_ja": "男性"},
+    {"name": "Aoede", "gender": "Female", "note_ja": "女性"},
+    {"name": "Autonoe", "gender": "Female", "note_ja": "女性"},
+    {"name": "Callirrhoe", "gender": "Female", "note_ja": "女性"},
+    {"name": "Charon", "gender": "Male", "note_ja": "男性"},
+    {"name": "Despina", "gender": "Female", "note_ja": "女性"},
+    {"name": "Enceladus", "gender": "Male", "note_ja": "男性"},
+    {"name": "Erinome", "gender": "Female", "note_ja": "女性"},
+    {"name": "Fenrir", "gender": "Male", "note_ja": "男性"},
+    {"name": "Gacrux", "gender": "Female", "note_ja": "女性"},
+    {"name": "Iapetus", "gender": "Male", "note_ja": "男性"},
+    {"name": "Kore", "gender": "Female", "note_ja": "女性"},
+    {"name": "Laomedeia", "gender": "Female", "note_ja": "女性"},
+    {"name": "Leda", "gender": "Female", "note_ja": "女性"},
+    {"name": "Orus", "gender": "Male", "note_ja": "男性"},
+    {"name": "Pulcherrima", "gender": "Female", "note_ja": "女性"},
+    {"name": "Puck", "gender": "Male", "note_ja": "男性"},
+    {"name": "Rasalgethi", "gender": "Male", "note_ja": "男性"},
+    {"name": "Sadachbia", "gender": "Male", "note_ja": "男性"},
+    {"name": "Sadaltager", "gender": "Male", "note_ja": "男性"},
+    {"name": "Schedar", "gender": "Male", "note_ja": "男性"},
+    {"name": "Sulafat", "gender": "Female", "note_ja": "女性"},
+    {"name": "Umbriel", "gender": "Male", "note_ja": "男性"},
+    {"name": "Vindemiatrix", "gender": "Female", "note_ja": "女性"},
+    {"name": "Zephyr", "gender": "Female", "note_ja": "女性"},
+    {"name": "Zubenelgenubi", "gender": "Male", "note_ja": "男性"},
+)
+CHIRP_HD_SPEAKER_NAMES = frozenset(s["name"] for s in CHIRP_HD_SPEAKERS)
+
+# Gemini TTS prebuilt voices（公式の英語特性 → 短い和訳。創作しない）。
+GEMINI_TTS_VOICES = (
+    {"name": "Zephyr", "note": "Bright", "note_ja": "明るい"},
+    {"name": "Puck", "note": "Upbeat", "note_ja": "アップビート"},
+    {"name": "Charon", "note": "Informative", "note_ja": "説明調"},
+    {"name": "Kore", "note": "Firm", "note_ja": "しっかり"},
+    {"name": "Fenrir", "note": "Excitable", "note_ja": "活発"},
+    {"name": "Leda", "note": "Youthful", "note_ja": "若々しい"},
+    {"name": "Orus", "note": "Firm", "note_ja": "しっかり"},
+    {"name": "Aoede", "note": "Breezy", "note_ja": "爽やか"},
+    {"name": "Callirrhoe", "note": "Easy-going", "note_ja": "穏やか"},
+    {"name": "Autonoe", "note": "Bright", "note_ja": "明るい"},
+    {"name": "Enceladus", "note": "Breathy", "note_ja": "息づかい"},
+    {"name": "Iapetus", "note": "Clear", "note_ja": "明瞭"},
+    {"name": "Umbriel", "note": "Easy-going", "note_ja": "穏やか"},
+    {"name": "Algieba", "note": "Smooth", "note_ja": "なめらか"},
+    {"name": "Despina", "note": "Smooth", "note_ja": "なめらか"},
+    {"name": "Erinome", "note": "Clear", "note_ja": "明瞭"},
+    {"name": "Algenib", "note": "Gravelly", "note_ja": "しゃがれ"},
+    {"name": "Rasalgethi", "note": "Informative", "note_ja": "説明調"},
+    {"name": "Laomedeia", "note": "Upbeat", "note_ja": "アップビート"},
+    {"name": "Achernar", "note": "Soft", "note_ja": "やわらか"},
+    {"name": "Alnilam", "note": "Firm", "note_ja": "しっかり"},
+    {"name": "Schedar", "note": "Even", "note_ja": "落ち着いた"},
+    {"name": "Gacrux", "note": "Mature", "note_ja": "大人びた"},
+    {"name": "Pulcherrima", "note": "Forward", "note_ja": "はっきり"},
+    {"name": "Achird", "note": "Friendly", "note_ja": "親しみやすい"},
+    {"name": "Zubenelgenubi", "note": "Casual", "note_ja": "くだけた"},
+    {"name": "Vindemiatrix", "note": "Gentle", "note_ja": "やさしい"},
+    {"name": "Sadachbia", "note": "Lively", "note_ja": "生き生き"},
+    {"name": "Sadaltager", "note": "Knowledgeable", "note_ja": "知的"},
+    {"name": "Sulafat", "note": "Warm", "note_ja": "あたたかい"},
+)
+GEMINI_TTS_VOICE_NAMES = frozenset(v["name"] for v in GEMINI_TTS_VOICES)
+
 CHIRP_LANG = {"ja": "ja-JP", "en": "en-US", "ko": "ko-KR"}
+
+
+def chirp_voice_full_name(lang: str, speaker: str) -> str:
+    """ja/en/ko + スピーカー名 → ja-JP-Chirp3-HD-Aoede 形式。"""
+    lang = lang if lang in CHIRP_LANG else "ja"
+    sp = (speaker or "").strip()
+    if sp in CHIRP_HD_SPEAKER_NAMES:
+        return f"{CHIRP_LANG[lang]}-Chirp3-HD-{sp}"
+    # 既にフル名ならスピーカー部分を検証
+    prefix = f"{CHIRP_LANG[lang]}-Chirp3-HD-"
+    if sp.startswith(prefix):
+        tail = sp[len(prefix):]
+        if tail in CHIRP_HD_SPEAKER_NAMES:
+            return sp
+    for loc in CHIRP_LANG.values():
+        p = f"{loc}-Chirp3-HD-"
+        if sp.startswith(p) and sp[len(p):] in CHIRP_HD_SPEAKER_NAMES:
+            # 言語不一致のフル名 → 要求言語へ付け替え
+            return f"{CHIRP_LANG[lang]}-Chirp3-HD-{sp[len(p):]}"
+    return ""
+
+
+def resolve_gemini_voice(requested: str | None = None) -> str:
+    """許可リスト外・空は env 既定（それも不正なら Algieba）。"""
+    want = (requested or "").strip()
+    if want in GEMINI_TTS_VOICE_NAMES:
+        return want
+    env_v = (GEMINI_TTS_VOICE or "").strip()
+    if env_v in GEMINI_TTS_VOICE_NAMES:
+        return env_v
+    return "Algieba"
+
+
+def resolve_chirp_voice(lang: str, requested: str | None = None) -> str:
+    """許可リスト外・空は TEATENDER_CHIRP_VOICE_* / Aoede。"""
+    lang = lang if lang in CHIRP_LANG else "ja"
+    full = chirp_voice_full_name(lang, requested or "")
+    if full:
+        return full
+    env_key = {"ja": "TEATENDER_CHIRP_VOICE_JA", "en": "TEATENDER_CHIRP_VOICE_EN", "ko": "TEATENDER_CHIRP_VOICE_KO"}[lang]
+    env_v = (os.environ.get(env_key) or "").strip()
+    full = chirp_voice_full_name(lang, env_v)
+    if full:
+        return full
+    # env がフル名で別ロケールのときもスピーカーだけ拾う
+    if env_v:
+        for loc in CHIRP_LANG.values():
+            p = f"{loc}-Chirp3-HD-"
+            if env_v.startswith(p) and env_v[len(p):] in CHIRP_HD_SPEAKER_NAMES:
+                return f"{CHIRP_LANG[lang]}-Chirp3-HD-{env_v[len(p):]}"
+    return f"{CHIRP_LANG[lang]}-Chirp3-HD-Aoede"
+
+
+# 後方互換: 言語ごとの既定フル名（status / 旧コード用）
+CHIRP_VOICES = {
+    "ja": resolve_chirp_voice("ja"),
+    "en": resolve_chirp_voice("en"),
+    "ko": resolve_chirp_voice("ko"),
+}
 
 AIVIS_VOICES = {
     "aivis_fumifumi": {"speaker": 606865152, "label": "AivisSpeech fumifumi（ローカル・無料・落ち着いた声）",
@@ -115,16 +243,24 @@ def _post(url, data=None, ctype=None, timeout=30, headers=None):
         return r.read(), {k.lower(): v for k, v in r.headers.items()}
 
 
-def synth(voice, text, *, lang="ja", paid=False):
-    """(bytes, content-type)。キャッシュがあればそれを返す。"""
+def synth(voice, text, *, lang="ja", paid=False, tts_voice=None):
+    """(bytes, content-type)。キャッシュがあればそれを返す。
+
+    tts_voice: Gemini は prebuilt 名、Chirp はスピーカー名またはフル名。
+    未指定・不正時は env 既定へフォールバック（サーバー側 allowlist 検証）。
+    """
     if voice not in VOICES or voice in ("browser", "aida"):
         raise ValueError("voice が不正です")
     text = clean(text)
-    if voice == "chirp3_hd":
-        text = chirp_pronounce(text, lang)
-    # Chirp / Gemini TTS だけ言語・有料をキャッシュキーに含める（既存 Aivis キャッシュ互換）
     if voice in ("chirp3_hd", "gemini_tts"):
-        cache_name = key(text + "|" + lang + ("|p" if paid else "")) + ".wav"
+        text = chirp_pronounce(text, lang)
+    gemini_v = resolve_gemini_voice(tts_voice) if voice == "gemini_tts" else ""
+    chirp_v = resolve_chirp_voice(lang, tts_voice) if voice == "chirp3_hd" else ""
+    # Chirp / Gemini TTS だけ言語・声名・有料をキャッシュキーに含める
+    if voice == "gemini_tts":
+        cache_name = key(text + "|" + lang + "|" + gemini_v + ("|p" if paid else "")) + ".wav"
+    elif voice == "chirp3_hd":
+        cache_name = key(text + "|" + lang + "|" + chirp_v + "|p") + ".wav"
     else:
         cache_name = key(text) + ".wav"
     f = CACHE_DIR / voice / cache_name
@@ -133,9 +269,9 @@ def synth(voice, text, *, lang="ja", paid=False):
     if voice == "algieba":
         raise VoiceUnavailable("not_cached")
     if voice == "gemini_tts":
-        return _synth_gemini_tts(text, f, paid=paid)
+        return _synth_gemini_tts(text, f, paid=paid, voice_name=gemini_v)
     if voice == "chirp3_hd":
-        return _synth_chirp(text, f, lang=lang, paid=True)
+        return _synth_chirp(text, f, lang=lang, paid=True, voice_name=chirp_v)
     v = AIVIS_VOICES[voice]
     with _lock:
         if f.is_file():
@@ -163,7 +299,7 @@ def _gemini_tts_key(paid: bool) -> str:
     return k
 
 
-def _synth_gemini_tts(text, cache_path: Path, paid=False):
+def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None):
     import usage as usage_mod
     if not gemini_tts_enabled():
         raise VoiceUnavailable("tts_disabled")
@@ -173,6 +309,7 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False):
     ok, reason = usage_mod.can_use_tts(paid, "gemini_tts", len(text))
     if not ok:
         raise VoiceUnavailable(reason or "daily_cap")
+    voice_name = resolve_gemini_voice(voice_name)
     with _lock:
         if cache_path.is_file():
             return cache_path.read_bytes(), "audio/wav"
@@ -182,7 +319,7 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False):
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
-                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": GEMINI_TTS_VOICE}}
+                    "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}
                 },
             },
         }
@@ -236,7 +373,7 @@ def _google_tts_auth_header_and_url():
     raise VoiceUnavailable("sa_not_implemented")
 
 
-def _synth_chirp(text, cache_path: Path, lang="ja", paid=True):
+def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None):
     import usage as usage_mod
     if not google_tts_key_present():
         raise VoiceUnavailable("no_key")
@@ -244,7 +381,7 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True):
     if not ok:
         raise VoiceUnavailable(reason or "daily_cap")
     lang = lang if lang in CHIRP_LANG else "ja"
-    voice_name = CHIRP_VOICES.get(lang) or CHIRP_VOICES["ja"]
+    voice_name = resolve_chirp_voice(lang, voice_name)
     lang_code = CHIRP_LANG[lang]
     with _lock:
         if cache_path.is_file():
@@ -325,7 +462,7 @@ def status():
         "label": "Gemini TTS" + ("（有効）" if tts_on else "（未設定）"),
         "available": bool(tts_on and (os.environ.get(GEMINI_KEY_ENV) or os.environ.get(GEMINI_PAID_KEY_ENV))),
         "hint": (
-            f"モデル {GEMINI_TTS_MODEL} / 声 {GEMINI_TTS_VOICE}。TEATENDER_GEMINI_TTS=1 が必要。"
+            f"モデル {GEMINI_TTS_MODEL} / 既定の声 {resolve_gemini_voice()}。TEATENDER_GEMINI_TTS=1 が必要。"
             if tts_on else "サーバーで TEATENDER_GEMINI_TTS=1 を明示しないと使えません"
         ),
         "paid": False,
@@ -344,17 +481,31 @@ def status():
         "paid": True,
         "tier": "paid",
         "key_present": chirp_ok,
-        "voices": CHIRP_VOICES,
+        "voices": {k: resolve_chirp_voice(k) for k in CHIRP_LANG},
     })
     default = "browser"
     credit = aida_credit or ("音声: AivisSpeech（fumifumi / Lux, ACML 1.0）" if ok else "")
     return {
         "options": opts, "default": default, "aivis": ok, "algieba_clips": n, "aida": aida_ok,
-        "gemini_tts": tts_on, "gemini_tts_model": GEMINI_TTS_MODEL, "gemini_tts_voice": GEMINI_TTS_VOICE,
-        "chirp3_hd": chirp_ok, "chirp_voices": CHIRP_VOICES,
+        "gemini_tts": tts_on, "gemini_tts_model": GEMINI_TTS_MODEL,
+        "gemini_tts_voice": resolve_gemini_voice(),
+        "gemini_tts_voices": [
+            {"name": v["name"], "note": v["note"], "note_ja": v["note_ja"]} for v in GEMINI_TTS_VOICES
+        ],
+        "chirp3_hd": chirp_ok,
+        "chirp_voices": {k: resolve_chirp_voice(k) for k in CHIRP_LANG},
+        "chirp_speakers": [
+            {"name": s["name"], "gender": s["gender"], "note_ja": s["note_ja"]} for s in CHIRP_HD_SPEAKERS
+        ],
         "compare_lines": VOICE_COMPARE_LINES,
         "defaults": {"free": "browser", "paid": "chirp3_hd" if chirp_ok else "browser"},
         "credit": credit,
+        # ドキュメント出典（クライアント表示用）
+        "voice_docs": {
+            "chirp3_hd": "https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd",
+            "gemini_tts": "https://ai.google.dev/gemini-api/docs/speech-generation",
+            "checked": "2026-12-15",
+        },
     }
 
 
