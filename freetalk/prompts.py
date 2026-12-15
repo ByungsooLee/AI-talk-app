@@ -211,6 +211,13 @@ CLOSING_SFX_URL = "/static/sfx/self/chime_close.wav"
 LOTTERY_RATTLE_URL = "/static/sfx/self/lottery_rattle.wav"
 LOTTERY_TADA_URL = "/static/sfx/self/lottery_tada.wav"
 
+# 設定の「試す」用・固定ゲスト発話（1本）。カードごとに同じ文を送る。
+TRY_SAMPLE_GUEST = {
+    "ja": "ちがうよ。努力してないわけじゃなくて、全力じゃないだけ。",
+    "en": "Not that I don't try — I just don't go all-out every time.",
+    "ko": "노력 안 하는 게 아니라, 전력은 아닐 뿐이에요.",
+}
+
 # LLM 比較用の固定ゲスト発話（TTS なし・テキストのみ）。言語ごと3本。
 LLM_COMPARE_SCENARIOS = {
     "ja": [

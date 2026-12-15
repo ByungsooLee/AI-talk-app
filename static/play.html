@@ -67,14 +67,6 @@
           <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
         </label>
       </div>
-      <div class="compare-box" id="voiceCompareBox">
-        <h4 class="compare-title">声の比較（固定文・計測）</h4>
-        <p class="hint">同じ固定文を、使える TTS で順に聴きます（ja/en/ko は上の言語設定）。</p>
-        <div class="notion-row">
-          <button type="button" id="voiceCompareBtn">固定文で声を比較</button>
-        </div>
-        <pre id="voiceCompareLog" class="compare-log" aria-live="polite"></pre>
-      </div>
     </section>
 
     <section class="set-group" aria-labelledby="g-mic">
@@ -137,16 +129,24 @@
         <select id="ttsPaid"></select>
       </label>
       <p class="hint">有料キーが無い項目は選べません。既定は無料＝Gemini＋端末の声、ガチ＝Gemini有料＋Chirp 3 HD。OpenAI GPT-6 Luna もキーがあれば選択可。</p>
-      <div class="compare-box" id="llmCompareBox">
-        <h4 class="compare-title">LLM 比較（固定シナリオ・テキストのみ）</h4>
-        <p class="hint">ゲスト発話3本を、選択中の LLM で試し返事（TTSなし・計測）。</p>
-        <label class="field">試す LLM
-          <select id="llmCompareSelect"></select>
+      <div class="try-lab" id="tryLab">
+        <h4 class="compare-title">その場で試す</h4>
+        <p class="hint">カードごとに同じ固定文でモデルや声を試せます。番組中は使えません。</p>
+        <label class="field">試す言語
+          <select id="tryLabLang">
+            <option value="ja">日本語</option>
+            <option value="en">English</option>
+            <option value="ko">한국어</option>
+          </select>
         </label>
-        <div class="notion-row">
-          <button type="button" id="llmCompareBtn">シナリオを試す</button>
+        <p class="hint" id="tryLabGuestHint">ゲストの固定文：—</p>
+        <div class="notion-row try-lab-actions">
+          <button type="button" id="tryStopAll" class="stop">全部止める</button>
         </div>
-        <pre id="llmCompareLog" class="compare-log" aria-live="polite"></pre>
+        <h5 class="try-sub">会話モデル</h5>
+        <div id="llmTryCards" class="try-cards" aria-live="polite"></div>
+        <h5 class="try-sub">声</h5>
+        <div id="voiceTryCards" class="try-cards" aria-live="polite"></div>
       </div>
       <div class="notion-row">
         <button type="button" id="notionSync">話題を再読み込み</button>
