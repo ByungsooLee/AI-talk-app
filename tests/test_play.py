@@ -427,8 +427,12 @@ class BindHostAndPort(unittest.TestCase):
 class Frontend(unittest.TestCase):
     def test_play_page_has_the_switches_and_barge_in(self):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
-        for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"', 'id="talkBtn"', 'id="text"', "ヘッドホン"):
+        for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"',
+                  'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setAutoMic"',
+                  'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"', "ヘッドホン"):
             self.assertIn(k, html)
+        self.assertIn("音楽", html)
+        self.assertIn("詳細", html)
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition", "Mixer.duck()", "isEcho", "Voice.stop()"):

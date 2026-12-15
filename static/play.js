@@ -26,10 +26,16 @@
   function setState(st) {
     S.state = st;
     const b = $("stateBadge");
-    b.textContent = { idle: "待機中", speaking: "AIが話し中", listening: "聞いています…", thinking: "返事を考え中", talking: "会話中（話しかけてOK）", paused: "一時停止", ended: "おしまい" }[st] || st;
-    b.className = "badge " + st;
+    b.textContent = { idle: "待機中", speaking: "AIが話し中", listening: "聞いています", thinking: "考え中", talking: "あなたの番", paused: "一時停止", ended: "おしまい" }[st] || st;
+    b.className = "status " + st;
     $("talkBtn").classList.toggle("on", st === "listening");
     $("talkBtn").textContent = st === "listening" ? "✓ 話し終わった" : "🎙 話す";
+  }
+
+  function syncBarPad() {
+    const bar = $("bar");
+    const h = (!bar || bar.classList.contains("hidden")) ? 0 : Math.ceil(bar.getBoundingClientRect().height);
+    document.documentElement.style.setProperty("--bar-h", h + "px");
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
@@ -65,7 +71,11 @@
     voiceBadge();
   }
   function voiceBadge() { const o = $("setVoice").selectedOptions[0]; $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—"); }
-  $("gear").onclick = () => { const h = $("settings").classList.toggle("hidden"); $("gear").setAttribute("aria-expanded", h ? "false" : "true"); };
+  $("gear").onclick = () => {
+    const open = !$("settings").classList.toggle("hidden");
+    $("gear").setAttribute("aria-expanded", open ? "true" : "false");
+    if (open) $("settings").scrollTop = 0;
+  };
 
   // ---------------- 声 ----------------
   const Voice = (() => {
@@ -166,7 +176,7 @@
           if (rms > threshold()) { above += 50; if (above >= 250) { above = 0; onSpeechStart("vad"); } } else above = Math.max(0, above - 25);
         }, 50);
         $("micNote").textContent = "マイク: オン";
-      } catch (e) { $("micNote").textContent = "マイクが使えません（文字入力か「話す」ボタンで）"; log("mic_error", { e: String(e) }); }
+      } catch (e) { $("micNote").textContent = "マイクなし（文字か「話す」で）"; log("mic_error", { e: String(e) }); }
     }
     function startRec() {
       if (!SR) { $("micNote").textContent = "このブラウザは音声認識に未対応です。文字入力で話しかけてください。"; return; }
@@ -212,6 +222,9 @@
       S.cutPending = true; S.bargeAt = Date.now();
       if (S.curLine != null && !S.cut && S.speakingKind === "line") S.cut = { line: S.curLine };
       Voice.stop(); $("now").classList.add("cut");
+      log("barge_in", { how, line: S.curLine });
+    } else if (S.state === "talking") {
+      // 問いかけ待ち中の割り込みも記録（行番号は直前の台本行）
       log("barge_in", { how, line: S.curLine });
     }
     Mixer.duck();
@@ -376,10 +389,12 @@
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cut = null; S.cutPending = false;
       setAI(r.ai); log("start", { settings: r.settings });
       $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
-      add("sys", "設定：BGM " + r.settings.scene_profile + " / 声 " + $("setVoice").value + " / オープニング " + r.settings.opening_style + " / 名乗り " + (r.settings.say_name ? "あり" : "なし") + " / 返事 " + r.settings.reply_style);
+      if (!$("settings").classList.contains("hidden")) { $("settings").classList.add("hidden"); $("gear").setAttribute("aria-expanded", "false"); }
+      add("sys", "番組スタート");
       fetch("/static/sfx/catalog.json").then((x) => x.json()).then((c) => Mixer.preload(c.entries.filter((e) => e.kind === "sfx").map((e) => "/static/sfx/" + e.file))).catch(() => {});
       Mic.start(); loop();
       $("setupErr").textContent = "";
+      requestAnimationFrame(syncBarPad);
     } catch (e) { $("setupErr").textContent = "エラー：" + e.message; }
     $("startBtn").disabled = false;
   }
@@ -388,6 +403,8 @@
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); Mixer.stopBgm(0.5); wake();
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…"; nowPlaying("bgm", ""); nowPlaying("sfx", "");
     $("setup").classList.remove("hidden"); $("stage").classList.add("hidden"); $("bar").classList.add("hidden"); setState("idle");
+    $("pauseBtn").textContent = "⏸ 一時停止";
+    syncBarPad();
   }
 
   // ---------------- ボタン ----------------
@@ -406,6 +423,7 @@
   };
   $("vol").value = Math.round(Mixer.vol * 100);
   $("vol").oninput = () => Mixer.setVolume(+$("vol").value / 100);
+  window.addEventListener("resize", syncBarPad);
 
   // ---------------- 起動時 ----------------
   function loadScripts() {
@@ -417,6 +435,26 @@
       sel.onchange = () => setLS("script", sel.value);
     });
   }
+  function showNotion(n) {
+    if (!n) return;
+    $("notionNote").textContent = n.running ? "同期中…" : (n.message || (n.synced ? "同期済み" : "未同期"));
+    $("notionNote").style.color = (n.synced && !n.ok) || (!n.token_present) ? "#a04a1c" : "";
+  }
+  async function pollNotion(tries) {
+    try {
+      const n = (await (await fetch("/api/notion/status")).json()).notion;
+      showNotion(n);
+      if ((n.running || (!n.synced && n.token_present)) && tries > 0) { setTimeout(() => pollNotion(tries - 1), 1500); return; }
+      if (n.synced) await loadScripts();
+    } catch (_) {}
+  }
+  $("notionSync").onclick = async () => {
+    $("notionSync").disabled = true; $("notionNote").textContent = "同期中…";
+    try { const j = await api("/api/notion/sync", {}); showNotion(j.notion); await loadScripts(); }
+    catch (e) { $("notionNote").textContent = "エラー：" + e.message; }
+    $("notionSync").disabled = false;
+  };
+
   fetch("/api/status").then((x) => x.json()).then((st) => {
     S.status = st; initSettings(st);
     const sel = $("llm"); sel.innerHTML = "";
@@ -424,7 +462,8 @@
     sel.value = LS("llm", st.llm.default === "xai" ? "mock" : st.llm.default);
     const note = () => { const o = st.llm.options.find((x) => x.value === sel.value); $("llmNote").textContent = o ? o.cost + (o.note ? "　" + o.note : "") + (sel.value === "gemini" ? "　うまくいかないとき（混雑・上限）は自動でモックの返事になります。" : "") : ""; setLS("llm", sel.value); };
     sel.onchange = note; note();
-    return loadScripts();
+    if (st.notion) showNotion(st.notion);
+    return loadScripts().then(() => pollNotion(8));
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
 
   window.__tt = { S, Voice, Mic, Mixer, onUserText, onSpeechStart, events: () => S.events, state: () => S.state };

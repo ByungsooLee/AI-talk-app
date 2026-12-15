@@ -53,13 +53,10 @@ with sync_playwright() as p:
     # 台本キューの効果音（自動の番組開始ジングル以外）
     cue = wait_event(page, lambda e: e["type"] == "sfx" and e.get("source") not in ("auto",), timeout=120)
     print("script cue sfx:", cue)
-    # 次の行を話しはじめたら割り込む
-    n0 = len([e for e in events(page) if e["type"] == "line"])
-    wait_event(page, lambda e: e["type"] == "line" and e.get("line") is not None and e["line"] >= 5, timeout=120)
-    wait_event(page, lambda e: e["type"] == "speak" and "将来" in e.get("text", ""), timeout=60)
-    time.sleep(0.8)
+    # 1回目：オープニングの問いかけ待ち（talking）で割り込む → return_line
+    page.wait_for_function("() => window.__tt.state() === 'talking'", timeout=120000)
     st = page.evaluate("window.__tt.state()")
-    print("state before barge:", st)
+    print("state before barge:", st, "line", page.evaluate("window.__tt.S.curLine"))
     page.evaluate("window.__tt.onSpeechStart('vad')")
     time.sleep(0.6)
     page.screenshot(path=str(out / "03_barge_in_listening.png"))
@@ -84,8 +81,10 @@ with sync_playwright() as p:
     # 1回目は問いかけ（ask）の行での割り込み → return_line で次の区切りへ
     assert res.get("source") == "return_line" and nxt.get("line") == barge.get("line") + 1, "問いかけへの返事のあと return_line で次へ進んでいない"
     # 2回目：区切りの途中の行で割り込む → mid_return_line → 言いかけの行から言い直す
-    wait_event(page, lambda e: e["type"] == "line" and e.get("line") == 7, timeout=90)
-    time.sleep(1.2)
+    page.wait_for_function(
+        "() => window.__tt.state() === 'speaking' && window.__tt.S.speakingKind === 'line' && window.__tt.S.curLine === 7",
+        timeout=90000,
+    )
     page.evaluate("window.__tt.onSpeechStart('stt')")
     time.sleep(0.4)
     page.evaluate("window.__tt.onUserText('いまは仕事で頑張ってます', 'voice')")
