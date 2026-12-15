@@ -431,7 +431,8 @@ class Frontend(unittest.TestCase):
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setAutoMic"',
                   'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
                   'id="setShowCues"', 'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
-                  'id="setRate"', 'id="setPitch"', "ヘッドホン", "声で割り込み"):
+                  'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
+                  "話しかけ中の音楽", "小さく流す", "止める"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)
@@ -442,12 +443,18 @@ class Frontend(unittest.TestCase):
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition",
-                  "Mixer.duck()", "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences",
-                  "aiSpeakingGate", "voicebarge", "ignored_during_ai", "replay_skip"):
+                  "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences",
+                  "aiSpeakingGate", "voicebarge", "ignored_during_ai", "replay_skip",
+                  "userTurnBgm", "beginUserTurn", "talkbgm", "orderEventsForPlayback",
+                  "sfx_play", "SFX_WAIT_CAP_SEC"):
             self.assertIn(k, js)
+        mx = (ROOT / "static" / "mixer.js").read_text(encoding="utf-8")
+        for k in ("LISTEN_DUCK_BGM", "beginUserTurn", "endUserTurn", "userTurnMode", 'key === "voice"'):
+            self.assertIn(k, mx)
         self.assertIn('unapproved: "1"', js)          # テスト用に「確認待ちも出す」が既定
         self.assertIn('profile: "dandy"', js)
         self.assertIn('voicebarge: "0"', js)          # 声で割り込みは既定オフ（スピーカーエコー対策）
+        self.assertIn('talkbgm: "duck"', js)          # 話しかけ中は既定で小さく流す
         self.assertNotIn("spotify", js.lower().replace("// 商用曲は絶対に流さない", ""))
 
     def test_no_paid_api_in_play_path(self):

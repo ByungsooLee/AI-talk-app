@@ -2,12 +2,13 @@
 (() => {
   const Mixer = (() => {
     let ctx = null, master = null, sfxBus = null, sfxDuck = null, bgmBus = null, bgmDuck = null, bgmTone = null, bgmHP = null, bgm = null;
-    const BGM_BASE = 0.9, DUCK_BGM = 0.25, DUCK_SFX = 0.7, DUCK_LP_HZ = 900, OPEN_LP_HZ = 18000, DUCK_HP_HZ = 240, OPEN_HP_HZ = 20,
+    const BGM_BASE = 0.9, DUCK_BGM = 0.25, LISTEN_DUCK_BGM = 0.12, DUCK_SFX = 0.7, DUCK_LP_HZ = 900, OPEN_LP_HZ = 18000, DUCK_HP_HZ = 240, OPEN_HP_HZ = 20,
           MELODY_OUT = 0.3, MELODY_IN = 0.8, MELODY_MIN_SILENCE_MS = 1200, GAP_OUT = 0.3, GAP_IN = 0.4,   // すき間BGM（gap_only）は、しゃべり始めで 0.3 秒で消して止める（戻さない）       // しゃべり始めで 0.3 秒で消し、終わって 1.2 秒以上静かなら 0.8 秒で戻す
           FADE_IN = 2.0, FADE_OUT = 1.8;
     const cache = new Map(), narrating = new Set(), log = [];
     const clamp = (v) => Math.max(0, Math.min(1, v));
     let vol = clamp(parseFloat(localStorage.getItem("tt_vol") || "0.8")), muted = localStorage.getItem("tt_muted") === "1";
+    let userTurnMode = null; // null | "duck" | "mute" — リスナーの番（BGMは止めず小さく／または無音）
     if (isNaN(vol)) vol = 0.8;
     function ensure() {
       if (ctx) return ctx;
@@ -30,14 +31,27 @@
       const g = muted ? 0 : vol * vol;                   // 体感に合わせて2乗カーブ
       if (now) master.gain.value = g; else master.gain.setTargetAtTime(g, ctx.currentTime, 0.03);
     }
+    function duckTargets() {
+      // 優先: AI声中は DUCK_BGM（声を絶対に隠さない）→ ユーザー番は小さく／無音 → それ以外はフル
+      const voiceOn = narrating.size > 0;
+      if (voiceOn) return { bgm: DUCK_BGM, sfx: DUCK_SFX, lp: DUCK_LP_HZ, hp: DUCK_HP_HZ, why: "voice" };
+      if (userTurnMode === "mute") return { bgm: 0, sfx: DUCK_SFX, lp: DUCK_LP_HZ, hp: DUCK_HP_HZ, why: "user_mute" };
+      if (userTurnMode === "duck") return { bgm: LISTEN_DUCK_BGM, sfx: DUCK_SFX, lp: DUCK_LP_HZ, hp: DUCK_HP_HZ, why: "user_duck" };
+      return { bgm: 1, sfx: 1, lp: OPEN_LP_HZ, hp: OPEN_HP_HZ, why: "open" };
+    }
     function applyDuck(now) {
       if (!ctx) return;
-      const on = narrating.size > 0, t = ctx.currentTime;
-      if (now) { bgmDuck.gain.value = on ? DUCK_BGM : 1; sfxDuck.gain.value = on ? DUCK_SFX : 1; bgmTone.frequency.value = on ? DUCK_LP_HZ : OPEN_LP_HZ; bgmHP.frequency.value = on ? DUCK_HP_HZ : OPEN_HP_HZ; return; }
-      bgmDuck.gain.setTargetAtTime(on ? DUCK_BGM : 1, t, on ? 0.15 : 0.6);          // なめらかに下げて、ゆっくり戻す
-      bgmTone.frequency.setTargetAtTime(on ? DUCK_LP_HZ : OPEN_LP_HZ, t, on ? 0.15 : 0.6);
-      bgmHP.frequency.setTargetAtTime(on ? DUCK_HP_HZ : OPEN_HP_HZ, t, on ? 0.15 : 0.6);
-      sfxDuck.gain.setTargetAtTime(on ? DUCK_SFX : 1, t, on ? 0.08 : 0.3);
+      const d = duckTargets(), t = ctx.currentTime;
+      const fast = d.why === "voice" || d.why === "user_mute" || d.why === "user_duck";
+      if (now) {
+        bgmDuck.gain.value = d.bgm; sfxDuck.gain.value = d.sfx;
+        bgmTone.frequency.value = d.lp; bgmHP.frequency.value = d.hp;
+        return;
+      }
+      bgmDuck.gain.setTargetAtTime(d.bgm, t, fast ? 0.15 : 0.6);
+      bgmTone.frequency.setTargetAtTime(d.lp, t, fast ? 0.15 : 0.6);
+      bgmHP.frequency.setTargetAtTime(d.hp, t, fast ? 0.15 : 0.6);
+      sfxDuck.gain.setTargetAtTime(d.sfx, t, fast ? 0.08 : 0.3);
     }
     function setVolume(v) { vol = clamp(v); localStorage.setItem("tt_vol", String(vol)); applyMaster(); }
     function setMuted(m) { muted = !!m; localStorage.setItem("tt_muted", muted ? "1" : "0"); applyMaster(); }
@@ -78,11 +92,35 @@
     }
     function narration(key, on) {
       if (on) narrating.add(key); else narrating.delete(key);
-      if (on) killGap();                                  // 声が始まったら、すき間BGMは 0.3 秒で消える
+      // すき間BGMは AI の声が始まったときだけ消す（ユーザー番のダックでは下敷きBGMを止めない）
+      if (on && key === "voice") killGap();
       applyDuck();
       clearTimeout(melodyTimer);
-      if (narrating.size > 0) { if (melodyOpen) setMelodyGate(false); }
-      else if (!melodyOpen) melodyTimer = setTimeout(() => { if (narrating.size === 0) setMelodyGate(true); }, MELODY_MIN_SILENCE_MS);   // チラつき防止
+      if (narrating.size > 0 || userTurnMode) { if (melodyOpen) setMelodyGate(false); }
+      else if (!melodyOpen) melodyTimer = setTimeout(() => { if (narrating.size === 0 && !userTurnMode) setMelodyGate(true); }, MELODY_MIN_SILENCE_MS);   // チラつき防止
+    }
+    function beginUserTurn(mode) {
+      // mode: "duck"（小さく流す）| "mute"（止める＝ゲイン0。ソースは破棄しない）
+      const m = mode === "mute" ? "mute" : "duck";
+      userTurnMode = m;
+      clearTimeout(bargeTimer);
+      applyDuck(true); // 割り込み直後はすぐ下げる（下敷きソースは維持）
+      clearTimeout(melodyTimer);
+      if (melodyOpen) setMelodyGate(false);
+      const t = ctx ? ctx.currentTime : 0;
+      log.push({ type: "user_turn", mode: m, t: +t.toFixed(2) });
+    }
+    function endUserTurn() {
+      if (!userTurnMode) return;
+      userTurnMode = null;
+      clearTimeout(bargeTimer);
+      applyDuck(); // 戻りはなめらか
+      clearTimeout(melodyTimer);
+      if (narrating.size === 0 && !melodyOpen) {
+        melodyTimer = setTimeout(() => { if (narrating.size === 0 && !userTurnMode) setMelodyGate(true); }, MELODY_MIN_SILENCE_MS);
+      }
+      const t = ctx ? ctx.currentTime : 0;
+      log.push({ type: "user_turn_end", t: +t.toFixed(2) });
     }
     async function load(url) {
       if (!url) return null;
@@ -93,15 +131,27 @@
       cache.set(url, buf); return buf;
     }
     async function preload(urls) { try { await Promise.all(urls.map(load)); } catch (_) {} }
-    async function playSfx(url, level = 0.9, id = "") {
-      const c = ensure(); if (!c || muted) return false;
+    async function playSfx(url, level = 0.9, id = "", opts) {
+      // 戻り値: { ok, duration } — 呼び出し側が声と重ねないよう待ち時間を決める
+      const c = ensure(); if (!c || muted) return { ok: false, duration: 0 };
       if (c.state === "suspended") await c.resume();
-      const buf = await load(url); if (!buf) return false;
+      const buf = await load(url); if (!buf) return { ok: false, duration: 0 };
       const src = c.createBufferSource(); src.buffer = buf;
       const g = c.createGain(); g.gain.value = clamp(level);
-      src.connect(g); g.connect(sfxBus); src.start();
-      log.push({ type: "sfx", id, t: +c.currentTime.toFixed(2), ducked: narrating.size > 0 });
-      return true;
+      const fadeCap = opts && opts.fadeAfterSec;
+      src.connect(g); g.connect(sfxBus);
+      const t0 = c.currentTime;
+      src.start(t0);
+      const duration = buf.duration || 0;
+      // 声を始めるために早めに切る場合はフェードアウト（ソースは残すが音量を下げる）
+      if (fadeCap != null && fadeCap > 0 && duration > fadeCap) {
+        const ft = t0 + fadeCap;
+        g.gain.setValueAtTime(clamp(level), ft);
+        g.gain.linearRampToValueAtTime(0, ft + 0.25);
+        try { src.stop(ft + 0.3); } catch (_) {}
+      }
+      log.push({ type: "sfx", id, t: +t0.toFixed(2), ducked: narrating.size > 0 || !!userTurnMode, duration: +duration.toFixed(2) });
+      return { ok: true, duration };
     }
     function fadeOutNode(b, sec) {
       const t = ctx.currentTime;
@@ -143,13 +193,16 @@
       g.linearRampToValueAtTime(0.2, t + 0.7); g.linearRampToValueAtTime(0.2, t + 1.3); g.linearRampToValueAtTime(1, t + 3.0);
       log.push({ type: "dip", t: +t.toFixed(2) });
     }
-    let barge = 0;
-    function duck() { narration("barge", true); clearTimeout(barge); barge = setTimeout(() => narration("barge", false), 6000); }
-    function restore() { clearTimeout(barge); narration("barge", false); }
+    let bargeTimer = 0;
+    // 互換: duck/restore。旧実装は 6 秒で自動解除していたが、長話の途中で音楽が戻ってしまい不自然なので明示 end まで維持する
+    function duck(mode) { beginUserTurn(mode === "mute" ? "mute" : "duck"); }
+    function restore() { endUserTurn(); }
     function state() {
+      const tgt = duckTargets();
       return { ctx: ctx ? ctx.state : "none", muted, vol, masterGain: master ? +master.gain.value.toFixed(3) : null,
                bgm: bgm ? bgm.url : null, bgmGain: bgm ? +bgm.gain.gain.value.toFixed(3) : null,
-               narrating: [...narrating], bgmDuck: bgmDuck ? +bgmDuck.gain.value.toFixed(3) : null,
+               narrating: [...narrating], userTurnMode, bgmDuck: bgmDuck ? +bgmDuck.gain.value.toFixed(3) : null,
+               bgmDuckTarget: tgt.bgm, duckWhy: tgt.why,
                gap: gap ? { id: gap.id, gain: +gap.gain.gain.value.toFixed(3) } : null,
                melody: { open: melodyOpen, gain: bgm && bgm.stemGate ? +bgm.stemGate.gain.value.toFixed(3) : null },
                bgmLowpassHz: bgmTone ? Math.round(bgmTone.frequency.value) : null, bgmHighpassHz: bgmHP ? Math.round(bgmHP.frequency.value) : null,
@@ -157,7 +210,8 @@
     }
     // 商用曲は絶対に自動再生しない
     function playCommercial() { return false; }
-    return { ensure, playSfx, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, narration, setVolume, setMuted, preload, state, load,
+    return { ensure, playSfx, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, beginUserTurn, endUserTurn, narration, setVolume, setMuted, preload, state, load,
+             DUCK_BGM, LISTEN_DUCK_BGM,
              get ctx() { return ctx; }, get out() { return master; },
              get vol() { return vol; }, get muted() { return muted; }, playCommercial };
   })();

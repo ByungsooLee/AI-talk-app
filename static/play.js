@@ -63,7 +63,15 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", voicebarge: "0", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", voicebarge: "0", talkbgm: "duck", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
+  function talkBgmMode() {
+    const v = ($("setTalkBgm") && $("setTalkBgm").value) || cfg("talkbgm") || "duck";
+    return v === "mute" ? "mute" : "duck";
+  }
+  function userTurnBgm(on) {
+    if (on) Mixer.beginUserTurn(talkBgmMode());
+    else Mixer.endUserTurn();
+  }
   const cfg = (k) => LS(k, DEF[k]);
   const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
   const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
@@ -101,6 +109,7 @@
     $("setName").checked = cfg("name") === "1"; $("setUnapproved").checked = cfg("unapproved") === "1";
     $("setAutoMic").checked = cfg("automic") === "1";
     $("setVoiceBarge").checked = cfg("voicebarge") === "1";
+    $("setTalkBgm").value = cfg("talkbgm") === "mute" ? "mute" : "duck";
     $("setShowCues").checked = cfg("showcues") === "1";
     $("setSpeechDebug").checked = cfg("speechdbg") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
@@ -119,6 +128,7 @@
       setLS("profile", $("setProfile").value); setLS("voice", $("setVoice").value); setLS("opening", $("setOpening").value);
       setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
       setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
+      setLS("talkbgm", $("setTalkBgm").value === "mute" ? "mute" : "duck");
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
       setLS("showcues", $("setShowCues").checked ? 1 : 0); setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
       setLS("ttsv", $("setTtsVoice").value); setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
@@ -129,7 +139,7 @@
       syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
       syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setVoiceBarge", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
     $("setRate").addEventListener("input", save);
     $("setPitch").addEventListener("input", save);
@@ -694,7 +704,7 @@
       log("barge_in", { how, line: S.curLine });
       try { Voice.speechLog("barge_in", { how, line: S.curLine }); } catch (_) {}
     }
-    Mixer.duck();
+    userTurnBgm(true);
     setState("listening");
     clearTimeout(S.listenTimer);
     const arm = (ms, tries) => { S.listenTimer = setTimeout(() => {
@@ -703,12 +713,12 @@
       if (heard && Mic.isEcho(heard)) {
         try { Voice.speechLog("false_barge_echo", { heard: heard.slice(0, 40) }); } catch (_) {}
         log("false_barge", { reason: "echo" });
-        S.falseBarge = true; S.cutPending = false; Mixer.restore(); setState("speaking"); wake();
+        S.falseBarge = true; S.cutPending = false; userTurnBgm(false); setState("speaking"); wake();
         return;
       }
       if (heard && tries > 0) return arm(2500, tries - 1);                 // まだ話している途中
       if (heard) return onUserText(heard, "voice");                          // 聞き取れたところまでで送る
-      log("false_barge", {}); S.falseBarge = true; S.cutPending = false; Mixer.restore(); setState("speaking"); wake();   // 物音だけ → 言いかけの文から言い直す
+      log("false_barge", {}); S.falseBarge = true; S.cutPending = false; userTurnBgm(false); setState("speaking"); wake();   // 物音だけ → 言いかけの文から言い直す
     }, ms); };
     arm(MANUAL_BARGE[how] ? 12000 : 4000, 2);
   }
@@ -729,30 +739,88 @@
   function nowPlaying(kind, id) { const el = $("nowPlaying"); el.dataset[kind] = id || ""; el.textContent = (el.dataset.bgm ? "♪ BGM: " + el.dataset.bgm : "") + (el.dataset.sfx ? "　🔊 " + el.dataset.sfx : ""); }
   function setAI(ai) { if (!ai) return; $("aiBadge").textContent = ai.label + (ai.provider === "gemini" ? "（無料枠 " + ai.calls + "/" + ai.max_calls + "）" : ""); }
 
-  async function playCue(ev) {
+  const SFX_WAIT_CAP_SEC = 1.5;
+  const SFX_GAP_MS = 250;
+  // 同一行内で speech のあとに来る SFX を、その行の先頭（発話前）へ持ち上げる。声の途中で鳴らさない。
+  function orderEventsForPlayback(evs) {
+    const src = (evs || []).slice();
+    const out = [];
+    let i = 0;
+    while (i < src.length) {
+      if (src[i].kind === "return") { out.push(src[i++]); continue; }
+      // 番組頭のジングル／BGM（line なし）は発話より前に、出現順のまま
+      if (src[i].line == null && src[i].kind !== "speech") {
+        while (i < src.length && src[i].line == null && src[i].kind !== "speech" && src[i].kind !== "return") {
+          out.push(src[i++]);
+        }
+        continue;
+      }
+      const line = src[i].line;
+      const block = [];
+      while (i < src.length && src[i].kind !== "return") {
+        if (src[i].line != null && line != null && src[i].line !== line) break;
+        if (src[i].line == null && src[i].kind !== "pause" && block.some((e) => e.kind === "speech")) break;
+        block.push(src[i++]);
+      }
+      const sfx = block.filter((e) => e.kind === "sfx");
+      const bgm = block.filter((e) => e.kind === "bgm");
+      const other = block.filter((e) => e.kind !== "sfx" && e.kind !== "bgm" && e.kind !== "speech" && e.kind !== "pause");
+      const speechish = block.filter((e) => e.kind === "speech" || e.kind === "pause");
+      out.push(...bgm, ...sfx, ...other, ...speechish);
+    }
+    return out;
+  }
+  async function playCue(ev, opts) {
     if (ev.kind === "music" || ev.autoplay_music) return;          // 商用曲は絶対に流さない
     const ack = (ok) => { if (ev.sound_n && S.sid) api("/api/sound_ack", { session_id: S.sid, n: ev.sound_n, played: !!ok }).catch(() => {}); };
-    if (ev.kind === "sfx" && ev.url) { const ok = await Mixer.playSfx(ev.url, ev.intensity || 0.9, ev.sfx_id || ev.label); nowPlaying("sfx", ev.sfx_id || ev.label); setTimeout(() => nowPlaying("sfx", ""), 2500); ack(ok); log("sfx", { id: ev.sfx_id || ev.label, source: ev.source }); }
-    else if (ev.kind === "bgm") {
+    if (ev.kind === "sfx" && ev.url) {
+      // 声の再生中には絶対に重ねない
+      if (Voice.speaking()) {
+        try { await Voice.waitSynthIdle(2000); } catch (_) {}
+        while (Voice.speaking() && !S.cutPending) await sleep(40);
+      }
+      const waitCap = Math.min(SFX_WAIT_CAP_SEC, Math.max(0.15, +(ev.hold_sec || ev.dur || SFX_WAIT_CAP_SEC)));
+      const res = await Mixer.playSfx(ev.url, ev.intensity || 0.9, ev.sfx_id || ev.label, { fadeAfterSec: waitCap });
+      const ok = !!(res && res.ok);
+      const dur = (res && res.duration) || 0;
+      nowPlaying("sfx", ev.sfx_id || ev.label); setTimeout(() => nowPlaying("sfx", ""), 2500);
+      ack(ok);
+      log("sfx", { id: ev.sfx_id || ev.label, source: ev.source, duration: dur });
+      try { Voice.speechLog("sfx_play", { id: ev.sfx_id || ev.label, source: ev.source || "cue", duration: +dur.toFixed(2), wait: waitCap }); } catch (_) {}
+      // 鳴り終わり（または上限）まで待ってから短い間 → そのあと声
+      const waitMs = Math.round(Math.min(waitCap, dur > 0 ? dur : waitCap) * 1000);
+      await sleep(waitMs);
+      if (!(opts && opts.skipGap)) await sleep(SFX_GAP_MS);
+      return;
+    }
+    if (ev.kind === "bgm") {
       if (ev.action === "start" && ev.url) { const ok = await Mixer.startBgm(ev.url, (ev.volume || 1) * (ev.intensity || 1), ev.sfx_id || ev.label, ev.stem_url || ""); nowPlaying("bgm", ev.sfx_id || ev.label); ack(ok); log("bgm", { id: ev.sfx_id || ev.label }); }
       else if (ev.action === "gap" && ev.url) { const ok = await Mixer.startGap(ev.url, (ev.volume || 1) * (ev.intensity || 1), ev.sfx_id || ev.label, ev.stem_url || "", ev.hold_sec || 3); ack(ok); }
       else if (ev.action === "stop") { Mixer.stopBgm(0); nowPlaying("bgm", ""); }
       else if (ev.action === "fade_out") { Mixer.stopBgm(2.5); nowPlaying("bgm", ""); }
       else if (ev.action === "segment_dip") Mixer.segmentDip();
+      // gap の hold は「黙って聴かせる」用。SFX とは別（声はまだ出ない前提）
+      if (ev.action === "gap" && ev.hold_sec) await sleep(Math.min(ev.hold_sec, 6) * 1000);
+      else if (ev.action === "start" && ev.hold_sec) await sleep(Math.min(ev.hold_sec, 2) * 1000);
     }
   }
 
   // 1回分の応答（イベントの列）を順に再生する。割り込まれたら {cut:true, rest} を返す
   async function perform(r, kind) {
     const d = add("host"); const body = document.createElement("span"); d.appendChild(body);
-    const evs = r.events || [];
+    const rawEvs = r.events || [];
+    const evs = orderEventsForPlayback(rawEvs);
     if (r.prefetch) Voice.prefetch(r.prefetch);
     Voice.prefetch(evs.filter((e) => e.kind === "speech").map((e) => e.text));
     S.speakingKind = kind; S.curLine = kind === "line" ? r.line : null;
+    S.sfxActiveUntil = 0;
     for (let i = 0; i < evs.length; i++) {
       const ev = evs[i];
       if (S.cutPending) { chip(body, "cut", "✂ ここで割り込み"); return { cut: true, rest: evs.slice(i), r, d, body }; }
       if (ev.kind === "speech") {
+        // SFX の余韻が残っていれば待つ
+        const left = (S.sfxActiveUntil || 0) - Date.now();
+        if (left > 0) await sleep(left);
         const sp = document.createElement("span");
         setState("speaking");
         // キャプション／ログは読み上げ開始（onstart）まで出さない
@@ -763,10 +831,13 @@
       } else if (ev.kind === "pause") { await sleep(Math.min(900, (ev.dur || 0.6) * 700)); }
       else if (ev.kind === "sfx") {
         const ai = ev.source === "reaction"; chip(body, (ai ? "ai" : "sfx") + " dev", (ai ? "🎛 反応の効果音: " : "🔊 ") + (ev.sfx_id || ev.label));
-        await playCue(ev); await sleep(ev.hold_sec ? Math.min(ev.hold_sec, 4) * 1000 : 350);
+        const t0 = Date.now();
+        await playCue(ev);
+        S.sfxActiveUntil = Date.now(); // playCue 内で待ち済み
+        log("sfx_gap", { id: ev.sfx_id || ev.label, waited_ms: Date.now() - t0 });
       } else if (ev.kind === "bgm") {
         if (ev.action === "start") chip(body, "bgm dev", "♪ " + (ev.sfx_id || ev.label));
-        await playCue(ev); if (ev.hold_sec) await sleep(Math.min(ev.hold_sec, 6) * 1000);
+        await playCue(ev);
       } else if (ev.kind === "return") chip(body, "ret", "↩ 台本へ");
     }
     if (r.ai) setAI(r.ai);
@@ -797,7 +868,7 @@
       const text = S.pending.shift();
       turns += 1;
       const last = turns >= maxTurns;
-      setState("thinking"); Mixer.duck();
+      setState("thinking"); userTurnBgm(true);
       const cut = S.cut; S.cut = null; S.cutPending = false;
       let r;
       try { r = await api("/api/interrupt", { session_id: S.sid, text, hold: !last, cut_line: cut ? cut.line : null }); }
@@ -805,9 +876,9 @@
       log("reply", { text: r.text, cls: r.interrupt && r.interrupt["class"], held: r.interrupt && r.interrupt.held, ai: r.ai && r.ai.state, sfx: r.interrupt && r.interrupt.sfx });
       const p = await perform(r, "reply");
       if (p.cut) { if (!S.pending.length) await waitFor(6000); continue; }        // 返事の途中でまた話しかけられた
-      if (!r.interrupt || !r.interrupt.held) { Mixer.restore(); return; }        // 終わり・上限：返事＋戻りの一言まで言った
-      // 会話待ち：黙っていたら戻る
-      setState("talking"); Mixer.restore();
+      if (!r.interrupt || !r.interrupt.held) { userTurnBgm(false); return; }        // 終わり・上限：返事＋戻りの一言まで言った
+      // 会話待ち：BGMは小さく流したまま（ユーザーの番）
+      setState("talking"); userTurnBgm(true);
       const win = Math.max(2, +$("setWindow").value || 6) * 1000;
       let until = Date.now() + win;
       while (Date.now() < until && !S.pending.length && S.running) {
@@ -820,7 +891,7 @@
     S.cutPending = false;
     try { const r = await api("/api/resume", { session_id: S.sid }); log("resume", { text: r.text, source: r.return_source, resume_line: r.resume_line }); if (r.resumed) await perform(r, "bridge"); }
     catch (e) { add("sys", "通信エラー：" + e.message); }
-    Mixer.restore();
+    userTurnBgm(false);
   }
 
   // ---------------- 番組の進行 ----------------
@@ -860,9 +931,11 @@
       if (p.cut) { replay = p; if (!S.pending.length) await waitFor(4500); continue; }
       if (r.done) { S.ended = true; setState("ended"); add("sys", "台本はここまで。「最初から」でもう一度。"); Mixer.stopBgm(3); break; }
       if (r.awaiting_listener) {
-        setState("talking"); add("sys", "（問いかけ：" + r.wait_sec + "秒、話しかけを待ちます）");
+        setState("talking"); userTurnBgm(true);
+        add("sys", "（問いかけ：" + r.wait_sec + "秒、話しかけを待ちます）");
         const until = Date.now() + (r.wait_sec + 2) * 1000;
         while (Date.now() < until && !S.pending.length) { await waitFor(until - Date.now()); if (S.state === "listening") await waitFor(3000); }
+        if (!S.pending.length) userTurnBgm(false);
       } else await sleep(250);
     }
   }
@@ -895,7 +968,7 @@
   }
 
   function reset() {
-    S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); Mixer.stopBgm(0.5); wake();
+    S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…"; nowPlaying("bgm", ""); nowPlaying("sfx", "");
     $("setup").classList.remove("hidden"); $("stage").classList.add("hidden"); $("bar").classList.add("hidden"); setState("idle");
     $("pauseBtn").textContent = "⏸ 一時停止";
@@ -920,11 +993,23 @@
   $("sendBtn").onclick = sendText;
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendText(); } });
   $("text").addEventListener("input", () => { if ($("text").value.trim() && (Voice.speaking() || S.state === "speaking")) onSpeechStart("typing"); });
-  $("backBtn").onclick = () => { S.pending = []; clearTimeout(S.listenTimer); if (S.state === "listening") { S.falseBarge = true; S.cutPending = false; setState("speaking"); } wake(); };
+  $("backBtn").onclick = () => {
+    S.pending = []; clearTimeout(S.listenTimer);
+    if (S.state === "listening" || S.state === "talking" || S.state === "thinking") {
+      S.falseBarge = true; S.cutPending = false; setState("speaking");
+    }
+    userTurnBgm(false);
+    wake();
+  };
   $("pauseBtn").onclick = () => {
     S.paused = !S.paused; $("pauseBtn").textContent = S.paused ? "▶ 再開" : "⏸ 一時停止";
-    if (S.paused) { if (Voice.speaking()) { S.cutPending = true; if (S.curLine != null && S.speakingKind === "line") S.cut = { line: S.curLine }; Voice.stop(); S.falseBarge = true; } setState("paused"); }
-    else { S.cutPending = false; setState("speaking"); wake(); }
+    if (S.paused) {
+      if (Voice.speaking()) { S.cutPending = true; if (S.curLine != null && S.speakingKind === "line") S.cut = { line: S.curLine }; Voice.stop(); S.falseBarge = true; }
+      userTurnBgm(true); // 一時停止中も設定どおり小さく／止める（下敷きは破棄しない）
+      setState("paused");
+    } else {
+      S.cutPending = false; userTurnBgm(false); setState("speaking"); wake();
+    }
   };
   $("vol").value = Math.round(Mixer.vol * 100);
   $("volVal").textContent = $("vol").value;
@@ -984,6 +1069,6 @@
   window.__tt = {
     S, Voice, Mic, Mixer, onUserText, onSpeechStart,
     events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
-    aiSpeakingGate, voiceBargeOn,
+    aiSpeakingGate, voiceBargeOn, orderEventsForPlayback, userTurnBgm, talkBgmMode,
   };
 })();

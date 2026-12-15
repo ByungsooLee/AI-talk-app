@@ -27,6 +27,13 @@
       </label>
       <p class="hint" id="setProfileHint"></p>
       <p class="hint">選曲に合わせて効果音（SFX）の雰囲気も切り替わります</p>
+      <label class="field">話しかけ中の音楽
+        <select id="setTalkBgm">
+          <option value="duck">小さく流す</option>
+          <option value="mute">止める</option>
+        </select>
+      </label>
+      <p class="hint">AIが話しているあいだは、どちらの設定でも声の下に小さくなります</p>
       <label class="field range">音量
         <span class="range-row"><input id="vol" type="range" min="0" max="100"> <span id="volVal"></span></span>
       </label>
