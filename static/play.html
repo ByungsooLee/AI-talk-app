@@ -67,6 +67,14 @@
           <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
         </label>
       </div>
+      <div class="compare-box" id="voiceCompareBox">
+        <h4 class="compare-title">声の比較（固定文・計測）</h4>
+        <p class="hint">同じ固定文を、使える TTS で順に聴きます（ja/en/ko は上の言語設定）。</p>
+        <div class="notion-row">
+          <button type="button" id="voiceCompareBtn">固定文で声を比較</button>
+        </div>
+        <pre id="voiceCompareLog" class="compare-log" aria-live="polite"></pre>
+      </div>
     </section>
 
     <section class="set-group" aria-labelledby="g-mic">
@@ -101,7 +109,18 @@
       <label class="field">声（ガチ／有料時）
         <select id="ttsPaid"></select>
       </label>
-      <p class="hint">有料キーが無い項目は選べません。既定は無料＝Gemini＋端末の声、ガチ＝Gemini有料＋Chirp 3 HD。</p>
+      <p class="hint">有料キーが無い項目は選べません。既定は無料＝Gemini＋端末の声、ガチ＝Gemini有料＋Chirp 3 HD。OpenAI GPT-6 Luna もキーがあれば選択可。</p>
+      <div class="compare-box" id="llmCompareBox">
+        <h4 class="compare-title">LLM 比較（固定シナリオ・テキストのみ）</h4>
+        <p class="hint">ゲスト発話3本を、選択中の LLM で試し返事（TTSなし・計測）。</p>
+        <label class="field">試す LLM
+          <select id="llmCompareSelect"></select>
+        </label>
+        <div class="notion-row">
+          <button type="button" id="llmCompareBtn">シナリオを試す</button>
+        </div>
+        <pre id="llmCompareLog" class="compare-log" aria-live="polite"></pre>
+      </div>
       <div class="notion-row">
         <button type="button" id="notionSync">話題を再読み込み</button>
         <span id="notionNote" class="note"></span>
@@ -157,6 +176,7 @@
       <p id="showClock" class="show-clock" aria-live="off">00:00</p>
       <span id="paidBadge" class="paid-badge free" title="無料／有料">無料</span>
       <label class="chk gachi-inline"><input type="checkbox" id="sessionPaid" title="手動でガチ／無料を切替"> ガチ</label>
+      <span id="latencyBadge" class="latency-badge" title="計測：ゲスト発話確定→最初の音声再生">計測 —</span>
     </div>
     <p id="paidNotice" class="paid-notice hidden" role="status"></p>
     <div id="now" class="now" aria-live="polite" title="タップで割り込み" role="button" tabindex="0"><span id="nowText">…</span></div>
@@ -164,6 +184,14 @@
       <summary>AI残枠・目安（アプリ内集計）</summary>
       <pre id="quotaStageBody" class="quota-body" aria-live="polite">—</pre>
       <p class="quota-links" id="quotaStageLinks"></p>
+    </details>
+    <details class="quota-box" id="measureBox">
+      <summary>計測ログ（セッション）</summary>
+      <p class="hint">ゲスト発話確定→最初の音声再生までの遅延など。公式請求ではありません。</p>
+      <pre id="measureBody" class="quota-body" aria-live="polite">—</pre>
+      <div class="notion-row">
+        <button type="button" id="measureDownload">計測JSONをダウンロード</button>
+      </div>
     </details>
     <div id="log" class="log" aria-live="polite"></div>
   </section>

@@ -311,6 +311,35 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   line-height: 1.55;
   color: var(--muted);
 }
+.latency-badge {
+  font-size: 11px;
+  color: var(--muted);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.compare-box {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.compare-title {
+  margin: 0 0 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.compare-log {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 180px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  background: rgba(255,255,255,0.55);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+}
 .quota-links a {
   color: #6b4a2e;
   text-decoration: underline;

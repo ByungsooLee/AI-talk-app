@@ -31,7 +31,13 @@
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
     paid: false, tts: "browser", paidNotice: "", costMode: "auto",
+    // 計測・発話デバウンス
+    measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
+    lastLatencyMs: null, inFlightUtterance: false,
+    utteranceBuf: "", utteranceTimer: 0, lastSentUtterance: "", lastSentAt: 0,
+    sfxQueue: [],
   };
+  const UTTERANCE_DEBOUNCE_MS = 700;
 
   function fmtClock(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -184,8 +190,62 @@
     if (u.exhausted_today && u.exhausted_today.length) {
       lines.push("本日枯渇: " + u.exhausted_today.join(", "));
     }
+    const op = u.official_prices || {};
+    if (op.openai_gpt6_luna && op.openai_gpt6_luna.confirmed) {
+      const o = op.openai_gpt6_luna;
+      lines.push("【OpenAI GPT-6 Luna・公式確認】入力 $" + o.usd_per_1m_input + " / 出力 $" + o.usd_per_1m_output + " per 1M tok（円換算: " + (o.jpy_conversion || "未確認") + "）");
+    }
     lines.push("※サーバーは再起動でリセット。端末集計と大きい方を表示。");
     return lines.join("\n");
+  }
+  function renderMeasure() {
+    const el = $("measureBody");
+    const badge = $("latencyBadge");
+    if (badge) {
+      badge.textContent = S.lastLatencyMs != null ? ("計測 " + S.lastLatencyMs + "ms") : "計測 —";
+    }
+    if (!el) return;
+    if (!S.measureLog.length) { el.textContent = "—"; return; }
+    el.textContent = S.measureLog.slice(-12).map((m, i) => {
+      const n = S.measureLog.length - 12 + i + 1;
+      const idx = n > 0 ? n : i + 1;
+      return "#" + idx
+        + " 合計" + (m.total_ms != null ? m.total_ms + "ms" : "—")
+        + " LLM" + (m.llm_ms != null ? m.llm_ms + "ms" : "—")
+        + " TTS" + (m.tts_ms != null ? m.tts_ms + "ms" : "—")
+        + " " + (m.llm_model || m.llm_provider || "?")
+        + "/" + (m.tts || "?")
+        + (m.question_repeated_previous ? " ⚠再質問" : "");
+    }).join("\n");
+  }
+  function downloadMeasureJson() {
+    const payload = {
+      label: "計測",
+      note: "ゲスト発話確定（最終認識）→最初の音声再生までの遅延など。公式請求ではありません。",
+      session_id: S.sid,
+      lang: S.lang,
+      cost_mode: S.costMode,
+      started_at: S.startedAt || null,
+      turns: S.measureLog,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "teatender-measure-" + (S.sid || "session").slice(0, 8) + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function markGuestSpeechFinal() {
+    S.latencyGuestEndAt = Date.now();
+    S.latencyPending = true;
+  }
+  function noteFirstAudio() {
+    if (!S.latencyPending || !S.latencyGuestEndAt) return null;
+    const ms = Math.max(0, Date.now() - S.latencyGuestEndAt);
+    S.latencyPending = false;
+    S.lastLatencyMs = ms;
+    renderMeasure();
+    return ms;
   }
   function renderQuotaLinks(u) {
     const html = ((u && u.dashboards) || []).map((d) =>
@@ -425,6 +485,7 @@
         try { syn.speak(u); } catch (_) { finish("done"); }
       });
     }
+    // speakAida / speakServerTts already call onStart when audio begins
     async function speakServerTts(voiceName, text, onStart) {
       try {
         const q = new URLSearchParams({
@@ -471,7 +532,12 @@
       const audio = opts && opts.audio;
       cancelled = false;
       Mixer.narration("voice", true);
+      let firstFired = false;
       const onCap = (src) => {
+        if (!firstFired) {
+          firstFired = true;
+          if (opts && opts.onFirstAudio) opts.onFirstAudio(src);
+        }
         noteAiSpeech(text);
         $("nowText").textContent = text;
         $("now").classList.remove("cut");
@@ -648,7 +714,8 @@
     function pushEnd() {
       manual = false;
       if (interim.trim()) { const t = interim.trim(); interim = ""; onUserText(t, "voice"); }
-      else setState("talking");
+      if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); flushVoiceUtterance(); }
+      else if (!interim.trim() && !S.utteranceBuf) setState("talking");
       if (!$("setAutoMic").checked) wantRec = false;
     }
     return { start, shutdown, pushStart, pushEnd, setLang, isEcho, get interim() { return interim; } };
@@ -668,18 +735,60 @@
       S.bargeCooldownUntil = Date.now() + 1200;
     }
   }
+  function enqueueUtterance(text, how) {
+    const t = (text || "").trim();
+    if (!t) return;
+    // thinking / 送信待ち中は同一発話に結合（二重 LLM 防止）
+    if (S.pending.length || S.inFlightUtterance || S.state === "thinking") {
+      if (S.pending.length) {
+        const last = S.pending[S.pending.length - 1];
+        if (t !== last && !last.endsWith(t)) S.pending[S.pending.length - 1] = (last + " " + t).trim();
+      } else {
+        S.pending.push(t);
+      }
+      add("user", t);
+      log("user_text_coalesced", { text: t, how });
+      setState("thinking");
+      wake();
+      return;
+    }
+    const key = t.replace(/\s+/g, " ");
+    if (key === S.lastSentUtterance && (Date.now() - S.lastSentAt) < 2500) {
+      log("user_text_deduped", { text: t, how });
+      return;
+    }
+    S.lastSentUtterance = key;
+    S.lastSentAt = Date.now();
+    markGuestSpeechFinal();
+    add("user", t);
+    S.pending.push(t);
+    S.cutPending = false;
+    log("user_text", { text: t, how });
+    setState("thinking");
+    wake();
+  }
+  function flushVoiceUtterance() {
+    S.utteranceTimer = 0;
+    const t = (S.utteranceBuf || "").trim();
+    S.utteranceBuf = "";
+    if (t) enqueueUtterance(t, "voice");
+  }
   function onUserText(text, how) {
     if (!text || !S.running) return;
     if (how === "voice" && Mic.isEcho(text)) {
       log("echo_ignored", { heard: text, how });
       return;
     }
-    add("user", text);
-    S.pending.push(text);
-    S.cutPending = false;
-    log("user_text", { text, how });
-    setState("thinking");
-    wake();
+    // 音声の最終結果はデバウンスして1発話にまとめる
+    if (how === "voice") {
+      S.utteranceBuf = (S.utteranceBuf ? (S.utteranceBuf + " " + text) : text).trim();
+      if (S.utteranceTimer) clearTimeout(S.utteranceTimer);
+      S.utteranceTimer = setTimeout(flushVoiceUtterance, UTTERANCE_DEBOUNCE_MS);
+      setState("listening");
+      return;
+    }
+    if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); flushVoiceUtterance(); }
+    enqueueUtterance(text, how || "text");
   }
 
   let wakeFn = null;
@@ -698,7 +807,29 @@
     return j;
   }
 
-  async function performChunk(r) {
+  function guestMicBusy() {
+    return S.state === "listening" || !!Mic.interim || !!S.utteranceBuf;
+  }
+  async function playAppSfx(ev) {
+    // AI発話中・ゲスト発話中は鳴らさずスキップ（開幕ジングル以外はキューしない）
+    if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
+      log("sfx_skipped", { role: ev.role, reason: "busy" });
+      return false;
+    }
+    try {
+      await Mixer.playSfx(ev.url || "/static/sfx/self/chime_close.wav", 0.85, ev.sfx_id || ev.role || "sfx");
+      log("sfx", { role: ev.role, url: ev.url });
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+  async function performChunk(r, measureCtx) {
+    if (r && r.deduped) {
+      applyTiming(r);
+      log("deduped_chunk", { chunk_index: r.chunk_index });
+      return { cut: false, deduped: true };
+    }
     applyChunkLang(r);
     applyTiming(r);
     const d = add("host");
@@ -709,6 +840,20 @@
     setAI(r.ai);
     if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
     log("ai", { provider: r.ai && r.ai.provider, state: r.ai && r.ai.state, reason: r.ai && r.ai.reason, calls: r.calls, wrap: r.wrap_mode, paid: r.paid });
+    let firstAudioMs = null;
+    let ttsStartedAt = 0;
+    let ttsMs = null;
+    const markAudio = () => {
+      if (firstAudioMs != null) return;
+      const total = noteFirstAudio();
+      firstAudioMs = total;
+      if (ttsStartedAt) ttsMs = Math.max(0, Date.now() - ttsStartedAt);
+      if (measureCtx) {
+        measureCtx.total_ms = total;
+        measureCtx.tts_ms = ttsMs;
+        measureCtx.first_audio_at = Date.now();
+      }
+    };
     for (const ev of r.events || []) {
       if (S.cutPending) return { cut: true };
       if (ev.kind === "jingle") {
@@ -728,16 +873,46 @@
         log("jingle", { wait_ms: waitMs, played_ms: Math.round(played) });
         continue;
       }
+      if (ev.kind === "sfx") {
+        // ホスト発話のあとに鳴らす想定。ビジーならスキップ。
+        await playAppSfx(ev);
+        continue;
+      }
       if (ev.kind === "speech") {
         setState("speaking");
         const how = S.tts || $("setVoice").value || "browser";
         const wantAida = (how === "aida" || !!ev.audio) && S.lang === "ja";
+        ttsStartedAt = Date.now();
         const res = await Voice.speak(ev.text, {
           audio: wantAida ? ev.audio : null,
+          onFirstAudio: markAudio,
           onLog: () => { body.textContent = (body.textContent || "") + ev.text + " "; },
         });
         if (res === "cut") return { cut: true };
       }
+    }
+    if (measureCtx) {
+      const m = r.measurement || {};
+      const entry = {
+        label: "計測",
+        at: new Date().toISOString(),
+        chunk_index: r.chunk_index,
+        phase: r.phase,
+        llm_model: m.llm_model || (r.ai && r.ai.model) || null,
+        llm_provider: m.llm_provider || (r.ai && r.ai.provider) || null,
+        tts: S.tts || $("setVoice").value || "browser",
+        total_ms: measureCtx.total_ms != null ? measureCtx.total_ms : firstAudioMs,
+        llm_ms: m.llm_ms != null ? m.llm_ms : (r.ai && r.ai.latency_ms),
+        tts_ms: measureCtx.tts_ms != null ? measureCtx.tts_ms : ttsMs,
+        reply_text: r.text || m.reply_text || "",
+        question_repeated_previous: !!(m.question_repeated_previous),
+        guest_text: measureCtx.guest_text || "",
+      };
+      S.measureLog.push(entry);
+      if (S.measureLog.length > 200) S.measureLog.shift();
+      if (entry.total_ms != null) S.lastLatencyMs = entry.total_ms;
+      renderMeasure();
+      log("measure", entry);
     }
     return { cut: false };
   }
@@ -757,9 +932,12 @@
     while (my === S.loopId && S.running && !S.ended) {
       if (S.paused) { await waitFor(800); continue; }
       if (S.pending.length) {
+        // デバウンス残りがあれば先にフラッシュ
+        if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); flushVoiceUtterance(); }
         const text = S.pending.shift();
         setState("thinking"); userTurnBgm(true);
         S.cutPending = false;
+        S.inFlightUtterance = true;
         let r;
         try {
           r = await api("/api/freetalk/chunk", {
@@ -767,10 +945,11 @@
           });
           S.wrapPending = false;
         }
-        catch (e) { add("sys", "通信エラー：" + e.message); await sleep(1500); continue; }
+        catch (e) { S.inFlightUtterance = false; add("sys", "通信エラー：" + e.message); await sleep(1500); continue; }
         log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
         userTurnBgm(false);
-        const p = await performChunk(r);
+        const p = await performChunk(r, { guest_text: text });
+        S.inFlightUtterance = false;
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
         if (r.awaiting_listener) {
@@ -860,9 +1039,13 @@
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.wrapPending = false; S.startedAt = Date.now();
+      S.measureLog = []; S.latencyGuestEndAt = 0; S.latencyPending = false; S.lastLatencyMs = null;
+      S.utteranceBuf = ""; if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
+      S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
+      renderMeasure();
       applyChunkLang(r); applyTiming(r); startClock();
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
@@ -883,6 +1066,9 @@
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
     stopClock(); S.wrapPending = false;
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…";
+    S.latencyPending = false; S.inFlightUtterance = false;
+    if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
+    S.utteranceBuf = "";
     $("setup").classList.remove("hidden"); $("stage").classList.add("hidden"); $("bar").classList.add("hidden");
     setState("idle"); syncBarPad();
   }
@@ -955,13 +1141,17 @@
     const llmOpts = (st.llm && st.llm.options) || [];
     const voiceOpts = (st.voices && st.voices.options) || [];
     fillProviderSelect($("llmFree"), llmOpts.filter((o) => o.value !== "xai" && !o.paid), cfg("llm_free") || st.llm.default_free || DEF_LLM_FREE, { freeOnly: true });
-    fillProviderSelect($("llmPaid"), llmOpts.filter((o) => o.value !== "xai" && (o.paid || o.value === "gemini_paid" || o.value === "groq")), cfg("llm_paid") || st.llm.default_paid || DEF_LLM_PAID, { paidOnly: true });
+    fillProviderSelect($("llmPaid"), llmOpts.filter((o) => o.value !== "xai" && (o.paid || o.value === "gemini_paid" || o.value === "groq" || o.value === "openai")), cfg("llm_paid") || st.llm.default_paid || DEF_LLM_PAID, { paidOnly: true });
     // 無料LLMに mock/gemini が空なら全非有料を入れる
     if ($("llmFree") && !$("llmFree").options.length) {
       fillProviderSelect($("llmFree"), llmOpts.filter((o) => !o.paid), cfg("llm_free") || "mock");
     }
     fillProviderSelect($("ttsFree"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), cfg("tts_free") || DEF_TTS_FREE);
     fillProviderSelect($("ttsPaid"), voiceOpts.filter((o) => o.paid || o.tier === "paid" || o.tier === "both" || o.value === "chirp3_hd" || o.value === "gemini_tts"), cfg("tts_paid") || DEF_TTS_PAID);
+    // LLM 比較セレクト
+    if ($("llmCompareSelect")) {
+      fillProviderSelect($("llmCompareSelect"), llmOpts.filter((o) => o.value !== "xai"), cfg("llm_paid") || cfg("llm_free") || "mock");
+    }
 
     const save = () => {
       setLS("profile", $("setProfile").value);
@@ -1005,11 +1195,82 @@
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
     $("speechDebugCopy").onclick = () => navigator.clipboard.writeText(Voice.getSpeechDebug().join("\n")).catch(() => {});
     $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
+    if ($("measureDownload")) $("measureDownload").onclick = downloadMeasureJson;
+    if ($("voiceCompareBtn")) {
+      $("voiceCompareBtn").onclick = async () => {
+        Voice.unlock();
+        const logEl = $("voiceCompareLog");
+        const lines = (st.voices && st.voices.compare_lines) || {
+          ja: "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
+          en: "This is teatender. Tell me one short thought of yours.",
+          ko: "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
+        };
+        const lang = $("setLang").value || S.lang || "ja";
+        const text = lines[lang] || lines.ja;
+        const opts = (st.voices && st.voices.options) || [];
+        const order = ["browser", "aida", "gemini_tts", "chirp3_hd"];
+        const playable = order.filter((v) => {
+          const o = opts.find((x) => x.value === v);
+          return o && o.available !== false;
+        });
+        if (logEl) logEl.textContent = "比較開始（" + lang + "）…\n";
+        for (const v of playable) {
+          if (logEl) logEl.textContent += "▶ " + v + " …\n";
+          try {
+            if (v === "browser" || v === "aida") {
+              const prev = $("setVoice").value;
+              $("setVoice").value = v === "aida" && opts.some((o) => o.value === "aida") ? "aida" : "browser";
+              await Voice.speak(text, {});
+              $("setVoice").value = prev;
+            } else {
+              const q = new URLSearchParams({ voice: v, text, lang, paid: "1" });
+              const res = await fetch("/api/tts?" + q.toString());
+              if (!res.ok) {
+                if (logEl) logEl.textContent += "  （失敗 " + res.status + "）\n";
+                continue;
+              }
+              const blob = await res.blob();
+              const url = URL.createObjectURL(blob);
+              await new Promise((resolve) => {
+                const a = new Audio(url);
+                a.onended = () => { URL.revokeObjectURL(url); resolve(); };
+                a.onerror = () => { URL.revokeObjectURL(url); resolve(); };
+                a.play().catch(() => resolve());
+              });
+            }
+            if (logEl) logEl.textContent += "  完了\n";
+          } catch (e) {
+            if (logEl) logEl.textContent += "  エラー: " + e.message + "\n";
+          }
+        }
+        if (logEl) logEl.textContent += "比較おわり\n";
+      };
+    }
+    if ($("llmCompareBtn")) {
+      $("llmCompareBtn").onclick = async () => {
+        const logEl = $("llmCompareLog");
+        const llm = ($("llmCompareSelect") && $("llmCompareSelect").value) || "mock";
+        const lang = $("setLang").value || S.lang || "ja";
+        if (logEl) logEl.textContent = "シナリオ実行中（" + llm + " / " + lang + "）…\n";
+        try {
+          const j = await api("/api/freetalk/llm_scenarios", { llm, lang });
+          const lines = (j.scenarios || []).map((s) =>
+            "【" + (s.label || s.id) + "】\nゲスト: " + s.guest + "\nホスト: " + (s.text || ("（失敗: " + (s.error || "?") + "）"))
+            + (s.latency_ms != null ? "\n計測 " + s.latency_ms + "ms" : "")
+          );
+          if (logEl) logEl.textContent = (j.note ? j.note + "\n\n" : "") + lines.join("\n\n");
+          if (j.usage) renderQuota(j.usage);
+        } catch (e) {
+          if (logEl) logEl.textContent = "エラー: " + e.message;
+        }
+      };
+    }
     $("vol").value = Math.round(Mixer.vol * 100);
     $("volVal").textContent = $("vol").value;
     $("vol").oninput = () => { Mixer.setVolume(+$("vol").value / 100); $("volVal").textContent = $("vol").value; };
     save();
     refreshQuota();
+    renderMeasure();
   }
   function syncBrowserVoiceOpts() {
     const v = $("setVoice").value || "browser";

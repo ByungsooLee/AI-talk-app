@@ -12,7 +12,8 @@ import reply_guard
 import topics
 from .prompts import (
     SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT,
-    AIDA_GREETING_JA, JINGLE_URL, JINGLE_WAIT_SEC,
+    AIDA_GREETING_JA, JINGLE_URL, JINGLE_WAIT_SEC, CLOSING_SFX_URL,
+    LLM_COMPARE_SCENARIOS,
 )
 
 LANGS = ("ja", "en", "ko")
@@ -128,6 +129,7 @@ class FreeTalkSession:
         self.calls = 0
         self.phase = "opening"
         self.turns: list[dict] = []          # {role: host|listener, text, phase?}
+        self.host_questions: list[str] = []  # このセッションでホストが既に聞いた質問
         self.summary = ""
         self.chunk_index = 0
         self.done = False
@@ -138,6 +140,7 @@ class FreeTalkSession:
         self._cooldown_until = 0.0
         self.paid_notice = ""
         self._pending_notices: list[str] = []
+        self._last_listener_fingerprint = ""  # 同一発話の二重 LLM 防止
         # 無料／有料プリセット（会話を保ったまま切替可）
         self.llm_free = self._norm_llm(llm_free or llm or "gemini", free=True)
         self.llm_paid = self._norm_llm(llm_paid or "gemini_paid", free=False)
@@ -520,6 +523,55 @@ class FreeTalkSession:
             return m.group(1).strip()[:16]
         return first[:12]
 
+    @staticmethod
+    def _extract_questions(text: str) -> list[str]:
+        """ホスト発話から質問文を拾う（？/? 終わり）。長い文は末尾の質問句を優先。"""
+        out: list[str] = []
+        raw = (text or "").strip()
+        if not raw:
+            return out
+        # 「〜か？」単位で拾う（句点区切りの直前文も対象）
+        for m in re.finditer(r"[^。．!！？?\n]{1,100}[？?]", raw):
+            q = re.sub(r"\s+", " ", m.group(0)).strip()
+            if len(q) < 2:
+                continue
+            if q not in out:
+                out.append(q[:120])
+        if ("？" in raw or "?" in raw) and not out:
+            # フォールバック：末尾120字
+            q = re.sub(r"\s+", " ", raw).strip()[-120:]
+            if q:
+                out.append(q)
+        return out
+
+    def _remember_host_questions(self, text: str) -> None:
+        for q in self._extract_questions(text):
+            if q not in self.host_questions:
+                self.host_questions.append(q)
+        if len(self.host_questions) > 40:
+            self.host_questions = self.host_questions[-40:]
+
+    def _question_repeated(self, text: str) -> bool:
+        """新しいホスト文が、既出質問の言い換えっぽいか（計測用）。"""
+        qs = self._extract_questions(text)
+        if not qs or not self.host_questions:
+            return False
+        prev = [re.sub(r"[\s　？?\.。．!！]+", "", x).lower() for x in self.host_questions]
+
+        def _norm(s: str) -> str:
+            return re.sub(r"[\s　？?\.。．!！]+", "", s).lower()
+
+        for q in qs:
+            nq = _norm(q)
+            if len(nq) < 4:
+                continue
+            for p in prev:
+                if not p or len(p) < 4:
+                    continue
+                if nq == p or (len(nq) >= 8 and (nq in p or p in nq)):
+                    return True
+        return False
+
     # ---- public ----
     def start(self) -> dict:
         self.started_at = self.clock()
@@ -538,21 +590,37 @@ class FreeTalkSession:
             self.lang = lang
             if note:
                 self.turns.append({"role": "host", "text": note, "phase": "react"})
+                self._remember_host_questions(note)
 
         listener = (listener or "").strip()[:500]
         just_heard = False
         if listener:
-            # 先読みはリスナー入力より前の文脈で作られているので必ず破棄
-            self.prefetched = None
-            detected = detect_lang(listener)
-            if detected and detected != self.lang and detected in LANGS:
-                note = self._lang_switch_note(detected)
-                self.lang = detected
-                if note:
-                    self.turns.append({"role": "host", "text": note, "phase": "react"})
-            self.turns.append({"role": "listener", "text": listener})
-            force_phase = force_phase or "react"
-            just_heard = True
+            # 同一発話の二重送信：ホストが既に返したあと同じ文は LLM を呼ばない
+            fp = re.sub(r"\s+", " ", listener)
+            if (len(self.turns) >= 2
+                    and self.turns[-2].get("role") == "listener"
+                    and re.sub(r"\s+", " ", str(self.turns[-2].get("text") or "")) == fp
+                    and self.turns[-1].get("role") == "host"):
+                return self._pack_noop_after_dup()
+            # まだホスト未返答で同じ listener が再送された場合は追記しない
+            if (self.turns and self.turns[-1].get("role") == "listener"
+                    and re.sub(r"\s+", " ", str(self.turns[-1].get("text") or "")) == fp):
+                just_heard = True
+                force_phase = "react"
+            else:
+                # 先読みはリスナー入力より前の文脈で作られているので必ず破棄
+                self.prefetched = None
+                detected = detect_lang(listener)
+                if detected and detected != self.lang and detected in LANGS:
+                    note = self._lang_switch_note(detected)
+                    self.lang = detected
+                    if note:
+                        self.turns.append({"role": "host", "text": note, "phase": "react"})
+                        self._remember_host_questions(note)
+                self.turns.append({"role": "listener", "text": listener})
+                self._last_listener_fingerprint = fp
+                force_phase = force_phase or "react"
+                just_heard = True
 
         if silence and self.phase == "invite":
             force_phase = force_phase or "develop"
@@ -632,6 +700,7 @@ class FreeTalkSession:
             return chunk, ai
 
         last_listener = self._last_listener()
+        asked = list(self.host_questions)
         user = json.dumps({
             "lang": self.lang,
             "phase_hint": phase,
@@ -641,6 +710,8 @@ class FreeTalkSession:
             "target_sec": self.target_sec,
             "opening_hint": FIXED_OPENING_HINT[self.lang],
             "reply_pattern": "receive one guest word -> one concrete point -> one question; short guest reply => choice or one view + hand back; never meta-narrate their answer; never re-ask; stop after a question (invite=true)",
+            "host_questions_asked": asked,
+            "host_questions_rule": "Do NOT repeat or rephrase any item in host_questions_asked. Ask a new angle only.",
             "topic": topics.llm_reference(self.topic),
             "summary": self.summary,
             "recent_turns": self.turns[-8:],
@@ -971,12 +1042,13 @@ class FreeTalkSession:
         return ev
 
     def _speech_events(self, text: str, *, phase: str) -> list:
-        """冒頭はジングル＋（JA）定型挨拶クリップ＋本文。声とSFXは重ねない前提でクライアントが順に再生。"""
+        """冒頭はジングル＋（JA）定型挨拶クリップ＋本文。締めはチャイム（アプリ制御）。
+        声とSFXは重ねない前提でクライアントが順に再生／ゲートする。"""
         events = []
         show_intro = phase == "opening" and self.chunk_index == 0
         if show_intro:
             events.append({"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
-                           "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav"})
+                           "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav", "role": "opening"})
         body = (text or "").strip()
         if show_intro and self.lang == "ja":
             greet = AIDA_GREETING_JA
@@ -987,13 +1059,19 @@ class FreeTalkSession:
             events.append(self._attach_aida({"kind": "speech", "text": greet, "lang": self.lang}))
             if rest:
                 events.append(self._attach_aida({"kind": "speech", "text": rest, "lang": self.lang}))
-            return events
-        events.append(self._attach_aida({"kind": "speech", "text": body, "lang": self.lang}))
+        else:
+            events.append(self._attach_aida({"kind": "speech", "text": body, "lang": self.lang}))
+        if phase == "closing":
+            # ホスト発話のあとに鳴らす。クライアントは AI/ゲスト発話中ならキュー or スキップ。
+            events.append({"kind": "sfx", "url": CLOSING_SFX_URL, "role": "closing",
+                           "sfx_id": "chime_close", "wait_after_speech": True})
         return events
 
     def _build_pack(self, text, *, phase, invite, ai, summary_update, commit: bool) -> dict:
         if phase == "opening":
             invite = True
+        # 計測用：既出質問との重なりは「今の文を覚える前」に判定
+        repeated = self._question_repeated(text or "")
         events = self._speech_events(text, phase=phase)
         pack = {
             "kind": "chunk",
@@ -1013,6 +1091,15 @@ class FreeTalkSession:
             "done": phase == "closing" and commit,
             "summary": summary_update,
             "mode": "freetalk",
+            "host_questions_asked": list(self.host_questions),
+            "measurement": {
+                "label": "計測",
+                "llm_ms": (ai or {}).get("latency_ms"),
+                "llm_model": (ai or {}).get("model") or (ai or {}).get("provider"),
+                "llm_provider": (ai or {}).get("provider"),
+                "question_repeated_previous": repeated,
+                "reply_text": text,
+            },
             **self._timing_fields(),
         }
         if commit:
@@ -1025,7 +1112,10 @@ class FreeTalkSession:
         pack["chunk_index"] = self.chunk_index
         self.phase = pack.get("phase") or self.phase
         self.summary = pack.get("summary") or self.summary
-        self.turns.append({"role": "host", "text": pack.get("text") or "", "phase": self.phase})
+        host_text = pack.get("text") or ""
+        self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
+        self._remember_host_questions(host_text)
+        pack["host_questions_asked"] = list(self.host_questions)
         if pack.get("phase") == "closing":
             self.done = True
             pack["done"] = True
@@ -1041,11 +1131,33 @@ class FreeTalkSession:
             self.wrap_requested = False
         return pack
 
+    def _pack_noop_after_dup(self) -> dict:
+        """同一ゲスト発話の再送：新しい LLM 呼び出しはしない。"""
+        last_host = ""
+        for t in reversed(self.turns):
+            if t.get("role") == "host":
+                last_host = t.get("text") or ""
+                break
+        return {
+            "kind": "chunk", "text": last_host, "events": [], "phase": self.phase,
+            "invite": self.phase in ("invite", "opening", "react"),
+            "awaiting_listener": True, "wait_sec": 8, "lang": self.lang,
+            "stt_lang": STT_LANG[self.lang], "chunk_index": self.chunk_index,
+            "calls": self.calls, "max_calls": self.max_calls,
+            "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
+            "ai": dict(self.last_ai or {}, state="deduped", reason="duplicate_utterance"),
+            "done": False, "summary": self.summary, "mode": "freetalk",
+            "host_questions_asked": list(self.host_questions),
+            "deduped": True,
+            **self._timing_fields(),
+        }
+
     def _pack_done(self) -> dict:
         return {
             "kind": "done", "done": True, "text": "", "events": [], "phase": "closing",
             "lang": self.lang, "chunk_index": self.chunk_index, "calls": self.calls,
             "max_calls": self.max_calls, "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
             "ai": self.last_ai, "mode": "freetalk",
+            "host_questions_asked": list(self.host_questions),
             **self._timing_fields(),
         }

@@ -257,6 +257,18 @@ def snapshot() -> dict:
                 },
                 "unit_prices_unverified": True,
             },
+            # 公式ページで確認できた単価のみ掲載（円換算レートは未固定→推定）
+            "official_prices": {
+                "openai_gpt6_luna": {
+                    "confirmed": True,
+                    "model": "gpt-6-luna",
+                    "usd_per_1m_input": 0.10,
+                    "usd_per_1m_output": 0.50,
+                    "source": "https://developers.openai.com/api/docs/models/gpt-6-luna",
+                    "note": "公式確認済み。円換算は未確認のため推定のみ。",
+                    "jpy_conversion": "未確認",
+                },
+            },
             "providers": providers,
             "exhausted_today": list(exhausted.keys()),
             "caps": {
@@ -273,6 +285,8 @@ def snapshot() -> dict:
                  "url": "https://console.cloud.google.com/apis/api/texttospeech.googleapis.com/metrics"},
                 {"label": "Cloud Billing reports",
                  "url": "https://console.cloud.google.com/billing/reports"},
+                {"label": "OpenAI GPT-6 Luna モデルページ",
+                 "url": "https://developers.openai.com/api/docs/models/gpt-6-luna"},
             ],
             "server_time": _utc_now().isoformat(),
         }

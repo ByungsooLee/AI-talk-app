@@ -433,6 +433,7 @@ class Frontend(unittest.TestCase):
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setAutoMic"',
                   'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setDuration"', 'id="llmFree"',
                   'id="llmPaid"', 'id="ttsFree"', 'id="ttsPaid"', 'id="setupCostMode"', 'id="sessionPaid"',
+                  'id="voiceCompareBtn"', 'id="llmCompareBtn"', 'id="measureDownload"', 'id="latencyBadge"',
                   'id="paidBadge"', 'id="quotaStage"',
                   'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"', 'id="wrapBtn"', 'id="showClock"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
@@ -462,14 +463,18 @@ class Frontend(unittest.TestCase):
 
     def test_no_paid_api_in_play_path(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8").lower()
+        # クライアントは /api/tts 経由のみ（有料ホストへ直接飛ばない）
         self.assertNotIn("api.x.ai", js)
         self.assertNotIn("generativelanguage", js)
-        # Gemini TTS は voice.py にゲート付きで存在してもよいが、既定では無効
+        self.assertNotIn("api.openai.com", js)
+        self.assertNotIn("grok_tts", js)
+        # Gemini TTS は voice.py にゲート付き。既定では無効。Grok TTS は入れない
         import voice as voice_mod
         self.assertFalse(voice_mod.gemini_tts_enabled())
         vp = (ROOT / "voice.py").read_text(encoding="utf-8")
         self.assertIn("TEATENDER_GEMINI_TTS", vp)
         self.assertNotIn("api.x.ai", vp.lower())
+        self.assertNotIn("grok_tts", vp.lower())
 
 
 if __name__ == "__main__":
