@@ -806,11 +806,21 @@ def make_handler(state, passcode=None):
                 ctype = "text/html; charset=utf-8"
             self._send(200, path.read_bytes(), ctype)
 
+        def _redirect(self, location: str, code: int = 302):
+            self.send_response(code)
+            self.send_header("Location", location)
+            self.send_header("Content-Length", "0")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
         def do_GET(self):
             if not self._authed():
                 return
             path = self.path.split("?", 1)[0]
+            # 本番の入り口は /play。旧台本画面は /legacy に残す（削除しない）。
             if path == "/":
+                return self._redirect("/play")
+            if path in ("/legacy", "/legacy/"):
                 return self._send_file(STATIC_DIR / "index.html")
             if path in ("/play", "/play/"):
                 return self._send_file(STATIC_DIR / "play.html")

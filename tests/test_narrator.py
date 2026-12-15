@@ -427,7 +427,8 @@ class AppNarratorTests(unittest.TestCase):
         self.assertEqual(self.req("/assets/mapping.json")[0], 404)
 
     def test_page_has_narrator_ui(self):
-        code, _, raw = self.req("/")
+        # 旧台本画面は /legacy（/ は /play へリダイレクト）
+        code, _, raw = self.req("/legacy")
         html = raw.decode()
         self.assertIn('value="narrator"', html)
         self.assertIn("/static/app.js", html)
