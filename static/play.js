@@ -39,32 +39,62 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0" };
   const cfg = (k) => LS(k, DEF[k]);
-  function fillSelect(el, opts, val) {
+  const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
+  const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
+  function fillSelect(el, opts, val, shortMap) {
     el.innerHTML = "";
-    for (const o of opts) { const e = document.createElement("option"); e.value = o.value; e.textContent = o.label + (o.available === false ? "（今は使えません）" : ""); if (o.available === false) e.disabled = true; el.appendChild(e); }
+    for (const o of opts) {
+      const e = document.createElement("option");
+      e.value = o.value;
+      const short = (shortMap && shortMap[o.value]) || o.label;
+      e.textContent = short + (o.available === false ? "（不可）" : "");
+      e.dataset.hint = o.hint || "";
+      if (o.available === false) e.disabled = true;
+      el.appendChild(e);
+    }
     if ([...el.options].some((o) => o.value === val && !o.disabled)) el.value = val;
+  }
+  function syncHint(selId, hintId) {
+    const opt = $(selId).selectedOptions[0];
+    $(hintId).textContent = (opt && opt.dataset.hint) || "";
+  }
+  function applyShowCues() {
+    document.body.classList.toggle("show-cues", $("setShowCues").checked);
   }
   function initSettings(st) {
     const se = st.settings, vo = st.voices;
     fillSelect($("setProfile"), se.scene_profiles, cfg("profile"));
-    fillSelect($("setVoice"), vo.options, cfg("voice") || vo.default);
+    const voiceOpts = vo.options.map((o) => Object.assign({}, o, {
+      label: VOICE_SHORT[o.value] || o.label.split("（")[0].trim(),
+      hint: o.label,
+    }));
+    fillSelect($("setVoice"), voiceOpts, cfg("voice") || vo.default);
     if (!$("setVoice").value || !$("setVoice").selectedOptions[0] || $("setVoice").selectedOptions[0].disabled) $("setVoice").value = vo.default;
     fillSelect($("setOpening"), se.opening_styles, cfg("opening"));
     fillSelect($("setReply"), se.reply_styles, cfg("reply"));
     $("setName").checked = cfg("name") === "1"; $("setUnapproved").checked = cfg("unapproved") === "1";
     $("setAutoMic").checked = cfg("automic") === "1";
+    $("setShowCues").checked = cfg("showcues") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
     $("setWindow").value = cfg("window"); $("setTurns").value = cfg("turns");
     $("voiceCredit").textContent = vo.credit || "";
+    applyShowCues();
+    syncHint("setProfile", "setProfileHint");
+    syncHint("setVoice", "setVoiceHint");
+    syncHint("setOpening", "setOpeningHint");
+    syncHint("setReply", "setReplyHint");
     const save = () => {
       setLS("profile", $("setProfile").value); setLS("voice", $("setVoice").value); setLS("opening", $("setOpening").value);
       setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
       setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
-      $("sensVal").textContent = $("setSens").value; voiceBadge();
+      setLS("showcues", $("setShowCues").checked ? 1 : 0);
+      $("sensVal").textContent = $("setSens").value; voiceBadge(); applyShowCues();
+      syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
+      syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
     $("setUnapproved").addEventListener("change", () => { save(); loadScripts(); });
     $("setAutoMic").addEventListener("change", () => { if (S.running) { if ($("setAutoMic").checked) Mic.start(); else Mic.stopAuto(); } });
@@ -286,10 +316,10 @@
         if (res === "cut") { chip(body, "cut", "✂ ここで割り込み"); return { cut: true, rest: evs.slice(i), r, d, body }; }
       } else if (ev.kind === "pause") { await sleep(Math.min(900, (ev.dur || 0.6) * 700)); }
       else if (ev.kind === "sfx") {
-        const ai = ev.source === "reaction"; chip(body, ai ? "ai" : "sfx", (ai ? "🎛 反応の効果音: " : "🔊 ") + (ev.sfx_id || ev.label));
+        const ai = ev.source === "reaction"; chip(body, (ai ? "ai" : "sfx") + " dev", (ai ? "🎛 反応の効果音: " : "🔊 ") + (ev.sfx_id || ev.label));
         await playCue(ev); await sleep(ev.hold_sec ? Math.min(ev.hold_sec, 4) * 1000 : 350);
       } else if (ev.kind === "bgm") {
-        if (ev.action === "start") chip(body, "", "♪ " + (ev.sfx_id || ev.label));
+        if (ev.action === "start") chip(body, "bgm dev", "♪ " + (ev.sfx_id || ev.label));
         await playCue(ev); if (ev.hold_sec) await sleep(Math.min(ev.hold_sec, 6) * 1000);
       } else if (ev.kind === "return") chip(body, "ret", "↩ 台本へ");
     }
@@ -422,7 +452,8 @@
     else { S.cutPending = false; setState("speaking"); wake(); }
   };
   $("vol").value = Math.round(Mixer.vol * 100);
-  $("vol").oninput = () => Mixer.setVolume(+$("vol").value / 100);
+  $("volVal").textContent = $("vol").value;
+  $("vol").oninput = () => { Mixer.setVolume(+$("vol").value / 100); $("volVal").textContent = $("vol").value; };
   window.addEventListener("resize", syncBarPad);
 
   // ---------------- 起動時 ----------------
@@ -458,9 +489,18 @@
   fetch("/api/status").then((x) => x.json()).then((st) => {
     S.status = st; initSettings(st);
     const sel = $("llm"); sel.innerHTML = "";
-    st.llm.options.filter((o) => o.value !== "xai").forEach((o) => { const e = document.createElement("option"); e.value = o.value; e.textContent = o.label; sel.appendChild(e); });
+    st.llm.options.filter((o) => o.value !== "xai").forEach((o) => {
+      const e = document.createElement("option");
+      e.value = o.value;
+      e.textContent = LLM_SHORT[o.value] || o.label.split("（")[0].trim();
+      sel.appendChild(e);
+    });
     sel.value = LS("llm", st.llm.default === "xai" ? "mock" : st.llm.default);
-    const note = () => { const o = st.llm.options.find((x) => x.value === sel.value); $("llmNote").textContent = o ? o.cost + (o.note ? "　" + o.note : "") + (sel.value === "gemini" ? "　うまくいかないとき（混雑・上限）は自動でモックの返事になります。" : "") : ""; setLS("llm", sel.value); };
+    const note = () => {
+      const o = st.llm.options.find((x) => x.value === sel.value);
+      $("llmNote").textContent = o ? o.cost + (o.note ? "　" + o.note : "") + (sel.value === "gemini" ? "　うまくいかないとき（混雑・上限）は自動でモックの返事になります。" : "") : "";
+      setLS("llm", sel.value);
+    };
     sel.onchange = note; note();
     if (st.notion) showNotion(st.notion);
     return loadScripts().then(() => pollNotion(8));

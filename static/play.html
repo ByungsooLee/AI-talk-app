@@ -25,7 +25,11 @@
       <label class="field">BGMの選曲
         <select id="setProfile"></select>
       </label>
+      <p class="hint" id="setProfileHint"></p>
       <p class="hint">選曲に合わせて効果音（SFX）の雰囲気も切り替わります</p>
+      <label class="field range">音量
+        <span class="range-row"><input id="vol" type="range" min="0" max="100"> <span id="volVal"></span></span>
+      </label>
     </section>
 
     <section class="set-group" aria-labelledby="g-voice">
@@ -33,6 +37,7 @@
       <label class="field">読み上げの声
         <select id="setVoice"></select>
       </label>
+      <p class="hint" id="setVoiceHint"></p>
       <p class="note" id="voiceCredit"></p>
     </section>
 
@@ -41,10 +46,12 @@
       <label class="field">オープニングの型
         <select id="setOpening"></select>
       </label>
+      <p class="hint" id="setOpeningHint"></p>
       <label class="chk"><input type="checkbox" id="setName"> 冒頭で「teatender」と名乗る</label>
       <label class="field">返事の型
         <select id="setReply"></select>
       </label>
+      <p class="hint" id="setReplyHint"></p>
     </section>
 
     <section class="set-group" aria-labelledby="g-mic">
@@ -80,6 +87,7 @@
     <details class="set-group details" id="advanced">
       <summary>詳細</summary>
       <div class="details-body">
+        <label class="chk"><input type="checkbox" id="setShowCues"> 効果音・BGMの合図を表示</label>
         <p class="meta-line"><span id="aiBadge">AI: —</span></p>
         <p class="meta-line"><span id="voiceBadge">声: —</span></p>
         <p class="meta-line" id="nowPlaying"></p>
@@ -115,8 +123,7 @@
     <div class="bar-tools">
       <button type="button" id="backBtn" title="会話を終えて台本に戻る">↩ 台本に戻る</button>
       <button type="button" id="pauseBtn">⏸ 一時停止</button>
-      <label class="vol">音量 <input id="vol" type="range" min="0" max="100"></label>
-      <button type="button" id="newBtn" class="stop">■ やめる</button>
+      <button type="button" id="newBtn" class="stop">■ 終了</button>
     </div>
   </footer>
 </div>

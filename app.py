@@ -49,9 +49,20 @@ OPENING_STYLES = ("A", "B", "C")          # A 夜 / B 朝 / C 話から入る
 DEFAULT_OPENING_STYLE = "A"
 FRAMING_LINE = "基本は私が話します。気が向いたら、いつでも話しかけてください。"
 SHOW_NAME = "teatender"
-SCENE_PROFILE_LABELS = {"dandy": "dandy（標準・低い声向け）", "classic": "classic（従来の選曲）",
-                        "motif_m1": "M1「ティー・テン・ダー」カズー＋ギター", "motif_m2": "M2「ポ・ポ・ポーン」口笛",
-                        "motif_m3": "M3「しみじみ・ひとやすみ」エレピ"}
+SCENE_PROFILE_LABELS = {
+    "dandy": "dandy",
+    "classic": "classic",
+    "motif_m1": "M1",
+    "motif_m2": "M2",
+    "motif_m3": "M3",
+}
+SCENE_PROFILE_HINTS = {
+    "dandy": "標準・低い声向け",
+    "classic": "従来の選曲",
+    "motif_m1": "「ティー・テン・ダー」カズー＋ギター",
+    "motif_m2": "「ポ・ポ・ポーン」口笛",
+    "motif_m3": "「しみじみ・ひとやすみ」エレピ",
+}
 
 
 def intro_for(style, say_name):
@@ -267,14 +278,24 @@ class AppState:
         return res
 
     def settings_info(self):
-        return {"scene_profiles": [{"value": p, "label": SCENE_PROFILE_LABELS.get(p, p)} for p in SCENE_PROFILES],
-                "default_scene_profile": DEFAULT_SCENE_PROFILE,
-                "opening_styles": [{"value": "A", "label": "A 夜（こんばんは）"}, {"value": "B", "label": "B 朝（おはようございます）"},
-                                   {"value": "C", "label": "C 話から入る（あいさつなし）"}],
-                "default_opening_style": DEFAULT_OPENING_STYLE, "default_say_name": True,
-                "reply_styles": [{"value": "conversation", "label": "会話（短い質問も可・台本の内容で答える）"},
-                                 {"value": "strict", "label": "厳しめ（言い換えだけ・質問なし）"}],
-                "default_reply_style": "conversation", "default_show_unapproved": True}
+        return {
+            "scene_profiles": [
+                {"value": p, "label": SCENE_PROFILE_LABELS.get(p, p), "hint": SCENE_PROFILE_HINTS.get(p, "")}
+                for p in SCENE_PROFILES
+            ],
+            "default_scene_profile": DEFAULT_SCENE_PROFILE,
+            "opening_styles": [
+                {"value": "A", "label": "A 夜", "hint": "「こんばんは」であいさつ"},
+                {"value": "B", "label": "B 朝", "hint": "「おはようございます」であいさつ"},
+                {"value": "C", "label": "C 話から", "hint": "あいさつなしで台本に入る"},
+            ],
+            "default_opening_style": DEFAULT_OPENING_STYLE, "default_say_name": True,
+            "reply_styles": [
+                {"value": "conversation", "label": "会話", "hint": "短い質問も可。台本の内容で答える"},
+                {"value": "strict", "label": "厳しめ", "hint": "言い換えだけ・質問なし"},
+            ],
+            "default_reply_style": "conversation", "default_show_unapproved": True,
+        }
 
     def sound_ack(self, body):
         """ブラウザが、音を実際に鳴らしたか（ミュート・オフなら False）を知らせる。区切りログの played に反映する。"""
