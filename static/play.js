@@ -15,9 +15,9 @@
 
   const S = {
     sid: null, running: false, ended: false, paused: false, state: "idle",
-    pending: [], cutPending: false, events: [], loopId: 0,
+    pending: [], cutPending: false, events: [], loopId: 0, queued: [],
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
-    aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [],
+    aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
   };
 
   function log(type, data) {
@@ -67,9 +67,29 @@
     else Mixer.endUserTurn();
   }
   function voiceBargeOn() { return $("setVoiceBarge").checked; }
-  function noteAiSpeech() { S.aiSpeakUntil = Date.now() + 800; }
+  function noteAiSpeech(text) {
+    const t = (text || "").trim();
+    S.aiSpeakUntil = Date.now() + 800;
+    if (!t) return;
+    S.curSpeech = t;
+    S.recentSpeech.push(t);
+    if (S.recentSpeech.length > 6) S.recentSpeech.shift();
+  }
   function markAiSpeakEnd() { S.aiSpeakUntil = Date.now() + 450; }
-  function aiSpeakingGate() { return Date.now() < S.aiSpeakUntil || Voice.speaking() || S.state === "speaking"; }
+  function aiSpeakingGate() {
+    return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+  }
+  function applyChunkLang(r) {
+    const lang = r && r.lang;
+    if (lang && STT[lang] && lang !== S.lang) {
+      S.lang = lang;
+      setLS("lang", lang);
+      try { $("setLang").value = lang; $("setupLang").value = lang; } catch (_) {}
+      try { Voice.refreshTtsVoices(); } catch (_) {}
+      try { Mic.setLang(lang); } catch (_) {}
+      log("lang_sync", { lang });
+    }
+  }
 
   // ---- Voice ----
   const Voice = (() => {
@@ -206,7 +226,7 @@
       cancelled = false;
       Mixer.narration("voice", true);
       const onCap = (src) => {
-        noteAiSpeech();
+        noteAiSpeech(text);
         $("nowText").textContent = text;
         $("now").classList.remove("cut");
         speechLog("line", { voice_src: src, lang: S.lang, chunk: S.chunkIndex, calls: S.calls, topic: S.topicId, text: text.slice(0, 40) });
@@ -253,13 +273,29 @@
     };
   })();
 
-  // ---- Mic (simplified from prior) ----
+  // ---- Mic ----
   const Mic = (() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let rec = null, stream = null, analyser = null, vadTimer = 0, above = 0, interim = "", wantRec = false;
+    let rec = null, stream = null, analyser = null, vadTimer = 0, above = 0, interim = "", wantRec = false, manual = false;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
-    async function start() {
-      if (!$("setAutoMic").checked) return;
+    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
+    function fuzzyAgainst(hay, needle) {
+      const cur = normEcho(hay); const h = normEcho(needle);
+      if (!cur || h.length < 2) return false;
+      if (cur.includes(h) || h.includes(cur)) return true;
+      if (h.length >= 3 && cur.includes(h.slice(0, Math.min(h.length, 8)))) return true;
+      let hit = 0; for (let i = 0; i + 1 < h.length; i++) if (cur.includes(h.slice(i, i + 2))) hit++;
+      return h.length > 3 && hit / (h.length - 1) > 0.65;
+    }
+    function isEcho(heard) {
+      if (fuzzyAgainst(S.curSpeech, heard)) return true;
+      for (let i = S.recentSpeech.length - 1; i >= 0; i--) {
+        if (fuzzyAgainst(S.recentSpeech[i], heard)) return true;
+      }
+      return false;
+    }
+    async function startVad() {
+      if (stream) return;
       try {
         stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
         const ctx = Mixer.ensure();
@@ -284,30 +320,72 @@
           vadTimer = requestAnimationFrame(tick);
         };
         vadTimer = requestAnimationFrame(tick);
-        if (SR) {
-          rec = new SR();
-          rec.lang = STT[S.lang] || "ja-JP";
-          rec.continuous = true; rec.interimResults = true;
-          rec.onresult = (ev) => {
-            let final = "";
-            for (let i = ev.resultIndex; i < ev.results.length; i++) {
-              const t = ev.results[i][0].transcript;
-              if (ev.results[i].isFinal) final += t;
-              else interim = t;
-            }
-            if (final.trim()) onUserText(final.trim(), "voice");
-          };
-          rec.onerror = (e) => micLog("error", { error: e.error });
-          wantRec = true;
-          try { rec.start(); } catch (_) {}
-        }
       } catch (e) {
         $("micNote").textContent = "マイク不可";
         log("mic_error", { e: String(e) });
       }
     }
+    function startRec() {
+      if (!SR || !wantRec) return;
+      if (rec) return;
+      rec = new SR();
+      rec.lang = STT[S.lang] || "ja-JP";
+      rec.continuous = true; rec.interimResults = true;
+      rec.onresult = (ev) => {
+        let fin = ""; interim = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const t = ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) fin += t; else interim += t;
+        }
+        const heard = (fin || interim).trim();
+        if (heard && isEcho(heard)) {
+          micLog("ignored_echo", { heard: heard.slice(0, 80) });
+          log("echo_ignored", { heard });
+          return;
+        }
+        const gate = aiSpeakingGate();
+        // 既定: AI発話中は声の結果を無視（ボタン／字幕タップのみ割り込み可）
+        if (gate && !voiceBargeOn() && !manual) {
+          micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
+          return;
+        }
+        if (gate && voiceBargeOn() && !manual) {
+          if (fin.trim()) {
+            onSpeechStart("stt");
+            interim = "";
+            onUserText(fin.trim(), "voice");
+          } else if (interim.trim().length >= 4) {
+            onSpeechStart("stt");
+          }
+          return;
+        }
+        if (interim.trim().length >= 2) onSpeechStart("stt");
+        if (fin.trim()) { interim = ""; onUserText(fin.trim(), "voice"); }
+      };
+      rec.onerror = (e) => {
+        micLog("error", { error: e.error });
+        if (e.error === "not-allowed") {
+          wantRec = false;
+          $("micNote").textContent = "マイクが許可されていません";
+        }
+      };
+      rec.onend = () => {
+        rec = null;
+        if (wantRec && S.running && !S.ended) setTimeout(startRec, 200);
+      };
+      try { rec.start(); micLog("rec_start", { lang: rec.lang }); } catch (_) {}
+    }
+    async function start() {
+      await startVad();
+      if ($("setAutoMic").checked) { wantRec = true; startRec(); }
+    }
+    function setLang(lang) {
+      if (rec) {
+        try { rec.lang = STT[lang] || "ja-JP"; } catch (_) {}
+      }
+    }
     function shutdown() {
-      wantRec = false;
+      wantRec = false; manual = false;
       cancelAnimationFrame(vadTimer); vadTimer = 0;
       try { if (rec) rec.stop(); } catch (_) {}
       rec = null;
@@ -315,21 +393,26 @@
       stream = null; analyser = null;
     }
     function pushStart() {
+      manual = true;
       setState("listening"); userTurnBgm(true);
-      if (SR && !rec) start();
+      wantRec = true;
+      startVad().then(() => startRec());
+      onSpeechStart("button");
     }
     function pushEnd() {
-      // recognition finalization is async; rely on text box or last interim
+      manual = false;
       if (interim.trim()) { const t = interim.trim(); interim = ""; onUserText(t, "voice"); }
       else setState("talking");
+      if (!$("setAutoMic").checked) wantRec = false;
     }
-    return { start, shutdown, pushStart, pushEnd };
+    return { start, shutdown, pushStart, pushEnd, setLang, isEcho, get interim() { return interim; } };
   })();
 
   function onSpeechStart(how) {
     if (!S.running || S.ended || S.paused) return;
     if (!voiceBargeOn() && how === "vad") return;
-    if (how !== "button" && how !== "caption" && how !== "typing" && !voiceBargeOn()) return;
+    if (how !== "button" && how !== "caption" && how !== "typing" && how !== "stt" && !voiceBargeOn()) return;
+    if (how === "stt" && !voiceBargeOn() && !(S.state === "talking" || S.state === "listening")) return;
     if (aiSpeakingGate() || S.state === "speaking") {
       S.cutPending = true;
       Voice.stop();
@@ -341,8 +424,13 @@
   }
   function onUserText(text, how) {
     if (!text || !S.running) return;
+    if (how === "voice" && Mic.isEcho(text)) {
+      log("echo_ignored", { heard: text, how });
+      return;
+    }
     add("user", text);
     S.pending.push(text);
+    S.cutPending = false;
     log("user_text", { text, how });
     setState("thinking");
     wake();
@@ -365,6 +453,7 @@
   }
 
   async function performChunk(r) {
+    applyChunkLang(r);
     const d = add("host");
     const body = document.createElement("span");
     d.appendChild(body);
@@ -386,6 +475,16 @@
     return { cut: false };
   }
 
+  async function clearCutIfSilent(ms) {
+    await waitFor(ms);
+    if (!S.pending.length && S.cutPending) {
+      S.cutPending = false;
+      userTurnBgm(false);
+      setState("speaking");
+      log("cut_timeout_resume", {});
+    }
+  }
+
   async function loop() {
     const my = ++S.loopId;
     while (my === S.loopId && S.running && !S.ended) {
@@ -400,7 +499,7 @@
         log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, topic_id: r.topic && r.topic.id });
         userTurnBgm(false);
         const p = await performChunk(r);
-        if (p.cut) { if (!S.pending.length) await waitFor(4000); continue; }
+        if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
         if (r.awaiting_listener) {
           setState("talking"); userTurnBgm(true);
@@ -410,6 +509,7 @@
             if (S.state === "listening") await waitFor(2000);
           }
           if (!S.pending.length) {
+            S.cutPending = false;
             userTurnBgm(false);
             try {
               const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
@@ -431,7 +531,7 @@
       log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, topic_id: r.topic && r.topic.id });
       api("/api/freetalk/prefetch", { session_id: S.sid }).catch(() => {});
       const p = await performChunk(r);
-      if (p.cut) { if (!S.pending.length) await waitFor(4000); continue; }
+      if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
       if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
       if (r.awaiting_listener) {
         setState("talking"); userTurnBgm(true);
@@ -442,6 +542,7 @@
           if (S.state === "listening") await waitFor(2000);
         }
         if (!S.pending.length) {
+          S.cutPending = false;
           userTurnBgm(false);
           try {
             const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
@@ -467,7 +568,9 @@
         engine: "freetalk", lang: S.lang, topic_id: topicId, llm: $("llm").value || "mock",
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
+      S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
+      applyChunkLang(r);
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic });
       $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang);

@@ -68,6 +68,7 @@ class FreeTalkSession:
             return self._pack_done()
 
         if lang in LANGS and lang != self.lang:
+            self.prefetched = None
             note = self._lang_switch_note(lang)
             self.lang = lang
             if note:
@@ -75,6 +76,8 @@ class FreeTalkSession:
 
         listener = (listener or "").strip()[:500]
         if listener:
+            # 先読みはリスナー入力より前の文脈で作られているので必ず破棄
+            self.prefetched = None
             detected = detect_lang(listener)
             if detected and detected != self.lang and detected in LANGS:
                 note = self._lang_switch_note(detected)

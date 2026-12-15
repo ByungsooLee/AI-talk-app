@@ -446,8 +446,8 @@ class Frontend(unittest.TestCase):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         for k in ("echoCancellation: true", "/api/freetalk/chunk", "/api/freetalk/prefetch",
                   "webkitSpeechRecognition", "Voice.stop()", "Voice.unlock", "onstart",
-                  "aiSpeakingGate", "voicebarge",
-                  "userTurnBgm", "beginUserTurn", "talkbgm",
+                  "aiSpeakingGate", "voicebarge", "isEcho", "ignored_during_ai", "ignored_echo",
+                  "cut_timeout_resume", "lang_sync", "userTurnBgm", "beginUserTurn", "talkbgm",
                   "speakAida", "voice_src", "chunk_index", "setupTopic"):
             self.assertIn(k, js)
         mx = (ROOT / "static" / "mixer.js").read_text(encoding="utf-8")

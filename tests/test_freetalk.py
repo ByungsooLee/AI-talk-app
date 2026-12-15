@@ -105,6 +105,17 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertEqual(pack["kind"], "chunk")
         self.assertTrue(pack["text"])
 
+    def test_listener_invalidates_prefetch(self):
+        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=20)
+        s.start()
+        self.assertTrue(s.prepare_prefetch())
+        stale = s.prefetched
+        self.assertTrue(stale)
+        r = s.next_chunk("大人になってからの方が染みます")
+        self.assertIsNone(s.prefetched)
+        self.assertNotEqual(r.get("text"), stale.get("text"))
+        self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
+
     def test_detect_lang(self):
         self.assertEqual(detect_lang("こんにちは"), "ja")
         self.assertEqual(detect_lang("hello there"), "en")
