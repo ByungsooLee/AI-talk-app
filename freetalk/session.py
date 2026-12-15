@@ -131,6 +131,83 @@ class FreeTalkSession:
                     return s[:48]
         return ""
 
+    def _last_listener(self) -> str:
+        return self._guest_crumb()
+
+    def _guest_words(self) -> list[str]:
+        """コールバック用に、ゲスト発話から短いフレーズを最大6個。"""
+        out: list[str] = []
+        for t in self.turns:
+            if t.get("role") != "listener":
+                continue
+            s = str(t.get("text") or "").strip()
+            if not s:
+                continue
+            # 句読点で切って短い欠片を拾う
+            parts = re.split(r"[。．！？!?\n、,]+", s)
+            for p in parts:
+                w = p.strip()[:28]
+                if len(w) < 2:
+                    continue
+                if w not in out:
+                    out.append(w)
+                if len(out) >= 6:
+                    return out
+        return out
+
+    def _is_short_reply(self, text: str | None = None) -> bool:
+        s = (text if text is not None else self._last_listener()).strip()
+        if not s:
+            return False
+        # 短い肯定・相づち（再質問や長話のトリガーにしない）
+        compact = re.sub(r"[\s。．！？!?、,「」\"']+", "", s)
+        if len(compact) <= 6:
+            return True
+        shorts = {
+            "ある", "ない", "うん", "ええ", "はい", "そう", "そうだね", "そうですね",
+            "そう思う", "なるほど", "yes", "yeah", "yep", "ok", "okay", "sure",
+            "no", "nope", "있어요", "없어요", "네", "응", "어", "그래", "그래요",
+        }
+        return compact.lower() in shorts or s.strip().lower() in shorts
+
+    def _receive_phrase(self, text: str | None = None) -> str:
+        """受け取り用にゲストの一言から短いフレーズを1つ（全文オウム返ししない）。"""
+        s = (text if text is not None else self._last_listener()).strip()
+        if not s:
+            return ""
+        # 曲名・作品名の鉤括弧を優先
+        m = re.search(r"[「『\"']([^」』\"']{1,40})[」』\"']", s)
+        if m:
+            return m.group(1).strip()[:24]
+        parts = re.split(r"[。．！？!?\n]+", s)
+        first = (parts[0] or s).strip()
+        # 「A。今はB」型 → 対比の核を短く
+        if "全力" in s and "努力" in s:
+            if "全力じゃない" in s or "全力では" in s:
+                return "全力じゃない努力"
+            return "全力"
+        # 英語: 印象的な名詞句を優先、なければ先頭数語
+        if re.search(r"[A-Za-z]", first):
+            for pat in (
+                r"\b(steady days|big goals|all-?out|high school|right now)\b",
+                r"\b([A-Za-z]+(?:\s+[A-Za-z]+){0,2})\b",
+            ):
+                m = re.search(pat, first, re.I)
+                if m and len(m.group(0)) >= 4:
+                    return m.group(0)[:28]
+            words = [w for w in re.findall(r"[A-Za-z']+", first) if w.lower() not in {
+                "i", "i'm", "im", "a", "the", "to", "and", "or", "of", "in", "on", "for", "more", "about", "than", "that", "this", "it", "was", "were", "is", "are", "be", "my", "me", "we", "you",
+            }]
+            if words:
+                return " ".join(words[:3])[:28]
+            return " ".join(first.split()[:3]).strip(".,!?")[:28]
+        if len(first) <= 12:
+            return first
+        m = re.search(r"^(.{2,14}?)(?:は|が|を|に|で|と|の|って|、)", first)
+        if m:
+            return m.group(1).strip()[:16]
+        return first[:12]
+
     # ---- public ----
     def start(self) -> dict:
         self.started_at = self.clock()
@@ -236,6 +313,7 @@ class FreeTalkSession:
             self.last_ai = ai
             return chunk, ai
 
+        last_listener = self._last_listener()
         user = json.dumps({
             "lang": self.lang,
             "phase_hint": phase,
@@ -244,17 +322,23 @@ class FreeTalkSession:
             "elapsed_sec": round(self.elapsed_sec(), 1),
             "target_sec": self.target_sec,
             "opening_hint": FIXED_OPENING_HINT[self.lang],
+            "reply_pattern": "receive one guest word -> one concrete point -> one question; short guest reply => choice or one view + hand back; never meta-narrate their answer; never re-ask; stop after a question (invite=true)",
             "topic": topics.llm_reference(self.topic),
             "summary": self.summary,
             "recent_turns": self.turns[-8:],
             "guest_crumb": self._guest_crumb(),
+            "guest_words": self._guest_words(),
+            "last_listener": last_listener,
+            "short_reply": self._is_short_reply(last_listener),
+            "receive_phrase": self._receive_phrase(last_listener),
             "calls_used": self.calls,
             "calls_max": self.max_calls,
         }, ensure_ascii=False)
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
-            res = self._client.generate(SYSTEM_PROMPT, user, max_tokens=700, json_mode=True)
+            # 発話は短め想定（≈15秒）。無料枠トークンも抑える。
+            res = self._client.generate(SYSTEM_PROMPT, user, max_tokens=420, json_mode=True)
             self.calls += 1
             raw = res.get("text") or ""
             chunk = self._parse_chunk(raw, fallback_phase=phase)
@@ -328,14 +412,26 @@ class FreeTalkSession:
                     break
             summary = summary.replace("「", "").replace("」", "").replace('"', "").strip()
             if summary:
-                return summary[:120]
-        views = self.topic.get("viewpoints") or []
-        if views:
-            v = str(views[0]).replace("「", "").replace("」", "").strip()
-            if v:
-                return v[:120]
-        title = str(self.topic.get("title") or "").replace("「", "").replace("」", "").strip()
-        return title[:80] or "きょうの小さな話題"
+                base = summary[:120]
+            else:
+                base = ""
+        else:
+            base = ""
+        if not base:
+            views = self.topic.get("viewpoints") or []
+            if views:
+                v = str(views[0]).replace("「", "").replace("」", "").strip()
+                if v:
+                    base = v[:120]
+        if not base:
+            title = str(self.topic.get("title") or "").replace("「", "").replace("」", "").strip()
+            base = title[:80] or "きょうの小さな話題"
+        # モック／非JAでは日本語の題文を読み上げない（実LLMはプロンプトで翻訳）
+        if self.lang == "en":
+            return "that everyday moment tied to today's theme"
+        if self.lang == "ko":
+            return "오늘 주제와 맞닿은 작은 일상"
+        return base
 
     def _soft_closing(self) -> str:
         crumb = self._guest_crumb()
@@ -355,11 +451,47 @@ class FreeTalkSession:
     def _safety_closing(self) -> str:
         return self._soft_closing() or FIXED_CLOSING[self.lang]
 
+    def _mock_react(self) -> str:
+        phrase = self._receive_phrase() or self._guest_crumb()
+        short = self._is_short_reply()
+        lang = self.lang
+        # ゲストが曲名を出したら掘る（不確かな事実は言わない）
+        raw = self._last_listener()
+        titled = re.search(r"[「『\"']([^」』\"']{1,40})[」』\"']", raw or "")
+        if lang == "en":
+            if titled:
+                return f"'{titled.group(1)}'. Which bit stuck with you back then?"
+            if short:
+                bit = phrase or "that"
+                return f"{bit}. Does it feel the same as before, or different for you now?"
+            if phrase:
+                return f"{phrase}. What made that change for you?"
+            return "What was different for you there?"
+        if lang == "ko":
+            if titled:
+                return f"'{titled.group(1)}'요. 그때 남았던 부분은 어디예요?"
+            if short:
+                bit = phrase or "그거"
+                return f"{bit}요. 예전과 같아요, 아니면 지금 다른 느낌이에요?"
+            if phrase:
+                return f"{phrase}요. 그게 달라진 이유는, 당신에게는 뭐예요?"
+            return "당신에게는 뭐가 달랐어요?"
+        # ja
+        if titled:
+            return f"『{titled.group(1)}』、ですか。当時残ったのは、どのあたりでしたか？"
+        if short:
+            bit = phrase or "それ"
+            return f"{bit}、ですか。いまは昔と同じ気持ちですか。それとも別の感じですか？"
+        if phrase:
+            return f"{phrase}、ですか。あなたにとっては、何がメインですか？"
+        return "あなたにとっては、何が違ったんですか？"
+
     def _mock_chunk(self, phase: str, wrap_mode: str = "none") -> dict:
         theme = self._theme_plain()
         views = self.topic.get("viewpoints") or []
-        v0 = (str(views[0]).replace("「", "").replace("」", "")[:100] if views else theme)
-        v1 = (str(views[1]).replace("「", "").replace("」", "")[:100] if len(views) > 1 else "")
+        v0 = (str(views[0]).replace("「", "").replace("」", "")[:80] if views else theme)
+        words = self._guest_words()
+        callback = words[0] if words else ""
         lang = self.lang
         # firm、または soft で react 以外 → 短い締め
         if wrap_mode == "firm" or (wrap_mode == "soft" and phase != "react"):
@@ -367,35 +499,40 @@ class FreeTalkSession:
         if lang == "en":
             lines = {
                 "opening": (
-                    f"Hi there. This is teatender. I'm an AI host, and this is a radio show where I talk and we exchange opinions. "
-                    f"Today's theme is about this: {theme}. I think it's interesting because everyday feelings can change over time. "
-                    f"I'll talk for a bit, and sometimes I'll ask what you think. Speak up anytime. "
-                    f"So — has today been a pretty okay day so far?"
+                    f"Hi. This is teatender. I'm an AI, and this show is for exchanging views with you. "
+                    f"Is there a moment when something like this comes up for you — {theme}? "
+                    f"What crosses your mind in that moment?"
                 ),
                 "develop": (
-                    f"One ordinary way to see it: {v0}. "
-                    + (f"Another person might say: {v1}." if v1 else "Someone else might feel differently, and that's fine.")
+                    f"One angle people sometimes mention: {v0[:70]}. "
+                    + (f"From what you said about {callback}, what feels different for you?"
+                       if callback else "What feels different for you?")
                 ),
-                "invite": "What do you think? Even a short yes or no is fine.",
-                "react": "Thanks for saying that. I'll keep your point next to another view, without forcing them to match.",
-                "drift": "There's a nearby thought too — the same feeling can show up years later, a bit clearer.",
+                "invite": "What was different for you there?",
+                "react": self._mock_react(),
+                "drift": (
+                    f"From what you said about {callback}, what's one small part you'd keep?"
+                    if callback else "What's one small part of this you'd keep?"
+                ),
                 "closing": self._soft_closing(),
             }
         elif lang == "ko":
             lines = {
                 "opening": (
                     f"안녕하세요. 티텐더예요. AI인 제가 말하고, 당신과 의견을 나누는 라디오입니다. "
-                    f"오늘의 주제는 이거예요. {theme}. 시간이 지나면 느낌이 달라지는 게 재미있죠. "
-                    f"제가 이야기하고, 가끔 당신 생각도 물어볼게요. 말하고 싶을 땐 언제든 괜찮아요. "
-                    f"오늘은, 그럭저럭 괜찮은 하루였나요?"
+                    f"{theme} 같은 순간, 당신에게도 있나요. 그때 어떤 생각이 드나요?"
                 ),
                 "develop": (
-                    f"이렇게 보는 사람도 있어요. {v0}. "
-                    + (f"다른 쪽에서는 {v1}." if v1 else "다르게 느끼는 사람도 있고요.")
+                    f"이런 말도 있어요. {v0[:70]}. "
+                    + (f"아까 말한 {callback}에서는, 당신에게 뭐가 달랐어요?"
+                       if callback else "당신에게는 뭐가 달랐어요?")
                 ),
-                "invite": "당신은 어때요? 짧게 괜찮아요.",
-                "react": "말해 줘서 고마워요. 당신 말을 다른 시선 옆에 두어 볼게요. 억지로 맞추지는 않을게요.",
-                "drift": "비슷한 이야기로, 몇 년 지나 같은 기분이 더 분명해질 때도 있죠.",
+                "invite": "당신에게는 뭐가 달랐어요?",
+                "react": self._mock_react(),
+                "drift": (
+                    f"아까 말한 {callback} 중에서, 남기고 싶은 건 뭐예요?"
+                    if callback else "이 이야기에서 남기고 싶은 건 뭐예요?"
+                ),
                 "closing": self._soft_closing(),
             }
         else:
@@ -403,22 +540,26 @@ class FreeTalkSession:
                 "opening": (
                     f"{AIDA_GREETING_JA}"
                     f"AIの私が話して、あなたと意見を交換するラジオ、ティーテンダーです。"
-                    f"きょうのテーマは、こういう話です。{theme}。"
-                    f"時間がたって感じ方が変わるのが、おもしろいんです。"
-                    f"私が話して、ときどきあなたの考えを聞きます。話したいときはいつでもどうぞ。"
-                    f"きょうは、わりといい一日でしたか？"
+                    f"{theme}、みたいな瞬間、ありますか。"
+                    f"そのとき、いまの自分は何を思いますか？"
                 ),
                 "develop": (
-                    f"たとえば、こんなふうに考える人もいます。{v0}。"
-                    + (f"別の人は、{v1}、と思うかもしれません。" if v1 else "別の感じ方をする人もいて、それで大丈夫です。")
+                    f"参考までに、こんな見方もあります。{v0[:70]}。"
+                    + (f"さっきの「{callback}」では、あなたにとっては何が違いましたか？"
+                       if callback else "あなたにとっては、何が違いましたか？")
                 ),
-                "invite": "あなたはどう思いますか？　短い一言でも大丈夫です。",
-                "react": "言ってくれて、ありがとう。いまの話を、別の見方の隣に置いてみますね。無理に同じにはしません。",
-                "drift": "近い話だと、何年かあとに同じ気持ちが、前よりはっきり戻ってくることもある、という話もあります。",
+                "invite": "あなたにとっては、何が違いましたか？",
+                "react": self._mock_react(),
+                "drift": (
+                    f"さっきの「{callback}」から一つだけ残すなら、何ですか？"
+                    if callback else "この話から一つだけ残すなら、何ですか？"
+                ),
                 "closing": self._soft_closing(),
             }
         text = lines.get(phase) or lines["develop"]
-        invite = phase in ("invite", "opening")
+        invite = phase in ("invite", "opening", "react", "drift", "develop")
+        if phase == "closing":
+            invite = False
         return {"text": text, "phase": phase, "invite": invite,
                 "summary_update": f"{phase}: {theme}"[:200]}
 
