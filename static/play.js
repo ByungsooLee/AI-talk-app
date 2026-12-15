@@ -18,7 +18,68 @@
     talkbgm: "duck", sens: "5", window: "8", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
+    scene_preset: "daily",
   };
+  // 使い方プリセット（料金・LLM・声を一括）。Render では Aivis 非想定。
+  const SCENE_PRESET_DEFS = [
+    {
+      id: "practice",
+      label: "練習（無料）",
+      note: "料金かかりません（無料枠の回数に上限あり）",
+      cost_mode: "free",
+      llm_free: "gemini",
+      llm_paid: "gemini_paid",
+      tts_free: "gemini_tts",
+      tts_free_fallback: "browser",
+      tts_paid: "chirp3_hd",
+      style: "dandy_algieba",
+      gemini_voice: "Algieba",
+    },
+    {
+      id: "daily",
+      label: "ふだん（自動・おすすめ）",
+      badge: "おすすめ",
+      note: "ほぼ無料、混んだときだけ少し有料",
+      cost_mode: "auto",
+      llm_free: "gemini",
+      llm_paid: "gemini_paid",
+      tts_free: "gemini_tts",
+      tts_free_fallback: "browser",
+      tts_paid: "chirp3_hd",
+      tts_paid_fallback: "browser",
+      style: "dandy_algieba",
+      gemini_voice: "Algieba",
+    },
+    {
+      id: "gachi",
+      label: "ガチ",
+      note: "有料。1月以降はGemini TTSの単価が上がるので¥1,500上限に注意",
+      cost_mode: "gachi",
+      llm_free: "gemini",
+      llm_paid: "gemini_paid",
+      tts_free: "browser",
+      tts_paid: "gemini_tts",
+      tts_paid_fallback: "chirp3_hd",
+      style: "dandy_algieba",
+      gemini_voice: "Algieba",
+    },
+    {
+      id: "device",
+      label: "端末だけ（完全無料）",
+      note: "端末の読み上げのみ。料金はかかりません（LLMの無料枠は使います）",
+      cost_mode: "free",
+      llm_free: "gemini",
+      llm_paid: "gemini_paid",
+      tts_free: "browser",
+      tts_paid: "browser",
+      style: "none",
+    },
+    {
+      id: "custom",
+      label: "カスタム",
+      note: "項目ごとに好みで設定します",
+    },
+  ];
   const AI_SFX_GAP_MS = 2500; // ゲスト確定後この時間を過ぎたら AI 効果音は捨てる
   const WRAP_LABEL = { ja: "締める", en: "Wrap up", ko: "마무리" };
   const SPEAKER_FALLBACK = {
@@ -1167,6 +1228,162 @@
     showSetupView();
   }
 
+  function optAvailable(list, value) {
+    const o = (list || []).find((x) => x.value === value);
+    return !!(o && o.available !== false);
+  }
+
+  const ScenePresets = (() => {
+    let applying = false;
+    let current = cfg("scene_preset") || DEF.scene_preset || "daily";
+
+    function defById(id) {
+      return SCENE_PRESET_DEFS.find((p) => p.id === id) || SCENE_PRESET_DEFS.find((p) => p.id === "daily");
+    }
+    function setSelectValue(sel, value) {
+      if (!sel || value == null) return false;
+      if (![...sel.options].some((o) => o.value === value && !o.disabled)) return false;
+      sel.value = value;
+      return true;
+    }
+    function resolveVoice(st, want, fallback, notes, label) {
+      const opts = (st.voices && st.voices.options) || [];
+      if (want && optAvailable(opts, want)) return want;
+      if (fallback && optAvailable(opts, fallback)) {
+        if (want && want !== fallback) notes.push(label);
+        return fallback;
+      }
+      if (optAvailable(opts, "browser")) {
+        if (want && want !== "browser") notes.push(label);
+        return "browser";
+      }
+      return want || "browser";
+    }
+    function resolveLlm(st, want, fallback, notes, label) {
+      const opts = (st.llm && st.llm.options) || [];
+      if (want && optAvailable(opts, want)) return want;
+      if (fallback && optAvailable(opts, fallback)) {
+        if (want) notes.push(label);
+        return fallback;
+      }
+      const first = opts.find((o) => o.available !== false && o.value !== "xai");
+      if (first) {
+        if (want && want !== first.value) notes.push(label);
+        return first.value;
+      }
+      return want || "mock";
+    }
+    function syncFineTuneOpen() {
+      const ft = $("fineTune");
+      if (!ft) return;
+      if (current === "custom") ft.open = true;
+      else ft.open = false;
+    }
+    function renderCards() {
+      const host = $("scenePresetCards");
+      if (!host) return;
+      host.innerHTML = "";
+      SCENE_PRESET_DEFS.forEach((p) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "scene-preset-card" + (p.id === current ? " selected" : "");
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("aria-checked", p.id === current ? "true" : "false");
+        btn.dataset.preset = p.id;
+        btn.innerHTML = '<span class="preset-label"></span>'
+          + (p.badge ? '<span class="preset-badge"></span>' : "")
+          + '<span class="preset-desc"></span>';
+        btn.querySelector(".preset-label").textContent = p.label;
+        if (p.badge) btn.querySelector(".preset-badge").textContent = p.badge;
+        btn.querySelector(".preset-desc").textContent = p.note || "";
+        btn.onclick = () => apply(p.id, S.status, { user: true });
+        host.appendChild(btn);
+      });
+      const note = $("presetNote");
+      const d = defById(current);
+      if (note) note.textContent = (d && d.note) || "";
+    }
+    function apply(id, st, opts) {
+      const user = !!(opts && opts.user);
+      const d = defById(id);
+      current = d.id;
+      setLS("scene_preset", current);
+      renderCards();
+      syncFineTuneOpen();
+      if (d.id === "custom") {
+        if ($("presetFallbackNote")) $("presetFallbackNote").textContent = "";
+        return;
+      }
+      if (!st) return;
+      applying = true;
+      const notes = [];
+      const llmFree = resolveLlm(st, d.llm_free, "mock", notes, "無料の会話モデルを別の候補にしました");
+      const llmPaid = resolveLlm(st, d.llm_paid, "gemini_paid", notes, "有料の会話モデルを別の候補にしました");
+      const ttsFree = resolveVoice(
+        st, d.tts_free, d.tts_free_fallback || "browser", notes,
+        d.tts_free === "gemini_tts" ? "Gemini TTSが無効なので端末の声にしました" : "無料の声を別の候補にしました",
+      );
+      const ttsPaid = resolveVoice(
+        st, d.tts_paid, d.tts_paid_fallback || "chirp3_hd", notes,
+        d.tts_paid === "gemini_tts" ? "Gemini TTSが無効なので Chirp 3 HD（または端末の声）にしました"
+          : (d.tts_paid === "chirp3_hd" ? "Chirp 3 HDが使えないので別の声にしました" : "有料の声を別の候補にしました"),
+      );
+      setSelectValue($("setCostMode"), d.cost_mode);
+      if ($("setupCostMode")) $("setupCostMode").value = d.cost_mode;
+      setLS("cost_mode", d.cost_mode);
+      setSelectValue($("llmFree"), llmFree);
+      setSelectValue($("llmPaid"), llmPaid);
+      setSelectValue($("setVoice"), ttsFree);
+      if ($("ttsFree")) $("ttsFree").value = ttsFree;
+      setSelectValue($("ttsPaid"), ttsPaid);
+      setLS("tts_free", ttsFree);
+      setLS("tts_paid", ttsPaid);
+      setLS("voice", ttsFree);
+      setLS("llm_free", llmFree);
+      setLS("llm_paid", llmPaid);
+      const lang = ($("setLang") && $("setLang").value) || S.lang || "ja";
+      if (d.style) {
+        setLS("gemini_style_" + lang, d.style);
+        if ($("setSpeakingStyle") && [...$("setSpeakingStyle").options].some((o) => o.value === d.style)) {
+          $("setSpeakingStyle").value = d.style;
+        }
+        if (d.gemini_voice) setLS("gemini_voice_" + lang, d.gemini_voice);
+      }
+      if ($("presetFallbackNote")) {
+        $("presetFallbackNote").textContent = notes.filter((x, i, a) => a.indexOf(x) === i).join(" ");
+      }
+      syncVoiceEngineOpts();
+      voiceBadge();
+      updateSpeakingStyleHint(st);
+      VoicePick.render(st);
+      applying = false;
+      if (user && typeof window.__ttSaveSettings === "function") window.__ttSaveSettings();
+    }
+    function markCustomFromFieldChange() {
+      if (applying) return;
+      if (current === "custom") return;
+      current = "custom";
+      setLS("scene_preset", "custom");
+      renderCards();
+      syncFineTuneOpen();
+      if ($("presetFallbackNote")) $("presetFallbackNote").textContent = "";
+      const note = $("presetNote");
+      if (note) note.textContent = defById("custom").note;
+    }
+    function init(st) {
+      let id = cfg("scene_preset") || DEF.scene_preset;
+      if (!SCENE_PRESET_DEFS.some((p) => p.id === id)) id = "daily";
+      current = id;
+      renderCards();
+      if (current !== "custom") apply(current, st, { user: false });
+      else syncFineTuneOpen();
+    }
+    function getCurrent() { return current; }
+    function isApplying() { return applying; }
+    return { init, apply, markCustomFromFieldChange, getCurrent, isApplying, defs: SCENE_PRESET_DEFS, resolveVoice, resolveLlm };
+  })();
+  window.__ttScenePresets = ScenePresets;
+
   function initSettings(st) {
     S.status = st;
     fillSelect($("setProfile"), st.settings.scene_profiles, cfg("profile"));
@@ -1190,7 +1407,11 @@
     $("setWindow").value = cfg("window");
     $("setRate").value = cfg("rate"); $("rateVal").textContent = (+cfg("rate") / 100).toFixed(2);
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (+cfg("pitch") / 100).toFixed(2);
-    $("voiceCredit").textContent = (st.voices && st.voices.credit) || "";
+    // /play では Aivis クレジット行を出さない（Render では使えない）
+    if ($("voiceCredit")) {
+      $("voiceCredit").textContent = "";
+      $("voiceCredit").classList.add("hidden");
+    }
     const cm = cfg("cost_mode") || "auto";
     const cmOk = ["free", "auto", "gachi"].includes(cm) ? cm : "auto";
     if ($("setupCostMode")) $("setupCostMode").value = cmOk;
@@ -1257,7 +1478,7 @@
     // setVoice = 無料時の声（唯一の無料セレクト）。ttsFree は互換用ミラー。
     fillProviderSelect($("setVoice"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), freeVoiceCur);
     fillProviderSelect($("ttsFree"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), freeVoiceCur);
-    fillProviderSelect($("ttsPaid"), voiceOpts.filter((o) => o.paid || o.tier === "paid" || o.tier === "both" || o.value === "chirp3_hd" || o.value === "gemini_tts"), cfg("tts_paid") || DEF_TTS_PAID);
+    fillProviderSelect($("ttsPaid"), voiceOpts.filter((o) => o.paid || o.tier === "paid" || o.tier === "both" || o.value === "chirp3_hd" || o.value === "gemini_tts" || o.value === "browser"), cfg("tts_paid") || DEF_TTS_PAID);
     VoicePick.render(st);
     const save = () => {
       setLS("profile", $("setProfile").value);
@@ -1293,6 +1514,7 @@
         setLS("gemini_style_" + lang, $("setSpeakingStyle").value || "none");
         if ($("setSpeakingStyle").value === "dandy_algieba") setLS("gemini_voice_" + lang, "Algieba");
       }
+      setLS("scene_preset", ScenePresets.getCurrent());
       $("sensVal").textContent = $("setSens").value;
       $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
@@ -1311,9 +1533,18 @@
         ].filter(Boolean).join(" ／ ");
       }
     };
+    window.__ttSaveSettings = save;
     fillSpeakingStyleSelect(st);
+    const PRESET_FIELD_IDS = ["setVoice", "ttsPaid", "ttsFree", "llmFree", "llmPaid", "setCostMode", "setupCostMode", "setSpeakingStyle"];
     ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setupTopic", "setSpeakingStyle"]
-      .forEach((id) => { const el = $(id); if (el) el.addEventListener("change", save); });
+      .forEach((id) => {
+        const el = $(id);
+        if (!el) return;
+        el.addEventListener("change", () => {
+          if (PRESET_FIELD_IDS.includes(id)) ScenePresets.markCustomFromFieldChange();
+          save();
+        });
+      });
     if ($("setSpeakingStyle") && !$("setSpeakingStyle").dataset.styleBound) {
       $("setSpeakingStyle").dataset.styleBound = "1";
       $("setSpeakingStyle").addEventListener("change", () => {
@@ -1343,6 +1574,7 @@
       $("setupCostMode").addEventListener("change", () => {
         $("setCostMode").value = $("setupCostMode").value;
         setLS("cost_mode", $("setupCostMode").value);
+        ScenePresets.markCustomFromFieldChange();
       });
     }
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
@@ -1353,6 +1585,7 @@
     $("vol").value = Math.round(Mixer.vol * 100);
     $("volVal").textContent = $("vol").value;
     $("vol").oninput = () => { Mixer.setVolume(+$("vol").value / 100); $("volVal").textContent = $("vol").value; };
+    ScenePresets.init(st);
     save();
     refreshQuota();
     renderMeasure();
@@ -1360,7 +1593,13 @@
   function activeVoiceEngines() {
     const freeV = ($("setVoice") && $("setVoice").value) || cfg("tts_free") || "browser";
     const paidV = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || "chirp3_hd";
-    return { freeV, paidV, anyGemini: freeV === "gemini_tts" || paidV === "gemini_tts", anyChirp: freeV === "chirp3_hd" || paidV === "chirp3_hd", anyBrowser: freeV === "browser" || freeV === "aida" || paidV === "browser" || paidV === "aida" };
+    // 端末の声ピッカーは「声（無料時）」が端末の声のときだけ
+    return {
+      freeV, paidV,
+      anyGemini: freeV === "gemini_tts" || paidV === "gemini_tts",
+      anyChirp: freeV === "chirp3_hd" || paidV === "chirp3_hd",
+      anyBrowser: freeV === "browser",
+    };
   }
   function syncVoiceEngineOpts() {
     const eng = activeVoiceEngines();

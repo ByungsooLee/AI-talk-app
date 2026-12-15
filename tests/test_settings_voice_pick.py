@@ -19,9 +19,9 @@ import voice  # noqa: E402
 class SettingsReorgHtml(unittest.TestCase):
     def test_six_sections_and_single_voice_place(self):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
-        for label in ("基本", "会話AI", "声", "演出", "試す", "詳細"):
+        for label in ("基本", "演出", "試す", "詳細", "使い方を選ぶ", "細かく設定する"):
             self.assertIn(label, html)
-        for sid in ("secBasic", "secLlm", "secVoice", "secFx", "secTry", "advanced"):
+        for sid in ("secBasic", "secLlm", "secVoice", "secFx", "secTry", "advanced", "fineTune", "scenePresets"):
             self.assertIn(f'id="{sid}"', html)
         # 声セレクトは setVoice が1つ（無料）+ ttsPaid。重複の「読み上げの声」は無い
         self.assertEqual(html.count('id="setVoice"'), 1)
@@ -35,9 +35,12 @@ class SettingsReorgHtml(unittest.TestCase):
         self.assertIn('id="startBtn"', setup)
         self.assertNotIn('id="setupTopic"', setup)
         self.assertIn('id="setupTopic"', html)  # ⚙側へ移動
-        # 基本と会話AIは open
         self.assertIn('id="secBasic" open', html)
-        self.assertIn('id="secLlm" open', html)
+        # 端末の声ピッカーは声（無料時）の直後
+        free_pos = html.find('id="setVoice"')
+        browser_pos = html.find('id="browserVoiceOpts"')
+        paid_pos = html.find('id="ttsPaid"')
+        self.assertTrue(0 < free_pos < browser_pos < paid_pos)
 
     def test_play_js_voice_param_and_pick(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
