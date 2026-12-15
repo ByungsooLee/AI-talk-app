@@ -361,6 +361,34 @@ PASS_PAGE = """<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="
 <form method="get"><input name="pass" autofocus style="font-size:18px;padding:6px;width:70%%"> <button style="font-size:18px">入る</button></form>
 <p style="color:#a33">%s</p></body></html>"""
 
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def resolve_bind_host(environ=None):
+    """待ち受けホスト。環境変数 HOST（未設定時は 127.0.0.1）。"""
+    env = os.environ if environ is None else environ
+    return (env.get("HOST") or "127.0.0.1").strip() or "127.0.0.1"
+
+
+def resolve_port(environ=None, default=8765):
+    """待ち受けポート。環境変数 PORT（未設定時は default）。"""
+    env = os.environ if environ is None else environ
+    return int(env.get("PORT", default))
+
+
+def is_loopback_host(host):
+    return (host or "").strip().lower() in LOOPBACK_HOSTS
+
+
+def ensure_passcode_for_bind(host, passcode=None):
+    """ループバック以外で待ち受けるときは TEATENDER_PASSCODE 必須。"""
+    code = passcode if passcode is not None else (os.environ.get("TEATENDER_PASSCODE") or "")
+    if not is_loopback_host(host) and not str(code).strip():
+        raise SystemExit(
+            "エラー: HOST=%s で待ち受けるには TEATENDER_PASSCODE（合言葉）が必要です。"
+            "ローカル（127.0.0.1）では合言葉なしで起動できます。" % (host,)
+        )
+
 
 def passcode_token(code):
     import hashlib
@@ -518,7 +546,8 @@ def make_handler(state, passcode=None):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="teatender ラジオ（デフォルトはモック）")
-    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--port", type=int, default=resolve_port(),
+                    help="待ち受けポート（既定: 環境変数 PORT または 8765）")
     ap.add_argument("--open", action="store_true", help="起動後にブラウザを開く")
     radio.add_live_args(ap)
     ap.add_argument("--llm", choices=llm_provider.PROVIDERS, default=os.environ.get("TEATENDER_LLM", "mock"),
@@ -526,6 +555,8 @@ def main(argv=None):
     ap.add_argument("--gemini-model", default=None,
                     help=f"Gemini のモデルID（既定 TEATENDER_GEMINI_MODEL または {llm_provider.DEFAULT_GEMINI_MODEL}）")
     args = ap.parse_args(argv)
+    host = resolve_bind_host()
+    ensure_passcode_for_bind(host)
     state = AppState(radio.make_live_client(args), llm=args.llm if args.llm in llm_provider.PROVIDERS else "mock",
                      gemini_model=args.gemini_model)
     # 起動時に Notion から読み込む（別スレッド。トークンが無ければローカルのファイルのまま）。
@@ -535,8 +566,10 @@ def main(argv=None):
     except ValueError:
         poll_min = 0
     state.syncer.start_background(poll_min)
-    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
-    url = f"http://127.0.0.1:{args.port}"
+    srv = ThreadingHTTPServer((host, args.port), make_handler(state))
+    # 表示用URLはループバック時だけ 127.0.0.1 を使い、それ以外は実際の bind host を出す
+    display_host = "127.0.0.1" if is_loopback_host(host) else host
+    url = f"http://{display_host}:{args.port}"
     mode = f"LIVE（最大{state.live.max_calls}回）" if state.live else ("MOCK（xAI不使用・返事のAI=Gemini無料枠）" if state.llm == "gemini" else "MOCK（ネットワーク接続なし）")
     print(f"teatender [{mode}] → {url}  （Ctrl+Cで終了）", flush=True)
     gm = llm_provider.GeminiClient(model=args.gemini_model)

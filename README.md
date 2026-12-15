@@ -36,7 +36,28 @@ python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI
 変数名の一覧は `.env.example` にあります。**キーやトークンの値はコミットしないでください。**
 - `GEMINI_API_KEY`：返事のAI（任意）
 - `NOTION_TEATENDER_TOKEN` ＋ `TEATENDER_NOTION_DATA_SOURCE_ID` / `TEATENDER_NOTION_DATABASE_ID`：Notion の台本DBから「使用OK」の台本を取り込む（任意・読み取り専用）。未設定なら同梱の `scripts_json/` を使います。
-- `TEATENDER_PASSCODE`：設定すると合言葉つきで起動します（外から開ける URL で使うとき用）。
+- `TEATENDER_PASSCODE`：設定すると合言葉つきで起動します（外から開ける URL で使うとき用）。`HOST` が `127.0.0.1` / `localhost` / `::1` 以外のときは必須です。
+- `HOST`：待ち受けアドレス（既定 `127.0.0.1`。Render などでは `0.0.0.0`）
+- `PORT`：待ち受けポート（既定 `8765`。`--port` で上書き可。Render は自動で注入）
+
+## Renderで自分専用URLにする（無料）
+
+持ち主のスマホ／iPad からだけ使うための、Render 無料 Web Service 向け手順です（一般公開用ではありません）。クレジットカード不要の Free プランで足ります。
+
+1. [Render](https://render.com/) に GitHub アカウントで登録し、このリポジトリ（`AI-talk-app`）を接続します。
+2. Dashboard で **New → Blueprint**（または Web Service）を選び、リポジトリ `AI-talk-app` を指定します。ルートの `render.yaml` が読まれます。
+3. プランは **Free** のままにします。
+4. Environment で次を入力します（値はダッシュボードだけに置き、**リポジトリには絶対に書かない**）：
+   - `GEMINI_API_KEY` … 返事用の Gemini 無料枠キー
+   - `TEATENDER_PASSCODE` … 自分だけが知る合言葉（必須。未設定だと外部向け HOST では起動しません）
+5. デプロイ後、`https://<サービス名>.onrender.com/play` を開き、合言葉を入れて使います。
+
+注意：
+- 無料枠は約15分アイドルするとスリープし、次のアクセスで **約1分** 起き上がります。
+- 再起動のたびにディスク上の `logs/` などは消えます（永続ディスクはありません）。
+- `GEMINI_API_KEY` や合言葉はコミットしないでください（`.env` も同様）。
+
+Render 上ではローカルの AivisSpeech エンジンには届きません。既定の声はブラウザの `speechSynthesis` に自動で切り替わります。
 
 ## AivisSpeech（任意・無料の声）
 1. [AivisSpeech](https://aivis-project.com/) をインストールして起動します（エンジンが `http://127.0.0.1:10101` で待ち受けます）。

@@ -1,0 +1,18 @@
+# Render Blueprint — 自分専用（無料 Web Service）
+# ダッシュボードで GEMINI_API_KEY と TEATENDER_PASSCODE を入力すること。値はリポジトリに書かない。
+services:
+  - type: web
+    name: teatender-play
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python3 -u app.py --llm gemini
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: HOST
+        value: "0.0.0.0"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: TEATENDER_PASSCODE
+        sync: false

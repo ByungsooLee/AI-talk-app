@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -378,6 +379,49 @@ class Passcode(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class BindHostAndPort(unittest.TestCase):
+    """Render 向け HOST/PORT と、非ループバック時の合言葉必須。"""
+
+    def test_host_and_port_env_defaults(self):
+        self.assertEqual(app.resolve_bind_host({}), "127.0.0.1")
+        self.assertEqual(app.resolve_bind_host({"HOST": ""}), "127.0.0.1")
+        self.assertEqual(app.resolve_bind_host({"HOST": " 0.0.0.0 "}), "0.0.0.0")
+        self.assertEqual(app.resolve_port({}), 8765)
+        self.assertEqual(app.resolve_port({"PORT": "10000"}), 10000)
+        with mock.patch.dict(os.environ, {"HOST": "0.0.0.0", "PORT": "9999"}, clear=False):
+            self.assertEqual(app.resolve_bind_host(), "0.0.0.0")
+            self.assertEqual(app.resolve_port(), 9999)
+
+    def test_port_argparse_default_reads_env(self):
+        with mock.patch.dict(os.environ, {"PORT": "7777"}, clear=False):
+            ap = __import__("argparse").ArgumentParser()
+            ap.add_argument("--port", type=int, default=app.resolve_port())
+            self.assertEqual(ap.parse_args([]).port, 7777)
+            self.assertEqual(ap.parse_args(["--port", "8768"]).port, 8768)
+
+    def test_refuse_non_loopback_without_passcode(self):
+        with self.assertRaises(SystemExit) as cm:
+            app.ensure_passcode_for_bind("0.0.0.0", passcode="")
+        self.assertIn("TEATENDER_PASSCODE", str(cm.exception))
+        with self.assertRaises(SystemExit):
+            app.ensure_passcode_for_bind("example.com", passcode=None)
+        # ループバックは合言葉なしで可
+        app.ensure_passcode_for_bind("127.0.0.1", passcode="")
+        app.ensure_passcode_for_bind("localhost", passcode="")
+        app.ensure_passcode_for_bind("::1", passcode="")
+        # 非ループバックでも合言葉があれば可
+        app.ensure_passcode_for_bind("0.0.0.0", passcode="secret")
+
+    def test_main_exits_before_listen_without_passcode_on_open_host(self):
+        env = {k: v for k, v in os.environ.items() if k != "TEATENDER_PASSCODE"}
+        env["HOST"] = "0.0.0.0"
+        with mock.patch.dict(os.environ, env, clear=True), \
+             mock.patch.object(app.ThreadingHTTPServer, "__init__", side_effect=AssertionError("must not bind")), \
+             self.assertRaises(SystemExit) as cm:
+            app.main(["--llm", "mock"])
+        self.assertIn("TEATENDER_PASSCODE", str(cm.exception))
 
 
 class Frontend(unittest.TestCase):

@@ -1,0 +1,2 @@
+# Runtime uses the Python standard library only.
+# Kept so Render's Python build can run `pip install -r requirements.txt`.
