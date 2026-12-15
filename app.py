@@ -22,6 +22,7 @@ from narrator.script import load_script
 from notion_import import Syncer
 import llm_provider
 import topics
+import usage
 import voice
 from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
 from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min, SPEAKER_LABELS
@@ -154,6 +155,10 @@ class AppState:
                 "default_target_min": DEFAULT_TARGET_MIN,
                 "max_calls_default": FT_MAX_CALLS,
                 "speaker_labels": SPEAKER_LABELS,
+                "default_llm_free": "gemini",
+                "default_llm_paid": "gemini_paid",
+                "default_tts_free": "browser",
+                "default_tts_paid": "chirp3_hd",
                 "target_options": [
                     {"value": 0, "label": {"ja": "なし", "en": "Off", "ko": "없음"}},
                     {"value": 5, "label": {"ja": "5分", "en": "5 min", "ko": "5분"}},
@@ -162,6 +167,7 @@ class AppState:
                     {"value": 20, "label": {"ja": "20分", "en": "20 min", "ko": "20분"}},
                 ],
             },
+            "usage": usage.snapshot(),
             "topics": {
                 "source": top.get("source"),
                 "error": top.get("error"),
@@ -188,15 +194,23 @@ class AppState:
             raise ValueError("言語が不正です")
         topic_id = body.get("topic_id") or body.get("topic") or "random"
         topic, src = topics.get_topic(str(topic_id), randomize=(str(topic_id) in ("random", "おまかせ", "")))
-        choice = str(body.get("llm") or self.llm)
+        choice = str(body.get("llm") or body.get("llm_free") or self.llm)
         if choice not in llm_provider.PROVIDERS:
-            raise ValueError("llm が不正です")
+            choice = "mock"
         # xAI はフリートークの既定経路にしない（有料）
         if choice == "xai" and not self.live:
             choice = "mock"
+        paid = truthy(body.get("paid") or body.get("gachi"))
+        llm_free = str(body.get("llm_free") or choice or "gemini")
+        llm_paid = str(body.get("llm_paid") or "gemini_paid")
+        tts_free = str(body.get("tts_free") or body.get("voice") or "browser")
+        tts_paid = str(body.get("tts_paid") or "chirp3_hd")
         target_min = normalize_target_min(body.get("target_min", body.get("duration_min", DEFAULT_TARGET_MIN)))
-        sess = FreeTalkSession(topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model,
-                               target_min=target_min)
+        sess = FreeTalkSession(
+            topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model,
+            target_min=target_min, paid=paid, llm_free=llm_free, llm_paid=llm_paid,
+            tts_free=tts_free, tts_paid=tts_paid,
+        )
         sid = uuid.uuid4().hex
         sess.session_id = sid
         with self.lock:
@@ -205,9 +219,10 @@ class AppState:
             self.sessions[sid] = sess
             res = sess.start()
         res.update(session_id=sid, mode="freetalk", engine="freetalk", topic_source=src,
-                   settings={"lang": lang, "llm": choice, "topic_id": topic.get("id"),
-                             "topic_title": topic.get("title"), "target_min": target_min},
-                   autoplay_music=False)
+                   settings={"lang": lang, "llm": sess._llm_name, "topic_id": topic.get("id"),
+                             "topic_title": topic.get("title"), "target_min": target_min,
+                             "paid": sess.paid},
+                   autoplay_music=False, usage=usage.snapshot())
         return res
 
     def freetalk_chunk(self, body):
@@ -240,6 +255,25 @@ class AppState:
         with self.lock:
             return sess.request_wrap()
 
+    def freetalk_paid(self, body):
+        """ガチ／有料トグル（会話維持）。"""
+        sess = self._get(body)
+        if not isinstance(sess, FreeTalkSession):
+            raise ValueError("フリートークのセッションではありません")
+        paid = truthy(body.get("paid") or body.get("gachi"))
+        if "llm_free" in body:
+            sess.llm_free = sess._norm_llm(str(body.get("llm_free")), free=True)
+        if "llm_paid" in body:
+            sess.llm_paid = sess._norm_llm(str(body.get("llm_paid")), free=False)
+        if "tts_free" in body:
+            sess.tts_free = str(body.get("tts_free") or "browser")
+        if "tts_paid" in body:
+            sess.tts_paid = str(body.get("tts_paid") or "chirp3_hd")
+        with self.lock:
+            info = sess.set_paid(paid)
+        info.update(ok=True, usage=usage.snapshot())
+        return info
+
     def freetalk_prefetch(self, body):
         sess = self._get(body)
         if not isinstance(sess, FreeTalkSession):
@@ -248,19 +282,20 @@ class AppState:
             info = sess.prepare_prefetch()
         return info or {"ok": False}
 
+    def usage_status(self, body=None):
+        return usage.snapshot()
+
     def llm_status(self):
         gm = llm_provider.GeminiClient(model=self.gemini_model)
-        opts = [{"value": "mock", "label": llm_provider.PROVIDER_LABELS["mock"], "available": True,
-                 "cost": llm_provider.COST_NOTES["mock"]},
-                {"value": "gemini", "label": llm_provider.PROVIDER_LABELS["gemini"], "available": True,
-                 "cost": llm_provider.COST_NOTES["gemini"], "key_present": gm.key_present, "model": gm.model,
-                 "note": "無料枠の入力は Google の製品改善に使われます。個人情報は話さないでください。"
-                         + ("" if gm.key_present else "（キー未設定：台本のみで動きます）")},
-                {"value": "xai", "label": llm_provider.PROVIDER_LABELS["xai"], "available": self.live is not None,
-                 "cost": f"推定 約{estimate_jpy_per_10min()}円/10分",
-                 "note": "有料。--live で起動したときだけ選べます。"}]
-        return {"default": self.llm, "options": opts,
-                "max_calls": llm_provider.Reactor("mock").max_calls, "timeout_sec": gm.timeout}
+        opts = llm_provider.llm_options_for_status(live_ok=self.live is not None)
+        return {
+            "default": self.llm if self.llm in ("mock", "gemini") else "gemini",
+            "default_free": "gemini" if gm.key_present else "mock",
+            "default_paid": "gemini_paid",
+            "options": opts,
+            "max_calls": llm_provider.Reactor("mock").max_calls,
+            "timeout_sec": gm.timeout,
+        }
 
     def _start_narrator(self, body):
         name = Path(str(body.get("script") or "sample_narrator.md")).name
@@ -620,7 +655,11 @@ def make_handler(state, passcode=None):
             if path == "/api/tts":
                 q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
                 try:
-                    data, ctype = voice.synth((q.get("voice") or [""])[0], (q.get("text") or [""])[0])
+                    vox = (q.get("voice") or [""])[0]
+                    txt = (q.get("text") or [""])[0]
+                    lang = (q.get("lang") or ["ja"])[0]
+                    paid = str((q.get("paid") or ["0"])[0]).lower() in ("1", "true", "yes", "on")
+                    data, ctype = voice.synth(vox, txt, lang=lang, paid=paid)
                 except voice.VoiceUnavailable as e:
                     return self._send(404 if e.reason == "not_cached" else 503, {"error": e.reason})
                 except ValueError as e:
@@ -632,6 +671,8 @@ def make_handler(state, passcode=None):
                 self.end_headers()
                 self.wfile.write(data)
                 return
+            if path == "/api/usage":
+                return self._send(200, state.usage_status())
             if path == "/api/status":
                 return self._send(200, state.status())
             if path == "/api/notion/status":
@@ -688,7 +729,9 @@ def make_handler(state, passcode=None):
                       "/api/sound_ack": state.sound_ack, "/api/resume": state.resume, "/api/silence": state.silence,
                       "/api/topics": state.topics_list, "/api/freetalk/chunk": state.freetalk_chunk,
                       "/api/freetalk/prefetch": state.freetalk_prefetch,
-                      "/api/freetalk/wrap": state.freetalk_wrap}
+                      "/api/freetalk/wrap": state.freetalk_wrap,
+                      "/api/freetalk/paid": state.freetalk_paid,
+                      "/api/usage": state.usage_status}
             fn = routes.get(self.path)
             if not fn:
                 return self._send(404, {"error": "not found"})

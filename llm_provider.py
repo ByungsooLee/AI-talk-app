@@ -20,12 +20,20 @@ import reply_guard
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 GEMINI_KEY_ENV = "GEMINI_API_KEY"
+GEMINI_PAID_KEY_ENV = "GEMINI_PAID_API_KEY"
+GROQ_KEY_ENV = "GROQ_API_KEY"
+GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"   # 無料枠あり（ai.google.dev/gemini-api/docs/pricing, 2026-12-14確認）
+DEFAULT_GEMINI_PAID_MODEL = os.environ.get("TEATENDER_GEMINI_PAID_MODEL") or "gemini-3.5-flash-lite"
+DEFAULT_GROQ_MODEL = os.environ.get("TEATENDER_GROQ_MODEL") or "qwen/qwen3.8-27b"
 DEFAULT_MAX_CALLS = 30
 DEFAULT_TIMEOUT_SEC = 8.0
 COOLDOWN_SEC = 30
 MAX_REPLY_CHARS = 80
-PROVIDERS = ("mock", "gemini", "xai")
+# フリートークで使う LLM。xai は旧経路用に残す。
+PROVIDERS = ("mock", "gemini", "gemini_paid", "groq", "xai")
+FREE_LLM_PROVIDERS = ("mock", "gemini")
+PAID_LLM_PROVIDERS = ("gemini_paid", "groq")
 
 
 def resolve_default_llm(env=None):
@@ -39,12 +47,28 @@ def resolve_default_llm(env=None):
     return "mock"
 
 
-PROVIDER_LABELS = {"mock": "モック", "gemini": "Gemini（無料枠）", "xai": "xAI（有料・要OK）"}
-BADGE_NAMES = {"mock": "モック", "gemini": "Gemini", "xai": "xAI"}
-COST_NOTES = {"mock": "APIなし（0円）", "gemini": "無料枠（0円）"}
+PROVIDER_LABELS = {
+    "mock": "モック",
+    "gemini": "Gemini 無料枠",
+    "gemini_paid": "Gemini 有料（Flash-Lite）",
+    "groq": "Groq（Qwen・任意）",
+    "xai": "xAI（有料・要OK）",
+}
+BADGE_NAMES = {
+    "mock": "モック", "gemini": "Gemini", "gemini_paid": "Gemini有料",
+    "groq": "Groq", "xai": "xAI",
+}
+COST_NOTES = {
+    "mock": "APIなし（0円）",
+    "gemini": "無料枠（0円）",
+    "gemini_paid": "有料プロジェクトキー（月予算内）",
+    "groq": "Groq API（任意・無料枠あり得）",
+}
 FALLBACK_NOTE = {"no_key": "キー未設定", "cap": "上限", "rate_limit": "混雑", "cooldown": "混雑", "server": "通信エラー",
                  "network": "通信エラー", "timeout": "時間切れ", "auth": "キー拒否", "blocked": "返答なし",
-                 "bad_response": "返答を使えず", "rejected": "返答を使えず", "echo": "言い換えで代用", "bad_json": "返答を読めず", "not_enabled": "未許可", "bad_request": "設定エラー"}
+                 "bad_response": "返答を使えず", "rejected": "返答を使えず", "echo": "言い換えで代用", "bad_json": "返答を読めず",
+                 "not_enabled": "未許可", "bad_request": "設定エラー", "quota": "残枠なし", "daily_cap": "日次上限",
+                 "monthly_budget": "月予算"}
 
 CLASSES = ("answer", "on_topic", "tangent", "end")
 
@@ -162,11 +186,24 @@ def default_http(method, url, headers, body, timeout):
 class GeminiClient:
     name = "gemini"
 
-    def __init__(self, model=None, timeout=None, http=None, key_getter=None, thinking=None):
-        self.model = model or os.environ.get("TEATENDER_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
+    def __init__(self, model=None, timeout=None, http=None, key_getter=None, thinking=None,
+                 name=None, paid=False):
+        self.paid = bool(paid)
+        self.name = name or ("gemini_paid" if self.paid else "gemini")
+        if model:
+            self.model = model
+        elif self.paid:
+            self.model = DEFAULT_GEMINI_PAID_MODEL
+        else:
+            self.model = os.environ.get("TEATENDER_GEMINI_MODEL") or DEFAULT_GEMINI_MODEL
         self.timeout = float(timeout if timeout is not None else os.environ.get("TEATENDER_LLM_TIMEOUT_SEC") or DEFAULT_TIMEOUT_SEC)
         self.http = http or default_http
-        self.key_getter = key_getter or (lambda: os.environ.get(GEMINI_KEY_ENV, ""))
+        if key_getter:
+            self.key_getter = key_getter
+        elif self.paid:
+            self.key_getter = lambda: os.environ.get(GEMINI_PAID_KEY_ENV, "")
+        else:
+            self.key_getter = lambda: os.environ.get(GEMINI_KEY_ENV, "")
         self.thinking = thinking if thinking is not None else os.environ.get("TEATENDER_GEMINI_THINKING", "")
 
     @property
@@ -179,6 +216,7 @@ class GeminiClient:
         return t.replace(key, "***") if key else t
 
     def generate(self, system, user, max_tokens=400, json_mode=False):
+        import usage as usage_mod
         key = self.key_getter()
         if not key:
             raise LLMUnavailable("no_key")
@@ -195,6 +233,10 @@ class GeminiClient:
                                       json.dumps(body).encode("utf-8"), self.timeout)
         ms = int((time.monotonic() - t0) * 1000)
         try:
+            usage_mod.note_ratelimit(self.name, hdrs)
+        except Exception:
+            pass
+        try:
             j = json.loads(raw.decode("utf-8")) if raw else {}
         except ValueError:
             j = {}
@@ -202,6 +244,10 @@ class GeminiClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub("%s %s" % (err.get("status", ""), str(err.get("message", ""))[:160]), key).strip()
             if status == 429:
+                try:
+                    usage_mod.mark_exhausted(self.name)
+                except Exception:
+                    pass
                 try:
                     ra = float(hdrs.get("retry-after", ""))
                 except ValueError:
@@ -225,7 +271,86 @@ class GeminiClient:
         u = j.get("usageMetadata") or {}
         return {"text": text, "latency_ms": ms, "tin": u.get("promptTokenCount"),
                 "tout": ((u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0)) or None,
-                "model": self.model}
+                "model": self.model, "provider": self.name}
+
+
+class GroqClient:
+    """Groq OpenAI 互換 Chat Completions（thinking off）。"""
+    name = "groq"
+    paid = True
+
+    def __init__(self, model=None, timeout=None, http=None, key_getter=None):
+        self.model = model or DEFAULT_GROQ_MODEL
+        self.timeout = float(timeout if timeout is not None else os.environ.get("TEATENDER_LLM_TIMEOUT_SEC") or DEFAULT_TIMEOUT_SEC)
+        self.http = http or default_http
+        self.key_getter = key_getter or (lambda: os.environ.get(GROQ_KEY_ENV, ""))
+
+    @property
+    def key_present(self):
+        return bool(self.key_getter())
+
+    def scrub(self, text, key=None):
+        key = key or self.key_getter()
+        t = str(text)
+        return t.replace(key, "***") if key else t
+
+    def generate(self, system, user, max_tokens=400, json_mode=False):
+        import usage as usage_mod
+        key = self.key_getter()
+        if not key:
+            raise LLMUnavailable("no_key")
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.5,
+            "max_tokens": max_tokens,
+            # thinking off（対応モデル向け。未知キーはサーバが無視しうる）
+            "include_reasoning": False,
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
+        t0 = time.monotonic()
+        status, hdrs, raw = self.http("POST", GROQ_URL, headers, json.dumps(body).encode("utf-8"), self.timeout)
+        ms = int((time.monotonic() - t0) * 1000)
+        try:
+            usage_mod.note_ratelimit(self.name, hdrs)
+        except Exception:
+            pass
+        try:
+            j = json.loads(raw.decode("utf-8")) if raw else {}
+        except ValueError:
+            j = {}
+        if status != 200:
+            err = (j.get("error") or {}) if isinstance(j, dict) else {}
+            detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
+            if status == 429:
+                try:
+                    usage_mod.mark_exhausted(self.name)
+                except Exception:
+                    pass
+                raise LLMUnavailable("rate_limit", detail)
+            if status in (401, 403):
+                raise LLMUnavailable("auth", "HTTP %d %s" % (status, detail))
+            if status >= 500:
+                raise LLMUnavailable("server", "HTTP %d" % status)
+            raise LLMUnavailable("bad_request", "HTTP %d %s" % (status, detail))
+        try:
+            text = (((j.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+        except (TypeError, AttributeError):
+            text = ""
+        if not str(text).strip():
+            raise LLMUnavailable("bad_response", "空の返答")
+        u = j.get("usage") or {}
+        return {
+            "text": text, "latency_ms": ms,
+            "tin": u.get("prompt_tokens"), "tout": u.get("completion_tokens"),
+            "model": self.model, "provider": self.name,
+        }
 
 
 class XAIClient:
@@ -378,12 +503,77 @@ class Reactor:
             return None, self.last
 
 
-def make_reactor(provider, live=None, http=None, max_calls=None, model=None, style="strict"):
-    """provider: mock / gemini / xai。xai は live（radio.LiveClient）が無いと「未許可」で台本のみになる。"""
+def make_llm_client(provider, http=None, model=None, live=None):
+    """フリートーク用クライアント。キー無しでもオブジェクトは返す（key_present=False）。"""
     provider = provider if provider in PROVIDERS else "mock"
-    client = None
     if provider == "gemini":
-        client = GeminiClient(model=model, http=http)
-    elif provider == "xai" and live is not None:
-        client = XAIClient(live)
+        return GeminiClient(model=model, http=http, paid=False)
+    if provider == "gemini_paid":
+        return GeminiClient(model=model or DEFAULT_GEMINI_PAID_MODEL, http=http, paid=True)
+    if provider == "groq":
+        return GroqClient(model=model, http=http)
+    if provider == "xai" and live is not None:
+        return XAIClient(live)
+    return None
+
+
+def llm_key_present(provider, env=None) -> bool:
+    e = env if env is not None else os.environ
+    if provider == "mock":
+        return True
+    if provider == "gemini":
+        return bool((e.get(GEMINI_KEY_ENV) or "").strip())
+    if provider == "gemini_paid":
+        return bool((e.get(GEMINI_PAID_KEY_ENV) or "").strip())
+    if provider == "groq":
+        return bool((e.get(GROQ_KEY_ENV) or "").strip())
+    if provider == "xai":
+        return bool((e.get("XAI_API_KEY") or "").strip())
+    return False
+
+
+def llm_options_for_status(live_ok=False):
+    """画面用オプション（キー値は出さない）。"""
+    opts = []
+    for name in ("mock", "gemini", "gemini_paid", "groq"):
+        present = llm_key_present(name)
+        paid = name in PAID_LLM_PROVIDERS
+        available = present if name != "mock" else True
+        note = ""
+        if name == "gemini":
+            note = "無料枠の入力は Google の製品改善に使われる場合があります。"
+            if not present:
+                note += "（キー未設定→モック）"
+        elif name == "gemini_paid":
+            note = "有料プロジェクト（GEMINI_PAID_API_KEY）。製品改善への学習利用なし想定。"
+            if not present:
+                note += "（キー未設定・無効）"
+                available = False
+        elif name == "groq":
+            note = f"モデル {DEFAULT_GROQ_MODEL}（thinking off）。"
+            if not present:
+                note += "（キー未設定・無効）"
+                available = False
+        opts.append({
+            "value": name,
+            "label": PROVIDER_LABELS[name],
+            "available": available,
+            "paid": paid,
+            "key_present": present,
+            "cost": COST_NOTES.get(name, ""),
+            "note": note,
+            "tier": "paid" if paid else "free",
+        })
+    if live_ok:
+        opts.append({
+            "value": "xai", "label": PROVIDER_LABELS["xai"], "available": True,
+            "paid": True, "key_present": True, "cost": "有料", "note": "--live 時のみ", "tier": "paid",
+        })
+    return opts
+
+
+def make_reactor(provider, live=None, http=None, max_calls=None, model=None, style="strict"):
+    """provider: mock / gemini / gemini_paid / groq / xai。"""
+    provider = provider if provider in PROVIDERS else "mock"
+    client = make_llm_client(provider, http=http, model=model, live=live)
     return Reactor(provider, client, max_calls, style=style)

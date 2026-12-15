@@ -33,12 +33,20 @@ python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI
 終了は Ctrl+C。`http://127.0.0.1:8768/` は旧 v1 の画面、`/play` が試す版の画面です。
 
 ### 環境変数
-変数名の一覧は `.env.example` にあります。**キーやトークンの値はコミットしないでください。**
-- `GEMINI_API_KEY`：返事のAI（任意）
+変数名の一覧は `.env.example` にあります。**キーやトークンの値はコミットしないでください。** キーはすべてサーバー（Render）側だけに置き、ブラウザには出しません。
+- `GEMINI_API_KEY`：無料枠の LLM（任意）。**無料枠の入出力は Google の製品改善に使われる場合があります。** 個人情報は話さないでください。
+- `GEMINI_PAID_API_KEY`：ガチ用の有料プロジェクトキー（任意）。学習利用なし想定。未設定なら有料 LLM は選べず無料に戻ります。
+- `GROQ_API_KEY`：任意の LLM（既定モデル `qwen/qwen3.8-27b`）。
+- `GOOGLE_TTS_API_KEY`：Chirp 3 HD（Google Cloud Text-to-Speech）。未設定なら有料 TTS は端末の声へ。
+- `TEATENDER_GEMINI_TTS=1`：Gemini TTS を有効化（任意）。
+- 残枠：`TEATENDER_FREE_DAILY_LLM_CALLS` / `TEATENDER_FREE_DAILY_TTS_REQUESTS` / `TEATENDER_PAID_DAILY_LLM_CALLS` / `TEATENDER_PAID_DAILY_TTS_CHARS` / `TEATENDER_PAID_MONTHLY_BUDGET_JPY`（既定 1500）。サーバー集計は**メモリのみ**で、Render 再起動でリセットされます（画面は端末集計と大きい方を表示）。
 - `NOTION_TEATENDER_TOKEN` ＋ `TEATENDER_NOTION_DATA_SOURCE_ID` / `TEATENDER_NOTION_DATABASE_ID`：Notion の台本DBから「使用OK」の台本を取り込む（任意・読み取り専用）。未設定なら同梱の `scripts_json/` を使います。
 - `TEATENDER_PASSCODE`：設定すると合言葉つきで起動します（外から開ける URL で使うとき用）。`HOST` が `127.0.0.1` / `localhost` / `::1` 以外のときは必須です。
 - `HOST`：待ち受けアドレス（既定 `127.0.0.1`。Render などでは `0.0.0.0`）
 - `PORT`：待ち受けポート（既定 `8765`。`--port` で上書き可。Render は自動で注入）
+
+### 無料／ガチ（有料）の切替
+`/play` の ⚙ で LLM・声を「無料時」「ガチ時」それぞれ選べます（端末の localStorage）。番組開始時または途中の「ガチ」トグルで切替でき、会話は消えません。キーが無い・日次上限・月予算（目安）に達したときは自動で無料側へ落ちます。残枠は `/api/usage` と画面の「AI残枠」に出ます（推定。Groq の rate-limit ヘッダがあるときだけ実測）。
 
 ## Renderで自分専用URLにする（無料）
 

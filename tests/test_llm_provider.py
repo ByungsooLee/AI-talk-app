@@ -330,18 +330,19 @@ class AppTests(unittest.TestCase):
         return json.loads(_real_urlopen(req).read())
 
     def test_status_lists_three_options_mock_default_xai_unavailable(self):
-        env = {k: v for k, v in os.environ.items() if k not in (lp.GEMINI_KEY_ENV, "TEATENDER_LLM")}
+        env = {k: v for k, v in os.environ.items()
+               if k not in (lp.GEMINI_KEY_ENV, lp.GEMINI_PAID_KEY_ENV, lp.GROQ_KEY_ENV, "TEATENDER_LLM")}
         with mock.patch.dict(os.environ, env, clear=True):
             state = app.AppState()
             st = json.loads(_real_urlopen(self.serve(state) + "/api/status").read())["llm"]
             self.assertEqual(st["default"], "mock")
-            self.assertEqual([o["value"] for o in st["options"]], ["mock", "gemini", "xai"])
-            self.assertEqual([o["label"] for o in st["options"]], ["モック", "Gemini（無料枠）", "xAI（有料・要OK）"])
+            vals = [o["value"] for o in st["options"]]
+            self.assertEqual(vals, ["mock", "gemini", "gemini_paid", "groq"])
             by = {o["value"]: o for o in st["options"]}
-            self.assertTrue(by["gemini"]["available"])
-            self.assertFalse(by["xai"]["available"])
+            self.assertTrue(by["mock"]["available"])
+            self.assertFalse(by["gemini_paid"]["available"])
+            self.assertFalse(by["groq"]["available"])
             self.assertEqual(by["gemini"]["cost"], "無料枠（0円）")
-            self.assertIn("円", by["xai"]["cost"])
             self.assertEqual(st["max_calls"], 30)
 
     def test_status_defaults_to_gemini_when_key_present(self):
