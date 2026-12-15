@@ -107,8 +107,9 @@
         <span id="notionNote" class="note"></span>
       </div>
       <details class="quota-box" id="quotaSettings">
-        <summary>AI残枠（推定／実測）</summary>
+        <summary>AI残枠・目安（アプリ内集計）</summary>
         <pre id="quotaSettingsBody" class="quota-body" aria-live="polite">—</pre>
+        <p class="quota-links" id="quotaSettingsLinks"></p>
       </details>
     </section>
 
@@ -138,8 +139,14 @@
     <label class="field">出発の話題
       <select id="setupTopic"></select>
     </label>
-    <label class="chk gachi-row"><input type="checkbox" id="setupPaid"> ガチ（有料プリセット）で始める</label>
-    <p class="hint">月の有料予算は目安1,500円。キー未設定や上限到達時は自動で無料に戻ります。</p>
+    <label class="field">料金モード
+      <select id="setupCostMode">
+        <option value="free">無料のみ</option>
+        <option value="auto" selected>自動（無料→足りなければ有料）</option>
+        <option value="gachi">ガチ（最初から有料）</option>
+      </select>
+    </label>
+    <p class="hint">既定は「自動」。無料が足りないときだけ部品ごとに有料へ。月の有料予算は目安1,500円。</p>
     <p class="hint" id="topicSourceNote"></p>
     <button type="button" id="startBtn" class="primary big">▶ フリートークを始める</button>
     <p id="setupErr" class="err" role="alert"></p>
@@ -149,13 +156,14 @@
     <div class="stage-meta">
       <p id="showClock" class="show-clock" aria-live="off">00:00</p>
       <span id="paidBadge" class="paid-badge free" title="無料／有料">無料</span>
-      <label class="chk gachi-inline"><input type="checkbox" id="sessionPaid"> ガチ</label>
+      <label class="chk gachi-inline"><input type="checkbox" id="sessionPaid" title="手動でガチ／無料を切替"> ガチ</label>
     </div>
     <p id="paidNotice" class="paid-notice hidden" role="status"></p>
     <div id="now" class="now" aria-live="polite" title="タップで割り込み" role="button" tabindex="0"><span id="nowText">…</span></div>
     <details class="quota-box" id="quotaStage">
-      <summary>AI残枠</summary>
+      <summary>AI残枠・目安（アプリ内集計）</summary>
       <pre id="quotaStageBody" class="quota-body" aria-live="polite">—</pre>
+      <p class="quota-links" id="quotaStageLinks"></p>
     </details>
     <div id="log" class="log" aria-live="polite"></div>
   </section>

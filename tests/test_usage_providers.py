@@ -110,22 +110,21 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
         self.topic = topics.load_snapshot()["topics"][0]
 
     def test_toggle_keeps_conversation(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", paid=False)
+        s = FreeTalkSession(self.topic, lang="ja", llm="mock", cost_mode="free")
         s.start()
         s.next_chunk("ある")
         n = len(s.turns)
         info = s.set_paid(True)
-        self.assertTrue(info["paid"])
-        self.assertEqual(info["paid_badge"], "有料")
+        self.assertEqual(info["cost_mode"], "gachi")
         self.assertEqual(len(s.turns), n)  # 履歴は消えない
         # キー無しなので LLM は無料／モックへ
         self.assertIn(info["llm"], ("mock", "gemini"))
 
     def test_paid_without_key_falls_back(self):
         with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": ""}, clear=False):
-            s = FreeTalkSession(self.topic, llm="mock", paid=True, llm_paid="gemini_paid")
+            s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid")
             s.start()
-            self.assertTrue(s.paid)
+            self.assertEqual(s.cost_mode, "gachi")
             self.assertIn(s._llm_name, ("mock", "gemini"))
             self.assertTrue(s.paid_notice)
 
@@ -133,7 +132,7 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
         with mock.patch.object(usage, "PAID_DAILY_LLM_CALLS", 0):
             usage.reset_for_tests()
             with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "x"}, clear=False):
-                s = FreeTalkSession(self.topic, llm="mock", paid=True, llm_paid="gemini_paid", llm_free="mock")
+                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", llm_free="mock")
                 s.start()
                 self.assertEqual(s._llm_name, "mock")
 
@@ -181,16 +180,18 @@ class ApiUsageAndPaidTests(unittest.TestCase):
     def test_start_and_toggle_paid(self):
         r = self._post("/api/start", {
             "engine": "freetalk", "lang": "ja", "topic_id": "random", "llm": "mock",
-            "paid": False, "llm_free": "mock", "llm_paid": "gemini_paid",
+            "cost_mode": "auto", "llm_free": "mock", "llm_paid": "gemini_paid",
             "tts_free": "browser", "tts_paid": "chirp3_hd",
         })
         sid = r["session_id"]
+        self.assertEqual(r.get("cost_mode"), "auto")
         self.assertEqual(r.get("paid_badge"), "無料")
-        t = self._post("/api/freetalk/paid", {"session_id": sid, "paid": True})
+        t = self._post("/api/freetalk/paid", {"session_id": sid, "cost_mode": "gachi"})
         self.assertTrue(t["ok"])
-        self.assertTrue(t["paid"])
-        self.assertEqual(t["paid_badge"], "有料")
+        self.assertEqual(t["cost_mode"], "gachi")
         self.assertIn("usage", t)
+        self.assertIn("dashboards", t["usage"])
+        self.assertTrue(t["usage"]["free"].get("caps_unverified"))
 
 
 class GroqClientMockHttpTests(unittest.TestCase):

@@ -30,7 +30,7 @@
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
-    paid: false, tts: "browser", paidNotice: "",
+    paid: false, tts: "browser", paidNotice: "", costMode: "auto",
   };
 
   function fmtClock(sec) {
@@ -60,9 +60,14 @@
     if (!r) return;
     if (r.target_sec != null) S.targetSec = +r.target_sec || 0;
     if (r.elapsed_sec != null) S.elapsedSec = +r.elapsed_sec || 0;
+    if (r.cost_mode) S.costMode = r.cost_mode;
     if (r.paid != null) S.paid = !!r.paid;
     if (r.tts) S.tts = r.tts;
     if (r.paid_notice != null) S.paidNotice = r.paid_notice || "";
+    if (r.switch_notices && r.switch_notices.length) {
+      r.switch_notices.forEach((msg) => { if (msg) add("sys", msg); });
+      S.paidNotice = r.switch_notices[r.switch_notices.length - 1] || S.paidNotice;
+    }
     syncPaidUi();
     syncClock();
     if (r.usage) renderQuota(r.usage);
@@ -74,13 +79,13 @@
       badge.className = "paid-badge " + (S.paid ? "paid" : "free");
     }
     const chk = $("sessionPaid");
-    if (chk && chk.checked !== !!S.paid) chk.checked = !!S.paid;
+    // 手動ガチ＝有料寄り。auto で未昇格ならオフ
+    if (chk) chk.checked = S.costMode === "gachi" || (S.costMode === "auto" && S.paid);
     const note = $("paidNotice");
     if (note) {
       note.textContent = S.paidNotice || "";
       note.classList.toggle("hidden", !S.paidNotice);
     }
-    // 有効な TTS を setVoice に反映（読み上げ経路）
     const active = S.tts || (S.paid ? (cfg("tts_paid") || DEF_TTS_PAID) : (cfg("tts_free") || DEF_TTS_FREE));
     if ($("setVoice") && [...$("setVoice").options].some((o) => o.value === active)) {
       $("setVoice").value = active;
@@ -152,14 +157,16 @@
     const lines = [];
     const f = u.free || {};
     const p = u.paid || {};
-    lines.push("【無料・" + (f.kind === "actual" ? "実測" : "推定") + "】");
+    lines.push(u.title || "目安（アプリ内集計）");
+    lines.push("【無料・" + (f.kind === "actual" ? "実測" : "推定") + (f.caps_unverified ? "・キャップ未検証" : "") + "】");
     lines.push("LLM残 " + (f.llm_calls_remaining != null ? f.llm_calls_remaining : "—")
       + " / " + (f.llm_calls_cap != null ? f.llm_calls_cap : "—")
       + "（使用 " + (f.llm_calls_used || 0) + "）");
     lines.push("TTS残 " + (f.tts_requests_remaining != null ? f.tts_requests_remaining : "—")
       + " / " + (f.tts_requests_cap != null ? f.tts_requests_cap : "—")
       + " req");
-    lines.push("【有料・" + (p.kind === "actual" ? "実測" : "推定") + "】");
+    if (f.caps_note) lines.push(f.caps_note);
+    lines.push("【有料・" + (p.kind === "actual" ? "実測" : "推定") + (p.unit_prices_unverified ? "・単価未検証" : "") + "】");
     lines.push("LLM残 " + (p.llm_calls_remaining != null ? p.llm_calls_remaining : "—")
       + " / " + (p.llm_calls_cap != null ? p.llm_calls_cap : "—"));
     lines.push("TTS文字残 " + (p.tts_chars_remaining != null ? p.tts_chars_remaining : "—")
@@ -180,6 +187,15 @@
     lines.push("※サーバーは再起動でリセット。端末集計と大きい方を表示。");
     return lines.join("\n");
   }
+  function renderQuotaLinks(u) {
+    const html = ((u && u.dashboards) || []).map((d) =>
+      '<a href="' + d.url + '" target="_blank" rel="noopener">' + (d.label || d.url) + "</a>"
+    ).join(" ");
+    ["quotaSettingsLinks", "quotaStageLinks"].forEach((id) => {
+      const el = $(id);
+      if (el) el.innerHTML = html || "";
+    });
+  }
   function renderQuota(serverUsage) {
     const merged = mergeUsage(serverUsage);
     const text = formatQuota(merged);
@@ -187,6 +203,7 @@
       const el = $(id);
       if (el) el.textContent = text;
     });
+    renderQuotaLinks(merged);
   }
   async function refreshQuota() {
     try {
@@ -417,7 +434,22 @@
           paid: S.paid ? "1" : "0",
         });
         const res = await fetch("/api/tts?" + q.toString());
-        if (!res.ok) return "fallback";
+        if (!res.ok) {
+          let reason = "tts_error";
+          try { const j = await res.json(); reason = j.error || reason; } catch (_) {}
+          if (S.costMode === "auto" && S.sid && !S.paid) {
+            try {
+              const info = await api("/api/freetalk/paid", {
+                session_id: S.sid, tts_fail: true, reason,
+              });
+              applyTiming(info);
+              if (info.tts && info.tts !== voiceName && info.tts !== "browser") {
+                return await speakServerTts(info.tts, text, onStart);
+              }
+            } catch (_) {}
+          }
+          return "fallback";
+        }
         const blob = await res.blob();
         const url = URL.createObjectURL(blob);
         const r = await speakAida(url, onStart);
@@ -810,31 +842,34 @@
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
       const targetMin = +($("setDuration") && $("setDuration").value);
-      const paid = !!($("setupPaid") && $("setupPaid").checked);
-      setLS("paid", paid ? "1" : "0");
+      const costMode = ($("setupCostMode") && $("setupCostMode").value) || cfg("cost_mode") || "auto";
+      setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
       const llmPaid = ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid") || DEF_LLM_PAID;
       const ttsFree = ($("ttsFree") && $("ttsFree").value) || cfg("tts_free") || DEF_TTS_FREE;
       const ttsPaid = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || DEF_TTS_PAID;
+      const startPaid = costMode === "gachi";
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId,
-        llm: paid ? llmPaid : llmFree,
+        llm: startPaid ? llmPaid : llmFree,
         llm_free: llmFree, llm_paid: llmPaid,
         tts_free: ttsFree, tts_paid: ttsPaid,
-        paid: paid,
+        cost_mode: costMode,
         target_min: Number.isFinite(targetMin) ? targetMin : 10,
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.wrapPending = false; S.startedAt = Date.now();
-      S.paid = !!r.paid; S.tts = r.tts || (paid ? ttsPaid : ttsFree);
+      S.costMode = r.cost_mode || costMode;
+      S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
       applyChunkLang(r); applyTiming(r); startClock();
-      setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, paid: S.paid });
+      setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
       $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
-      add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + (S.paid ? "有料" : "無料"));
+      const modeLabel = S.costMode === "gachi" ? "ガチ" : (S.costMode === "free" ? "無料のみ" : "自動");
+      add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
       S.queued = [r];
       Mic.start();
       loop();
@@ -875,7 +910,10 @@
     $("setRate").value = cfg("rate"); $("rateVal").textContent = (+cfg("rate") / 100).toFixed(2);
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (+cfg("pitch") / 100).toFixed(2);
     $("voiceCredit").textContent = (st.voices && st.voices.credit) || "";
-    if ($("setupPaid")) $("setupPaid").checked = cfg("paid") === "1";
+    if ($("setupCostMode")) {
+      const cm = cfg("cost_mode") || "auto";
+      $("setupCostMode").value = ["free", "auto", "gachi"].includes(cm) ? cm : "auto";
+    }
     applySpeechDebug();
     S.lang = $("setLang").value || "ja";
     Voice.refreshTtsVoices();
@@ -941,7 +979,7 @@
       if ($("llmPaid")) setLS("llm_paid", $("llmPaid").value);
       if ($("ttsFree")) setLS("tts_free", $("ttsFree").value);
       if ($("ttsPaid")) setLS("tts_paid", $("ttsPaid").value);
-      if ($("setupPaid")) setLS("paid", $("setupPaid").checked ? "1" : "0");
+      if ($("setupCostMode")) setLS("cost_mode", $("setupCostMode").value || "auto");
       $("sensVal").textContent = $("setSens").value;
       $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
@@ -957,7 +995,7 @@
         oPaid ? ("ガチ: " + (oPaid.cost || "") + (oPaid.note ? " " + oPaid.note : "")) : "",
       ].filter(Boolean).join(" ／ ");
     };
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupPaid"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode"]
       .forEach((id) => { const el = $(id); if (el) el.addEventListener("change", save); });
     $("setupLang").addEventListener("change", () => {
       $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value;
@@ -1009,24 +1047,28 @@
     $("sessionPaid").onchange = async () => {
       if (!S.running || S.ended || !S.sid) return;
       const paid = !!$("sessionPaid").checked;
+      const costMode = paid ? "gachi" : "free";
       try {
         const info = await api("/api/freetalk/paid", {
           session_id: S.sid,
-          paid,
+          cost_mode: costMode,
           llm_free: ($("llmFree") && $("llmFree").value) || cfg("llm_free"),
           llm_paid: ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid"),
           tts_free: ($("ttsFree") && $("ttsFree").value) || cfg("tts_free"),
           tts_paid: ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid"),
         });
+        S.costMode = info.cost_mode || costMode;
         S.paid = !!info.paid;
         S.tts = info.tts || S.tts;
         S.paidNotice = info.paid_notice || "";
-        setLS("paid", S.paid ? "1" : "0");
+        setLS("cost_mode", S.costMode);
+        if ($("setupCostMode")) $("setupCostMode").value = S.costMode;
         syncPaidUi();
         if (info.usage) renderQuota(info.usage);
-        add("sys", S.paid ? "ガチ（有料）に切替" : "無料に切替");
+        (info.switch_notices || []).forEach((m) => add("sys", m));
+        add("sys", paid ? "ガチ（有料）に切替" : "無料のみに切替");
       } catch (e) {
-        $("sessionPaid").checked = S.paid;
+        $("sessionPaid").checked = S.costMode === "gachi" || S.paid;
         add("sys", "切替エラー：" + e.message);
       }
     };

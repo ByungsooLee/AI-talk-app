@@ -159,6 +159,12 @@ class AppState:
                 "default_llm_paid": "gemini_paid",
                 "default_tts_free": "browser",
                 "default_tts_paid": "chirp3_hd",
+                "default_cost_mode": "auto",
+                "cost_modes": [
+                    {"value": "free", "label": {"ja": "無料のみ", "en": "Free only", "ko": "무료만"}},
+                    {"value": "auto", "label": {"ja": "自動（無料→足りなければ有料）", "en": "Auto (free→paid)", "ko": "자동(무료→유료)"}},
+                    {"value": "gachi", "label": {"ja": "ガチ", "en": "Paid", "ko": "유료"}},
+                ],
                 "target_options": [
                     {"value": 0, "label": {"ja": "なし", "en": "Off", "ko": "없음"}},
                     {"value": 5, "label": {"ja": "5分", "en": "5 min", "ko": "5분"}},
@@ -200,7 +206,11 @@ class AppState:
         # xAI はフリートークの既定経路にしない（有料）
         if choice == "xai" and not self.live:
             choice = "mock"
-        paid = truthy(body.get("paid") or body.get("gachi"))
+        from freetalk.session import normalize_cost_mode, DEFAULT_COST_MODE
+        cost_mode = body.get("cost_mode") or body.get("mode_cost")
+        if cost_mode is None and truthy(body.get("paid") or body.get("gachi")):
+            cost_mode = "gachi"
+        cost_mode = normalize_cost_mode(cost_mode or DEFAULT_COST_MODE)
         llm_free = str(body.get("llm_free") or choice or "gemini")
         llm_paid = str(body.get("llm_paid") or "gemini_paid")
         tts_free = str(body.get("tts_free") or body.get("voice") or "browser")
@@ -208,7 +218,7 @@ class AppState:
         target_min = normalize_target_min(body.get("target_min", body.get("duration_min", DEFAULT_TARGET_MIN)))
         sess = FreeTalkSession(
             topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model,
-            target_min=target_min, paid=paid, llm_free=llm_free, llm_paid=llm_paid,
+            target_min=target_min, cost_mode=cost_mode, llm_free=llm_free, llm_paid=llm_paid,
             tts_free=tts_free, tts_paid=tts_paid,
         )
         sid = uuid.uuid4().hex
@@ -221,7 +231,7 @@ class AppState:
         res.update(session_id=sid, mode="freetalk", engine="freetalk", topic_source=src,
                    settings={"lang": lang, "llm": sess._llm_name, "topic_id": topic.get("id"),
                              "topic_title": topic.get("title"), "target_min": target_min,
-                             "paid": sess.paid},
+                             "paid": sess.paid, "cost_mode": sess.cost_mode},
                    autoplay_music=False, usage=usage.snapshot())
         return res
 
@@ -256,11 +266,11 @@ class AppState:
             return sess.request_wrap()
 
     def freetalk_paid(self, body):
-        """ガチ／有料トグル（会話維持）。"""
+        """コストモード切替／手動ガチ（会話維持）。"""
+        from freetalk.session import normalize_cost_mode
         sess = self._get(body)
         if not isinstance(sess, FreeTalkSession):
             raise ValueError("フリートークのセッションではありません")
-        paid = truthy(body.get("paid") or body.get("gachi"))
         if "llm_free" in body:
             sess.llm_free = sess._norm_llm(str(body.get("llm_free")), free=True)
         if "llm_paid" in body:
@@ -269,8 +279,33 @@ class AppState:
             sess.tts_free = str(body.get("tts_free") or "browser")
         if "tts_paid" in body:
             sess.tts_paid = str(body.get("tts_paid") or "chirp3_hd")
+        if "cost_mode" in body or "mode_cost" in body:
+            mode = normalize_cost_mode(body.get("cost_mode") or body.get("mode_cost"))
+        elif "paid" in body or "gachi" in body:
+            mode = "gachi" if truthy(body.get("paid") or body.get("gachi")) else "free"
+        else:
+            mode = sess.cost_mode
+        # 部品ごとの明示昇格（自動モード用）
+        if truthy(body.get("escalate_llm")):
+            with self.lock:
+                sess.escalate_llm(str(body.get("escalate_reason") or "llm_quota"))
+                info = sess.mode_fields()
+            info.update(ok=True, usage=usage.snapshot())
+            return info
+        if truthy(body.get("escalate_tts")):
+            with self.lock:
+                sess.escalate_tts(str(body.get("escalate_reason") or "tts_quota"))
+                info = sess.mode_fields()
+            info.update(ok=True, usage=usage.snapshot())
+            return info
+        if truthy(body.get("tts_fail")):
+            with self.lock:
+                sess.note_tts_failure(str(body.get("reason") or "tts_error"))
+                info = sess.mode_fields()
+            info.update(ok=True, usage=usage.snapshot())
+            return info
         with self.lock:
-            info = sess.set_paid(paid)
+            info = sess.set_cost_mode(mode)
         info.update(ok=True, usage=usage.snapshot())
         return info
 
