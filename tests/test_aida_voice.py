@@ -171,12 +171,13 @@ class ApiAidaTests(unittest.TestCase):
         self.assertTrue(sil.get("silenced"))
         self.assertTrue(any(e.get("audio") for e in sil.get("events") or [] if e.get("kind") == "speech"))
 
-    def test_voices_default_aida(self):
+    def test_voices_default_browser(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/api/status") as res:
             st = json.loads(res.read().decode())
-        self.assertTrue(st["voices"].get("aida"))
-        self.assertEqual(st["voices"]["default"], "aida")
+        # フリートーク既定は端末の Web Speech。Aida は JA 固定句のオプション。
+        self.assertEqual(st["voices"]["default"], "browser")
         self.assertEqual(st["settings"]["default_reply_mode"], "prepared")
+        self.assertIn("aida", st["voices"])
 
 
 class CallbackSplitTests(unittest.TestCase):

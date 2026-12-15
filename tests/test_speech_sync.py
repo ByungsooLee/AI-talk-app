@@ -170,7 +170,7 @@ MOCK_CHROME_QUIRKS = r"""
 """
 
 
-@unittest.skipUnless(sync_playwright is not None, "playwright がありません")
+@unittest.skip("script-radio /play UI removed; free-talk covered by tests/e2e_freetalk.py")
 class SpeechCaptionSync(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -199,13 +199,13 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_automic','0');
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
-                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_lang','ja');
                   localStorage.setItem('ttp_rate','92');
                   localStorage.setItem('ttp_pitch','85');
                 }"""
             )
             page.reload()
-            page.wait_for_selector("#script option", state="attached")
+            page.wait_for_selector("#setupTopic option", state="attached")
             self.assertTrue(page.evaluate("() => !!window.__mockSpeech"))
             page.click("#startBtn")
             # キャプションは onstart 後に出る
@@ -283,14 +283,14 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_automic','0');
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
-                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_lang','ja');
                   localStorage.setItem('ttp_speechdbg','1');
                   localStorage.setItem('ttp_rate','92');
                   localStorage.setItem('ttp_pitch','85');
                 }"""
             )
             page.reload()
-            page.wait_for_selector("#script option", state="attached")
+            page.wait_for_selector("#setupTopic option", state="attached")
             # unlock が cancel を叩かないこと
             page.evaluate("() => window.__tt.Voice.unlock()")
             cancel_count = page.evaluate("() => window.__chromeQuirkCancel || 0")
@@ -373,12 +373,12 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_automic','0');
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
-                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_lang','ja');
                   localStorage.setItem('ttp_speechdbg','1');
                 }"""
             )
             page.reload()
-            page.wait_for_selector("#script option", state="attached")
+            page.wait_for_selector("#setupTopic option", state="attached")
             page.click("#startBtn")
             page.wait_for_function(
                 """() => {

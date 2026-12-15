@@ -330,7 +330,7 @@ class Voice(unittest.TestCase):
             voice._post = orig
 
     def test_invalid_input(self):
-        for v, t in (("browser", "あ"), ("xai", "あ"), ("aivis_fumifumi", ""), ("aivis_fumifumi", "あ" * 300)):
+        for v, t in (("browser", "あ"), ("xai", "あ"), ("aivis_fumifumi", ""), ("aivis_fumifumi", "あ" * 600)):
             with self.assertRaises(ValueError):
                 voice.synth(v, t)
 
@@ -377,7 +377,7 @@ class Passcode(unittest.TestCase):
             req = urllib.request.Request(base + "/api/status", headers={"Cookie": cookie})
             self.assertEqual(op.open(req).status, 200)
             req = urllib.request.Request(base + "/play", headers={"Cookie": cookie})
-            self.assertIn("試す版", op.open(req).read().decode("utf-8"))
+            self.assertIn("フリートーク", op.open(req).read().decode("utf-8"))
         finally:
             srv.shutdown()
             srv.server_close()
@@ -429,42 +429,45 @@ class BindHostAndPort(unittest.TestCase):
 class Frontend(unittest.TestCase):
     def test_play_page_has_the_switches_and_barge_in(self):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
-        for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"',
-                  'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setReplyMode"', 'id="setAutoMic"',
-                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
-                  'id="setShowCues"', 'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
+        for k in ('id="setProfile"', 'id="setVoice"', 'id="setupLang"', 'id="setupTopic"',
+                  'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setAutoMic"',
+                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="llm"',
+                  'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
-                  "話しかけ中の音楽", "小さく流す", "止める", "返事の方式"):
+                  "話しかけ中の音楽", "小さく流す", "止める", "フリートーク"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)
-        self.assertIn("効果音・BGMの合図を表示", html)
         self.assertIn("読み上げコンテンツ", html)
+        self.assertNotIn('id="script"', html)  # /play はフリートークのみ
         # 音量はフッターではなく設定内
         self.assertNotIn('class="vol"', html)
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        for k in ("echoCancellation: true", "/api/resume", "/api/silence", "hold: !last", "cut_line", "webkitSpeechRecognition",
-                  "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences",
-                  "aiSpeakingGate", "voicebarge", "ignored_during_ai", "replay_skip",
-                  "userTurnBgm", "beginUserTurn", "talkbgm", "orderEventsForPlayback",
-                  "sfx_play", "SFX_WAIT_CAP_SEC", "speakAida", "voice_src", "reply_mode",
-                  "replymode: \"prepared\"", "preloadAida"):
+        for k in ("echoCancellation: true", "/api/freetalk/chunk", "/api/freetalk/prefetch",
+                  "webkitSpeechRecognition", "Voice.stop()", "Voice.unlock", "onstart",
+                  "aiSpeakingGate", "voicebarge", "isEcho", "ignored_during_ai", "ignored_echo",
+                  "cut_timeout_resume", "lang_sync", "userTurnBgm", "beginUserTurn", "talkbgm",
+                  "speakAida", "voice_src", "chunk_index", "setupTopic"):
             self.assertIn(k, js)
         mx = (ROOT / "static" / "mixer.js").read_text(encoding="utf-8")
         for k in ("LISTEN_DUCK_BGM", "beginUserTurn", "endUserTurn", "userTurnMode", 'key === "voice"'):
             self.assertIn(k, mx)
-        self.assertIn('unapproved: "1"', js)          # テスト用に「確認待ちも出す」が既定
         self.assertIn('profile: "dandy"', js)
         self.assertIn('voicebarge: "0"', js)          # 声で割り込みは既定オフ（スピーカーエコー対策）
         self.assertIn('talkbgm: "duck"', js)          # 話しかけ中は既定で小さく流す
         self.assertNotIn("spotify", js.lower().replace("// 商用曲は絶対に流さない", ""))
 
     def test_no_paid_api_in_play_path(self):
-        for f in ("voice.py", "static/play.js"):
-            t = (ROOT / f).read_text(encoding="utf-8").lower()
-            self.assertNotIn("api.x.ai", t)
-            self.assertNotIn("generativelanguage", t)          # Gemini TTS は呼ばない
+        js = (ROOT / "static" / "play.js").read_text(encoding="utf-8").lower()
+        self.assertNotIn("api.x.ai", js)
+        self.assertNotIn("generativelanguage", js)
+        # Gemini TTS は voice.py にゲート付きで存在してもよいが、既定では無効
+        import voice as voice_mod
+        self.assertFalse(voice_mod.gemini_tts_enabled())
+        vp = (ROOT / "voice.py").read_text(encoding="utf-8")
+        self.assertIn("TEATENDER_GEMINI_TTS", vp)
+        self.assertNotIn("api.x.ai", vp.lower())
 
 
 if __name__ == "__main__":

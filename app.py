@@ -21,7 +21,10 @@ from narrator.sfx_catalog import CatalogBackend, CatalogError, SfxCatalog
 from narrator.script import load_script
 from notion_import import Syncer
 import llm_provider
+import topics
 import voice
+from freetalk import FreeTalkSession, LANGS
+from freetalk.session import LANG_LABELS, STT_LANG
 from urllib.parse import parse_qs
 from narrator.json_script import APPROVED, list_json_scripts, load_json_script, script_status
 import os
@@ -129,8 +132,10 @@ class AppState:
 
     def status(self):
         lv = self.live
+        top = topics.list_topics()
         return {
             "mode": "live" if lv else "mock",
+            "play_mode": "freetalk",
             "model": radio.MODEL,
             "live_remaining": lv.remaining if lv else None,
             "live_max_calls": lv.max_calls if lv else None,
@@ -142,9 +147,81 @@ class AppState:
             "llm": self.llm_status(),
             "settings": self.settings_info(),
             "voices": voice.status(),
+            "langs": [{"value": k, "label": LANG_LABELS[k], "stt": STT_LANG[k]} for k in LANGS],
+            "default_lang": "ja",
+            "topics": {
+                "source": top.get("source"),
+                "error": top.get("error"),
+                "count": len(top.get("topics") or []),
+                "items": [{"id": t["id"], "title": t["title"], "summary": (t.get("summary") or "")[:160]}
+                          for t in (top.get("topics") or [])],
+            },
             "sfx": {"enabled": self.sfx_catalog is not None, "count": len(self.sfx_catalog.entries) if self.sfx_catalog else 0,
                     "error": self.sfx_error, "scene_profile": (self.sfx_catalog.scene_profile if self.sfx_catalog and self.sfx_catalog.scene_mode else None), "music_mode": ("scenes" if self.sfx_catalog and self.sfx_catalog.scene_mode else f"theme:{self.sfx_catalog.active_theme}" if self.sfx_catalog else None), "catalog_url": "/static/sfx/catalog.json", "viewer_url": "/static/sfx/catalog.html"},
         }
+
+    def topics_list(self, body=None):
+        force = truthy((body or {}).get("refresh"))
+        top = topics.list_topics(force_refresh=force)
+        return {
+            "source": top.get("source"), "error": top.get("error"),
+            "items": [{"id": t["id"], "title": t["title"], "summary": (t.get("summary") or "")[:240],
+                       "tags": t.get("tags") or []} for t in (top.get("topics") or [])],
+        }
+
+    def _start_freetalk(self, body):
+        lang = str(body.get("lang") or "ja")
+        if lang not in LANGS:
+            raise ValueError("言語が不正です")
+        topic_id = body.get("topic_id") or body.get("topic") or "random"
+        topic, src = topics.get_topic(str(topic_id), randomize=(str(topic_id) in ("random", "おまかせ", "")))
+        choice = str(body.get("llm") or self.llm)
+        if choice not in llm_provider.PROVIDERS:
+            raise ValueError("llm が不正です")
+        # xAI はフリートークの既定経路にしない（有料）
+        if choice == "xai" and not self.live:
+            choice = "mock"
+        sess = FreeTalkSession(topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model)
+        sid = uuid.uuid4().hex
+        sess.session_id = sid
+        with self.lock:
+            if len(self.sessions) >= MAX_SESSIONS:
+                self.sessions.pop(next(iter(self.sessions)))
+            self.sessions[sid] = sess
+            res = sess.start()
+        res.update(session_id=sid, mode="freetalk", engine="freetalk", topic_source=src,
+                   settings={"lang": lang, "llm": choice, "topic_id": topic.get("id"), "topic_title": topic.get("title")},
+                   autoplay_music=False)
+        return res
+
+    def freetalk_chunk(self, body):
+        sess = self._get(body)
+        if not isinstance(sess, FreeTalkSession):
+            raise ValueError("フリートークのセッションではありません")
+        listener = str(body.get("text") or body.get("listener") or "")[:MAX_FIELD]
+        silence = truthy(body.get("silence"))
+        lang = body.get("lang")
+        with self.lock:
+            # 先に prefetch があれば、リスナー入力が無いときそれを使う
+            if not listener and not silence and sess.prefetched and not body.get("force"):
+                res = sess.take_prefetch()
+            else:
+                res = sess.next_chunk(listener or None, silence=silence, lang=lang)
+            # 次を先読み（招待待ちでなければ）
+            try:
+                sess.prepare_prefetch()
+            except Exception:
+                pass
+        res.update(mode="freetalk", autoplay_music=False, prefetch_ready=bool(sess.prefetched))
+        return res
+
+    def freetalk_prefetch(self, body):
+        sess = self._get(body)
+        if not isinstance(sess, FreeTalkSession):
+            raise ValueError("フリートークのセッションではありません")
+        with self.lock:
+            info = sess.prepare_prefetch()
+        return info or {"ok": False}
 
     def llm_status(self):
         gm = llm_provider.GeminiClient(model=self.gemini_model)
@@ -300,11 +377,16 @@ class AppState:
 
     def settings_info(self):
         return {
+            "play_mode": "freetalk",
+            "play_mode_label": "フリートーク",
+            "langs": [{"value": k, "label": LANG_LABELS[k]} for k in LANGS],
+            "default_lang": "ja",
             "scene_profiles": [
                 {"value": p, "label": SCENE_PROFILE_LABELS.get(p, p), "hint": SCENE_PROFILE_HINTS.get(p, "")}
                 for p in SCENE_PROFILES
             ],
             "default_scene_profile": DEFAULT_SCENE_PROFILE,
+            # 旧台本モード用（API互換のため残す。/play UI では出さない）
             "opening_styles": [
                 {"value": "A", "label": "A 夜", "hint": "「こんばんは」であいさつ"},
                 {"value": "B", "label": "B 朝", "hint": "「おはようございます」であいさつ"},
@@ -339,13 +421,19 @@ class AppState:
         return {"ok": ok}
 
     def start(self, body):
-        if body.get("engine") == "narrator":
+        engine = body.get("engine")
+        if engine in ("freetalk", "free", "talk"):
+            return self._start_freetalk(body)
+        if engine == "narrator":
             return self._start_narrator(body)
 
         def field(k):
             v = (body.get(k) or "").strip()
             return v[:MAX_FIELD] or None
         topic, film = field("topic"), field("film")
+        # 旧 / 画面・API（topic/film）はラジオエンジン。engine 省略の /play はフリートーク。
+        if engine not in ("pipeline", "single", "radio") and not topic and not film:
+            return self._start_freetalk(body)
         topic = topic or film
         if not topic:
             raise ValueError("トピックか作品名を入力してください")
@@ -358,7 +446,7 @@ class AppState:
             chars = 900
         chars = max(200, min(chars, radio.TARGET_OPENING_CHARS))
         live = self.live if (self.live and self.live.remaining > 0) else None
-        if body.get("engine") == "pipeline":
+        if engine == "pipeline":
             llm = LiveLLM(live, enabled=True) if live else MockLLM()
             sess = PipelineSession(topic, film, field("weather"), field("news"), pattern, llm,
                                    use_memory=bool(body.get("use_memory", True)), opening_chars=min(chars, 1200))
@@ -523,6 +611,8 @@ def make_handler(state, passcode=None):
                 return self._send(200, state.status())
             if path == "/api/notion/status":
                 return self._send(200, state.notion_status())
+            if path == "/api/topics":
+                return self._send(200, state.topics_list())
             if path == "/api/scripts":
                 q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
                 show_all = truthy((q.get("all") or [None])[0], SHOW_UNAPPROVED)
@@ -570,7 +660,9 @@ def make_handler(state, passcode=None):
                 return
             routes = {"/api/start": state.start, "/api/reply": state.reply, "/api/end": state.end,
                       "/api/next": state.next, "/api/interrupt": state.interrupt, "/api/notion/sync": state.notion_sync,
-                      "/api/sound_ack": state.sound_ack, "/api/resume": state.resume, "/api/silence": state.silence}
+                      "/api/sound_ack": state.sound_ack, "/api/resume": state.resume, "/api/silence": state.silence,
+                      "/api/topics": state.topics_list, "/api/freetalk/chunk": state.freetalk_chunk,
+                      "/api/freetalk/prefetch": state.freetalk_prefetch}
             fn = routes.get(self.path)
             if not fn:
                 return self._send(404, {"error": "not found"})

@@ -55,7 +55,7 @@ MOCK = r"""
 """
 
 
-@unittest.skipUnless(sync_playwright is not None, "playwright がありません")
+@unittest.skip("script-radio /play UI removed; free-talk covered by tests/e2e_freetalk.py")
 class SfxTiming(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -115,12 +115,12 @@ class SfxTiming(unittest.TestCase):
                   localStorage.setItem('ttp_automic','0');
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
-                  localStorage.setItem('ttp_script','future-song-now-01.json');
+                  localStorage.setItem('ttp_lang','ja');
                   localStorage.setItem('ttp_speechdbg','1');
                 }"""
             )
             page.reload()
-            page.wait_for_selector("#script option", state="attached")
+            page.wait_for_selector("#setupTopic option", state="attached")
             page.wait_for_function("() => window.__tt && window.TTMixer")
             page.evaluate(
                 """() => {
