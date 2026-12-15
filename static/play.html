@@ -72,6 +72,8 @@
     <section class="set-group" aria-labelledby="g-mic">
       <h3 id="g-mic">マイク</h3>
       <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る</label>
+      <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み</label>
+      <p class="hint" id="setVoiceBargeHint">イヤホン使用時のみおすすめ。オフのときはAIの発話中、声では割り込めません（「割り込む」ボタンか字幕タップ）。</p>
       <label class="field range">割り込みの感度
         <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
       </label>
@@ -126,13 +128,13 @@
   </section>
 
   <section id="stage" class="stage hidden">
-    <div id="now" class="now" aria-live="polite"><span id="nowText">…</span></div>
+    <div id="now" class="now" aria-live="polite" title="タップで割り込み" role="button" tabindex="0"><span id="nowText">…</span></div>
     <div id="log" class="log" aria-live="polite"></div>
   </section>
 
   <footer id="bar" class="bar hidden">
     <div class="bar-main">
-      <button type="button" id="talkBtn" class="talk" title="押すとAIが止まって聞き取ります。もう一度押すと送信">🎙 話す</button>
+      <button type="button" id="talkBtn" class="talk" title="AIの発話中は割り込み、待ち中は話しかけ開始。もう一度押すと送信">🎙 話す</button>
       <div class="mic-status" aria-live="polite">
         <span class="meter" title="マイクの音量"><span id="meterFill"></span></span>
         <span id="micNote" class="note"></span>

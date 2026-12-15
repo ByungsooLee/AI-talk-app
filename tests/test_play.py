@@ -429,9 +429,9 @@ class Frontend(unittest.TestCase):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"',
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setAutoMic"',
-                  'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
+                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
                   'id="setShowCues"', 'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
-                  'id="setRate"', 'id="setPitch"', "ヘッドホン"):
+                  'id="setRate"', 'id="setPitch"', "ヘッドホン", "声で割り込み"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)
@@ -442,10 +442,12 @@ class Frontend(unittest.TestCase):
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition",
-                  "Mixer.duck()", "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences"):
+                  "Mixer.duck()", "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences",
+                  "aiSpeakingGate", "voicebarge", "ignored_during_ai", "replay_skip"):
             self.assertIn(k, js)
         self.assertIn('unapproved: "1"', js)          # テスト用に「確認待ちも出す」が既定
         self.assertIn('profile: "dandy"', js)
+        self.assertIn('voicebarge: "0"', js)          # 声で割り込みは既定オフ（スピーカーエコー対策）
         self.assertNotIn("spotify", js.lower().replace("// 商用曲は絶対に流さない", ""))
 
     def test_no_paid_api_in_play_path(self):

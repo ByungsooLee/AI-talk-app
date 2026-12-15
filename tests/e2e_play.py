@@ -57,7 +57,7 @@ with sync_playwright() as p:
     page.wait_for_function("() => window.__tt.state() === 'talking'", timeout=120000)
     st = page.evaluate("window.__tt.state()")
     print("state before barge:", st, "line", page.evaluate("window.__tt.S.curLine"))
-    page.evaluate("window.__tt.onSpeechStart('vad')")
+    page.evaluate("window.__tt.onSpeechStart('button')")
     time.sleep(0.6)
     page.screenshot(path=str(out / "03_barge_in_listening.png"))
     page.evaluate("window.__tt.onUserText('その歌、学生のころ毎朝聞いてました', 'voice')")
@@ -85,7 +85,7 @@ with sync_playwright() as p:
         "() => window.__tt.state() === 'speaking' && window.__tt.S.speakingKind === 'line' && window.__tt.S.curLine === 7",
         timeout=90000,
     )
-    page.evaluate("window.__tt.onSpeechStart('stt')")
+    page.evaluate("window.__tt.onSpeechStart('button')")
     time.sleep(0.4)
     page.evaluate("window.__tt.onUserText('いまは仕事で頑張ってます', 'voice')")
     rep2 = wait_event(page, lambda e: e["type"] == "reply" and e["t"] > nxt["t"], timeout=60)

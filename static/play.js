@@ -17,7 +17,11 @@
     pending: [],                   // 届いたリスナーの発言（文字）
     cut: null,                     // { line } AIが言いかけで止められた行
     bargeAt: 0,                    // 割り込みを検知した時刻
+    bargeCooldownUntil: 0,         // 連続エコー割り込み防止
+    aiSpeakUntil: 0,               // AI発話終了 + テール（この時刻まで声割り込みゲート）
     curSpeech: "",                 // いま声に出している文
+    recentSpeech: [],              // 直近の発話（エコー判定用）
+    lineReplayCount: {},           // 行ごとの言い直し回数（1回まで）
     curLine: null,
     events: [],                    // テスト・確認用の記録
     settings: null, status: null,
@@ -29,7 +33,27 @@
     b.textContent = { idle: "待機中", speaking: "AIが話し中", listening: "聞いています", thinking: "考え中", talking: "あなたの番", paused: "一時停止", ended: "おしまい" }[st] || st;
     b.className = "status " + st;
     $("talkBtn").classList.toggle("on", st === "listening");
-    $("talkBtn").textContent = st === "listening" ? "✓ 話し終わった" : "🎙 話す";
+    if (st === "listening") $("talkBtn").textContent = "✓ 話し終わった";
+    else if (st === "speaking") $("talkBtn").textContent = "✂ 割り込む";
+    else $("talkBtn").textContent = "🎙 話す";
+  }
+  function voiceBargeOn() { return $("setVoiceBarge") && $("setVoiceBarge").checked; }
+  function aiSpeakingGate() {
+    // speechSynthesis / バッファ再生中、または終了直後のテール
+    if (Voice.speaking()) return true;
+    if (S.state === "speaking") return true;
+    if (Date.now() < (S.aiSpeakUntil || 0)) return true;
+    return false;
+  }
+  function noteAiSpeech(text) {
+    const t = (text || "").trim();
+    if (!t) return;
+    S.curSpeech = t;
+    S.recentSpeech.push(t);
+    if (S.recentSpeech.length > 6) S.recentSpeech.shift();
+  }
+  function markAiSpeakEnd() {
+    S.aiSpeakUntil = Date.now() + 600;
   }
 
   function syncBarPad() {
@@ -39,7 +63,7 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", voicebarge: "0", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
   const cfg = (k) => LS(k, DEF[k]);
   const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
   const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
@@ -76,6 +100,7 @@
     fillSelect($("setReply"), se.reply_styles, cfg("reply"));
     $("setName").checked = cfg("name") === "1"; $("setUnapproved").checked = cfg("unapproved") === "1";
     $("setAutoMic").checked = cfg("automic") === "1";
+    $("setVoiceBarge").checked = cfg("voicebarge") === "1";
     $("setShowCues").checked = cfg("showcues") === "1";
     $("setSpeechDebug").checked = cfg("speechdbg") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
@@ -93,7 +118,8 @@
     const save = () => {
       setLS("profile", $("setProfile").value); setLS("voice", $("setVoice").value); setLS("opening", $("setOpening").value);
       setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
-      setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
+      setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
+      setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
       setLS("showcues", $("setShowCues").checked ? 1 : 0); setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
       setLS("ttsv", $("setTtsVoice").value); setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
       $("sensVal").textContent = $("setSens").value;
@@ -103,7 +129,7 @@
       syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
       syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setVoiceBarge", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
     $("setRate").addEventListener("input", save);
     $("setPitch").addEventListener("input", save);
@@ -479,7 +505,7 @@
       const say = sayText(text); if (!say) return "done";
       let how = provider();
       const onCaption = () => {
-        S.curSpeech = text;
+        noteAiSpeech(text);
         $("nowText").textContent = text;
         $("now").classList.remove("cut");
         log("speak", { text, voice: how });
@@ -496,7 +522,10 @@
           if (buf) { r = await speakBuffer(buf, onCaption); }
           else { how = how === "browser" ? how : "browser(予備)"; r = await speakBrowser(say, onCaption); }
         } else { r = await speakBrowser(say, onCaption); }
-      } finally { Mixer.narration("voice", false); }
+      } finally {
+        Mixer.narration("voice", false);
+        markAiSpeakEnd();
+      }
       return r;
     }
     function stop() {
@@ -531,9 +560,14 @@
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let rec = null, recOn = false, wantRec = false, stream = null, analyser = null, vadTimer = 0, above = 0, interim = "", lastFinalAt = 0;
     let manual = false;
+    let interimHold = { text: "", since: 0 }; // 声割り込み用の持続判定
+    function micLog(msg, data) {
+      try { Voice.speechLog("mic_" + msg, data); } catch (_) {}
+      log("mic_" + msg, data);
+    }
     function threshold() {          // 感度 1〜10 → RMS のしきい値。AIが話している間は高め（エコー対策）
       const sens = +$("setSens").value || 5; const base = 0.06 - sens * 0.005;      // 0.055 .. 0.01
-      return Voice.speaking() ? base * 1.8 : base;
+      return aiSpeakingGate() ? base * 2.2 : base;
     }
     async function startVad() {
       if (stream || !navigator.mediaDevices) return;
@@ -546,10 +580,13 @@
           analyser.getFloatTimeDomainData(buf); let sum = 0; for (const v of buf) sum += v * v; const rms = Math.sqrt(sum / buf.length);
           $("meterFill").style.width = Math.min(100, rms * 900) + "%";
           if (!$("setAutoMic").checked) return;
-          if (rms > threshold()) { above += 50; if (above >= 250) { above = 0; onSpeechStart("vad"); } } else above = Math.max(0, above - 25);
+          // AI発話中＋テールは VAD では割り込まない（スピーカーエコー対策）。会話待ちのみ。
+          if (aiSpeakingGate()) { above = 0; return; }
+          if (rms > threshold()) { above += 50; if (above >= 250) { above = 0; micLog("vad_trigger", { rms: +rms.toFixed(4) }); onSpeechStart("vad"); } } else above = Math.max(0, above - 25);
         }, 50);
         $("micNote").textContent = "マイク: オン";
-      } catch (e) { $("micNote").textContent = "マイクなし（文字か「話す」で）"; log("mic_error", { e: String(e) }); }
+        micLog("start", { vad: true });
+      } catch (e) { $("micNote").textContent = "マイクなし（文字か「話す」で）"; log("mic_error", { e: String(e) }); micLog("error", { e: String(e) }); }
     }
     function startRec() {
       if (!SR) { $("micNote").textContent = "このブラウザは音声認識に未対応です。文字入力で話しかけてください。"; return; }
@@ -559,23 +596,66 @@
         let fin = ""; interim = "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) { const t = ev.results[i][0].transcript; if (ev.results[i].isFinal) fin += t; else interim += t; }
         const heard = (fin || interim).trim();
-        if (heard && isEcho(heard)) { log("echo_ignored", { heard }); return; }
+        if (fin.trim()) micLog("final", { text: fin.trim().slice(0, 80) });
+        else if (interim.trim()) micLog("interim", { text: interim.trim().slice(0, 80) });
+        if (heard && isEcho(heard)) {
+          micLog("ignored_echo", { heard: heard.slice(0, 80) });
+          log("echo_ignored", { heard });
+          return;
+        }
+        const gate = aiSpeakingGate();
+        // 既定: AI発話中は声の結果を無視（ボタン／字幕タップのみ割り込み可）
+        if (gate && !voiceBargeOn() && !manual) {
+          micLog("ignored_during_ai", { heard: heard.slice(0, 40) });
+          return;
+        }
+        // 声で割り込み ON: AI発話中は持続・十分な長さの認識だけ通す
+        if (gate && voiceBargeOn() && !manual) {
+          if (fin.trim()) {
+            interimHold = { text: "", since: 0 };
+            onSpeechStart("stt");
+            lastFinalAt = Date.now(); interim = "";
+            onUserText(fin.trim(), "voice");
+            return;
+          }
+          const inter = interim.trim();
+          if (inter.length >= 4) {
+            if (interimHold.text !== inter) interimHold = { text: inter, since: Date.now() };
+            else if (Date.now() - interimHold.since >= 700) {
+              micLog("sustained_interim", { text: inter.slice(0, 40), ms: Date.now() - interimHold.since });
+              interimHold = { text: "", since: 0 };
+              onSpeechStart("stt");
+            }
+          }
+          return;
+        }
+        // 会話待ちなど、AIが話していないとき
         if (interim.trim().length >= 2) onSpeechStart("stt");
         if (fin.trim()) { lastFinalAt = Date.now(); interim = ""; onUserText(fin.trim(), "voice"); }
       };
-      rec.onerror = (e) => { log("stt_error", { e: e.error }); if (e.error === "not-allowed") { wantRec = false; $("micNote").textContent = "マイクが許可されていません"; } };
+      rec.onerror = (e) => { log("stt_error", { e: e.error }); micLog("stt_error", { e: e.error }); if (e.error === "not-allowed") { wantRec = false; $("micNote").textContent = "マイクが許可されていません"; } };
       rec.onend = () => { recOn = false; rec = null; if (wantRec && S.running && !S.ended) setTimeout(startRec, 200); };
-      try { rec.start(); recOn = true; } catch (_) {}
+      try { rec.start(); recOn = true; micLog("rec_start", {}); } catch (_) {}
     }
-    function isEcho(heard) {        // AIの声をマイクが拾っただけ（いま話している文とほぼ同じ）なら無視
-      const cur = (S.curSpeech || "").replace(/[、。！？「」\s]/g, ""); const h = heard.replace(/[、。！？「」\s]/g, "");
+    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
+    function fuzzyAgainst(hay, needle) {
+      const cur = normEcho(hay); const h = normEcho(needle);
       if (!cur || h.length < 2) return false;
-      if (cur.includes(h)) return true;
+      if (cur.includes(h) || h.includes(cur)) return true;
+      // 部分一致（短い認識が長い発話の一部）
+      if (h.length >= 3 && cur.includes(h.slice(0, Math.min(h.length, 8)))) return true;
       let hit = 0; for (let i = 0; i + 1 < h.length; i++) if (cur.includes(h.slice(i, i + 2))) hit++;
-      return h.length > 3 && hit / (h.length - 1) > 0.7;
+      return h.length > 3 && hit / (h.length - 1) > 0.65;
+    }
+    function isEcho(heard) {        // AIの声をマイクが拾っただけなら無視
+      if (fuzzyAgainst(S.curSpeech, heard)) return true;
+      for (let i = S.recentSpeech.length - 1; i >= 0; i--) {
+        if (fuzzyAgainst(S.recentSpeech[i], heard)) return true;
+      }
+      return false;
     }
     function start() { startVad(); if ($("setAutoMic").checked) startRec(); }
-    function stopAuto() { wantRec = false; if (rec) try { rec.stop(); } catch (_) {} }
+    function stopAuto() { wantRec = false; if (rec) try { rec.stop(); } catch (_) {} micLog("rec_stop", {}); }
     function pushStart() { manual = true; startVad(); startRec(); onSpeechStart("button"); }
     function pushEnd() {            // 「話し終わった」：途中までの聞き取りをそのまま送る
       manual = false;
@@ -583,22 +663,36 @@
       if (t) onUserText(t, "voice"); else if (rec) { try { rec.stop(); } catch (_) {} }
       if (!$("setAutoMic").checked) wantRec = false;
     }
-    function shutdown() { wantRec = false; if (rec) try { rec.stop(); } catch (_) {} clearInterval(vadTimer); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; analyser = null; }
-    return { start, stopAuto, pushStart, pushEnd, shutdown, supported: !!SR, get interim() { return interim; } };
+    function shutdown() { wantRec = false; manual = false; if (rec) try { rec.stop(); } catch (_) {} clearInterval(vadTimer); if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; analyser = null; }
+    return { start, stopAuto, pushStart, pushEnd, shutdown, supported: !!SR, isEcho, get interim() { return interim; } };
   })();
 
   // ---------------- 割り込み ----------------
+  const MANUAL_BARGE = { button: 1, caption: 1, typing: 1 };
   function onSpeechStart(how) {
     if (!S.running || S.ended || S.paused) return;
     if (S.state === "listening" || S.state === "thinking") return;
-    if (S.state === "speaking" || Voice.speaking()) {
+    // 声経路は AI 発話中ゲート＋設定を守る（テストの直接呼び出し vad/stt もゲート対象）
+    if (!MANUAL_BARGE[how]) {
+      if (aiSpeakingGate() && !voiceBargeOn()) {
+        try { Voice.speechLog("barge_blocked", { how }); } catch (_) {}
+        return;
+      }
+      if (Date.now() < (S.bargeCooldownUntil || 0)) {
+        try { Voice.speechLog("barge_cooldown", { how }); } catch (_) {}
+        return;
+      }
+    }
+    if (S.state === "speaking" || Voice.speaking() || aiSpeakingGate()) {
       S.cutPending = true; S.bargeAt = Date.now();
+      S.bargeCooldownUntil = Date.now() + 2800;
       if (S.curLine != null && !S.cut && S.speakingKind === "line") S.cut = { line: S.curLine };
       Voice.stop(); $("now").classList.add("cut");
       log("barge_in", { how, line: S.curLine });
+      try { Voice.speechLog("barge_in", { how, line: S.curLine }); } catch (_) {}
     } else if (S.state === "talking") {
-      // 問いかけ待ち中の割り込みも記録（行番号は直前の台本行）
       log("barge_in", { how, line: S.curLine });
+      try { Voice.speechLog("barge_in", { how, line: S.curLine }); } catch (_) {}
     }
     Mixer.duck();
     setState("listening");
@@ -606,11 +700,17 @@
     const arm = (ms, tries) => { S.listenTimer = setTimeout(() => {
       if (S.state !== "listening" || S.pending.length) return;
       const heard = (Mic.interim || "").trim();
+      if (heard && Mic.isEcho(heard)) {
+        try { Voice.speechLog("false_barge_echo", { heard: heard.slice(0, 40) }); } catch (_) {}
+        log("false_barge", { reason: "echo" });
+        S.falseBarge = true; S.cutPending = false; Mixer.restore(); setState("speaking"); wake();
+        return;
+      }
       if (heard && tries > 0) return arm(2500, tries - 1);                 // まだ話している途中
       if (heard) return onUserText(heard, "voice");                          // 聞き取れたところまでで送る
       log("false_barge", {}); S.falseBarge = true; S.cutPending = false; Mixer.restore(); setState("speaking"); wake();   // 物音だけ → 言いかけの文から言い直す
     }, ms); };
-    arm(how === "button" ? 12000 : 4000, 2);
+    arm(MANUAL_BARGE[how] ? 12000 : 4000, 2);
   }
   function onUserText(text, via) {
     if (!S.running || S.ended || !text.trim()) return;
@@ -733,7 +833,22 @@
       if (S.state === "listening") { await waitFor(500); continue; }
       if (replay && S.falseBarge) {
         S.falseBarge = false; S.cut = null; const rp = replay; replay = null;
-        const p = await perform(Object.assign({}, rp.r, { events: rp.rest, prefetch: null, interrupt: null }), "line");
+        let events = (rp.rest || []).slice();
+        const line = rp.r && rp.r.line;
+        // 同じ行を先頭から何度も言い直さない（エコー連鎖でオープニングがループするのを防ぐ）
+        if (line != null) {
+          const n = S.lineReplayCount[line] || 0;
+          if (n >= 1) {
+            try { Voice.speechLog("replay_skip", { line, n }); } catch (_) {}
+            log("replay_skip", { line, n });
+            // 既に1回言い直した → 中断された speech を飛ばして続きへ
+            if (events.length && events[0].kind === "speech") events = events.slice(1);
+            if (!events.length) { replay = null; continue; }
+          } else {
+            S.lineReplayCount[line] = n + 1;
+          }
+        }
+        const p = await perform(Object.assign({}, rp.r, { events, prefetch: null, interrupt: null }), "line");
         if (p.cut) { replay = p; await waitFor(4500); }
         continue;
       }
@@ -766,6 +881,7 @@
       await Voice.waitVoices(800);
       const r = await api("/api/start", body);
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cut = null; S.cutPending = false;
+      S.lineReplayCount = {}; S.recentSpeech = []; S.bargeCooldownUntil = 0; S.aiSpeakUntil = 0;
       setAI(r.ai); log("start", { settings: r.settings });
       $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
       if (!$("settings").classList.contains("hidden")) { $("settings").classList.add("hidden"); $("gear").setAttribute("aria-expanded", "false"); }
@@ -794,10 +910,16 @@
   };
   $("newBtn").onclick = reset;
   $("talkBtn").onclick = () => { if (S.state === "listening") Mic.pushEnd(); else Mic.pushStart(); };
+  const bargeFromCaption = () => {
+    if (!S.running || S.ended || S.paused) return;
+    if (S.state === "speaking" || Voice.speaking() || aiSpeakingGate()) onSpeechStart("caption");
+  };
+  $("now").addEventListener("click", bargeFromCaption);
+  $("now").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); bargeFromCaption(); } });
   const sendText = () => { const t = $("text").value.trim(); if (!t) return; $("text").value = ""; onUserText(t, "text"); };
   $("sendBtn").onclick = sendText;
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); sendText(); } });
-  $("text").addEventListener("input", () => { if ($("text").value.trim() && Voice.speaking()) onSpeechStart("typing"); });
+  $("text").addEventListener("input", () => { if ($("text").value.trim() && (Voice.speaking() || S.state === "speaking")) onSpeechStart("typing"); });
   $("backBtn").onclick = () => { S.pending = []; clearTimeout(S.listenTimer); if (S.state === "listening") { S.falseBarge = true; S.cutPending = false; setState("speaking"); } wake(); };
   $("pauseBtn").onclick = () => {
     S.paused = !S.paused; $("pauseBtn").textContent = S.paused ? "▶ 再開" : "⏸ 一時停止";
@@ -859,5 +981,9 @@
     return loadScripts().then(() => pollNotion(8));
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
 
-  window.__tt = { S, Voice, Mic, Mixer, onUserText, onSpeechStart, events: () => S.events, state: () => S.state, unlock: () => Voice.unlock() };
+  window.__tt = {
+    S, Voice, Mic, Mixer, onUserText, onSpeechStart,
+    events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
+    aiSpeakingGate, voiceBargeOn,
+  };
 })();

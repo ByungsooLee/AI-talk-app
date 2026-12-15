@@ -275,8 +275,10 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   padding: 16px;
   box-shadow: 0 8px 22px #0000000a;
   word-break: break-word;
+  cursor: pointer;
 }
 .now.cut { opacity: 0.55; }
+.now:focus-visible { outline: 2px solid var(--accent, #2a7); outline-offset: 2px; }
 
 .log { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .msg {
