@@ -18,6 +18,9 @@ from .prompts import (
 LANGS = ("ja", "en", "ko")
 LANG_LABELS = {"ja": "日本語", "en": "English", "ko": "한국어"}
 STT_LANG = {"ja": "ja-JP", "en": "en-US", "ko": "ko-KR"}
+FALLBACK_NOTE_USAGE = {
+    "quota": "残枠なし", "daily_cap": "日次上限", "monthly_budget": "月予算",
+}
 
 # 安全網の呼び出し上限。10分番組 ≈ 15–20 ホスト発話＋prefetch／反応を見込む。
 # 旧30は near_cap で定型締めが早すぎた。Gemini Flash-Lite 無料枠でも1番組あたり数十回は現実的。
@@ -53,7 +56,8 @@ def normalize_target_min(raw) -> int:
 class FreeTalkSession:
     def __init__(self, topic: dict, lang: str = "ja", llm: str = "mock",
                  http=None, model=None, max_calls=None, clock=time.monotonic,
-                 target_min=None):
+                 target_min=None, paid=False, llm_free=None, llm_paid=None,
+                 tts_free=None, tts_paid=None):
         self.topic = topic
         self.lang = lang if lang in LANGS else "ja"
         self.clock = clock
@@ -74,14 +78,88 @@ class FreeTalkSession:
         self.done = False
         self.session_id = None
         self.prefetched = None               # cached next chunk pack
-        self.last_ai = {"provider": llm, "state": "idle", "calls": 0, "max_calls": self.max_calls}
-        self._llm_name = llm if llm in llm_provider.PROVIDERS else "mock"
         self._http = http
         self._model = model
-        self._client = None
         self._cooldown_until = 0.0
-        if self._llm_name == "gemini":
-            self._client = llm_provider.GeminiClient(model=model, http=http)
+        self.paid_notice = ""
+        # 無料／有料プリセット（会話を保ったまま切替可）
+        self.llm_free = self._norm_llm(llm_free or llm or "gemini", free=True)
+        self.llm_paid = self._norm_llm(llm_paid or "gemini_paid", free=False)
+        self.tts_free = tts_free or "browser"
+        self.tts_paid = tts_paid or "chirp3_hd"
+        self.paid = bool(paid)
+        self._apply_llm_mode(prefer=llm)
+        self.last_ai = {"provider": self._llm_name, "state": "idle", "calls": 0,
+                        "max_calls": self.max_calls, "paid": self.paid}
+
+    @staticmethod
+    def _norm_llm(name: str, *, free: bool) -> str:
+        name = (name or "").strip().lower()
+        if name not in llm_provider.PROVIDERS:
+            return "gemini" if free else "gemini_paid"
+        if free and name in llm_provider.PAID_LLM_PROVIDERS:
+            return "gemini"
+        if (not free) and name in llm_provider.FREE_LLM_PROVIDERS and name != "mock":
+            # 有料プリセットに無料だけが指定された場合でも許可（ユーザー選択優先）
+            return name
+        return name
+
+    def _apply_llm_mode(self, prefer=None):
+        """paid フラグに合わせてクライアントを差し替え。会話履歴は消さない。"""
+        import usage as usage_mod
+        want = prefer if prefer in llm_provider.PROVIDERS else None
+        if want is None:
+            want = self.llm_paid if self.paid else self.llm_free
+        # キー無し・枯渇・日次上限 → 無料へ
+        paid_attempt = want in llm_provider.PAID_LLM_PROVIDERS or (self.paid and want != "mock")
+        notice = ""
+        if want != "mock":
+            if not llm_provider.llm_key_present(want):
+                notice = "キー未設定→無料"
+                want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
+                paid_attempt = False
+            else:
+                ok, reason = usage_mod.can_use_llm(paid_attempt and want in llm_provider.PAID_LLM_PROVIDERS, want)
+                if not ok:
+                    notice = FALLBACK_NOTE_USAGE.get(reason, reason) + "→無料"
+                    want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
+                    paid_attempt = False
+        if want == "gemini" and not llm_provider.llm_key_present("gemini"):
+            want = "mock"
+        prev = getattr(self, "_llm_name", None)
+        self._llm_name = want
+        self._llm_is_paid = want in llm_provider.PAID_LLM_PROVIDERS
+        self._client = llm_provider.make_llm_client(want, http=self._http, model=self._model)
+        self.paid_notice = notice
+        if prev is not None and prev != want:
+            self.prefetched = None  # プロバイダ変更で先読み破棄
+
+    def set_paid(self, paid: bool) -> dict:
+        """ガチ／有料トグル。会話は維持。"""
+        self.paid = bool(paid)
+        self._apply_llm_mode()
+        return self.mode_fields()
+
+    def mode_fields(self) -> dict:
+        import voice as voice_mod
+        tts, tts_reason = voice_mod.resolve_tts(
+            self.tts_paid if self.paid else self.tts_free, paid_mode=self.paid
+        )
+        notice = self.paid_notice
+        if tts_reason and tts == "browser" and self.paid:
+            notice = (notice + " / " if notice else "") + "TTS→端末の声"
+        return {
+            "paid": self.paid,
+            "paid_badge": "有料" if self.paid else "無料",
+            "llm": self._llm_name,
+            "llm_free": self.llm_free,
+            "llm_paid": self.llm_paid,
+            "tts": tts,
+            "tts_free": self.tts_free,
+            "tts_paid": self.tts_paid,
+            "paid_notice": notice,
+        }
+
 
     # ---- timing / wrap ----
     def elapsed_sec(self) -> float:
@@ -115,13 +193,15 @@ class FreeTalkSession:
 
     def _timing_fields(self) -> dict:
         wm = self.wrap_mode()
-        return {
+        out = {
             "elapsed_sec": round(self.elapsed_sec(), 1),
             "target_sec": self.target_sec,
             "target_min": self.target_min,
             "wrap_mode": wm,
             "wrap_requested": self.wrap_requested,
         }
+        out.update(self.mode_fields())
+        return out
 
     def _guest_crumb(self) -> str:
         for t in reversed(self.turns):
@@ -297,19 +377,25 @@ class FreeTalkSession:
     # ---- generation ----
     def _generate(self, phase: str, wrap_mode: str = "none", commit: bool = True) -> tuple[dict, dict]:
         # 呼び出し枠は生成のたびに消費（prefetch も含む）。commit は turns への反映だけ。
+        import usage as usage_mod
+        # 生成直前にもう一度モード解決（キャップ／枯渇）
+        self._apply_llm_mode()
+        label_base = llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name)
+
         if self._llm_name == "mock" or self._client is None or not getattr(self._client, "key_present", False):
             chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
             self.calls += 1
             ai = {"provider": "mock", "state": "idle", "calls": self.calls, "max_calls": self.max_calls,
-                  "label": "AI: モック", "reason": ""}
+                  "label": "AI: モック", "reason": self.paid_notice or "", "paid": self.paid}
             self.last_ai = ai
             return chunk, ai
 
         if self.clock() < self._cooldown_until:
             chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
             self.calls += 1
-            ai = {"provider": "gemini", "state": "fallback", "reason": "cooldown",
-                  "calls": self.calls, "max_calls": self.max_calls, "label": "AI: 台本のみ（混雑）"}
+            ai = {"provider": self._llm_name, "state": "fallback", "reason": "cooldown",
+                  "calls": self.calls, "max_calls": self.max_calls,
+                  "label": "AI: 台本のみ（混雑）", "paid": self.paid}
             self.last_ai = ai
             return chunk, ai
 
@@ -337,27 +423,43 @@ class FreeTalkSession:
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
-            # 発話は短め想定（≈15秒）。無料枠トークンも抑える。
             res = self._client.generate(SYSTEM_PROMPT, user, max_tokens=420, json_mode=True)
             self.calls += 1
+            tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
+            try:
+                usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens)
+            except Exception:
+                pass
             raw = res.get("text") or ""
             chunk = self._parse_chunk(raw, fallback_phase=phase)
             chunk["text"] = self._clean_speech(chunk["text"])
             if not chunk["text"]:
                 raise llm_provider.LLMUnavailable("bad_response", "empty")
             _ = reply_guard  # imported for safety stack / future hooks
-            ai = {"provider": "gemini", "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
-                  "label": "AI: Gemini", "model": res.get("model"), "latency_ms": res.get("latency_ms")}
+            ai = {"provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
+                  "label": "AI: " + label_base, "model": res.get("model"),
+                  "latency_ms": res.get("latency_ms"), "paid": self._llm_is_paid}
             self.last_ai = ai
             return chunk, ai
         except llm_provider.LLMUnavailable as e:
             if e.reason == "rate_limit":
                 self._cooldown_until = self.clock() + llm_provider.COOLDOWN_SEC
+                try:
+                    usage_mod.mark_exhausted(self._llm_name)
+                except Exception:
+                    pass
             self.calls += 1
+            # 有料失敗時は無料へ一度寄せてモック／無料で続行
+            if self._llm_is_paid:
+                self.paid_notice = llm_provider.FALLBACK_NOTE.get(e.reason, e.reason) + "→無料"
+                self._llm_name = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
+                self._llm_is_paid = False
+                self._client = llm_provider.make_llm_client(self._llm_name, http=self._http, model=self._model)
             chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
-            ai = {"provider": "gemini", "state": "fallback", "reason": e.reason,
+            ai = {"provider": self._llm_name, "state": "fallback", "reason": e.reason,
                   "calls": self.calls, "max_calls": self.max_calls,
-                  "label": "AI: 台本のみ（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason)}
+                  "label": "AI: 台本のみ（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason),
+                  "paid": False}
             self.last_ai = ai
             return chunk, ai
 
