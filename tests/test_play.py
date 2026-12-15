@@ -431,10 +431,10 @@ class Frontend(unittest.TestCase):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setupLang"', 'id="setupTopic"',
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setAutoMic"',
-                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="llm"',
-                  'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
+                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setDuration"', 'id="llm"',
+                  'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"', 'id="wrapBtn"', 'id="showClock"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
-                  "話しかけ中の音楽", "小さく流す", "止める", "フリートーク"):
+                  "話しかけ中の音楽", "小さく流す", "止める", "フリートーク", "締める"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)

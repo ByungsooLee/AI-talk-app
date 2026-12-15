@@ -23,7 +23,8 @@ from notion_import import Syncer
 import llm_provider
 import topics
 import voice
-from freetalk import FreeTalkSession, LANGS
+from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
+from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min
 from freetalk.session import LANG_LABELS, STT_LANG
 from urllib.parse import parse_qs
 from narrator.json_script import APPROVED, list_json_scripts, load_json_script, script_status
@@ -149,6 +150,17 @@ class AppState:
             "voices": voice.status(),
             "langs": [{"value": k, "label": LANG_LABELS[k], "stt": STT_LANG[k]} for k in LANGS],
             "default_lang": "ja",
+            "freetalk": {
+                "default_target_min": DEFAULT_TARGET_MIN,
+                "max_calls_default": FT_MAX_CALLS,
+                "target_options": [
+                    {"value": 0, "label": {"ja": "なし", "en": "Off", "ko": "없음"}},
+                    {"value": 5, "label": {"ja": "5分", "en": "5 min", "ko": "5분"}},
+                    {"value": 10, "label": {"ja": "10分", "en": "10 min", "ko": "10분"}},
+                    {"value": 15, "label": {"ja": "15分", "en": "15 min", "ko": "15분"}},
+                    {"value": 20, "label": {"ja": "20分", "en": "20 min", "ko": "20분"}},
+                ],
+            },
             "topics": {
                 "source": top.get("source"),
                 "error": top.get("error"),
@@ -181,7 +193,9 @@ class AppState:
         # xAI はフリートークの既定経路にしない（有料）
         if choice == "xai" and not self.live:
             choice = "mock"
-        sess = FreeTalkSession(topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model)
+        target_min = normalize_target_min(body.get("target_min", body.get("duration_min", DEFAULT_TARGET_MIN)))
+        sess = FreeTalkSession(topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model,
+                               target_min=target_min)
         sid = uuid.uuid4().hex
         sess.session_id = sid
         with self.lock:
@@ -190,7 +204,8 @@ class AppState:
             self.sessions[sid] = sess
             res = sess.start()
         res.update(session_id=sid, mode="freetalk", engine="freetalk", topic_source=src,
-                   settings={"lang": lang, "llm": choice, "topic_id": topic.get("id"), "topic_title": topic.get("title")},
+                   settings={"lang": lang, "llm": choice, "topic_id": topic.get("id"),
+                             "topic_title": topic.get("title"), "target_min": target_min},
                    autoplay_music=False)
         return res
 
@@ -201,9 +216,11 @@ class AppState:
         listener = str(body.get("text") or body.get("listener") or "")[:MAX_FIELD]
         silence = truthy(body.get("silence"))
         lang = body.get("lang")
+        if truthy(body.get("wrap_up") or body.get("wrap")):
+            sess.request_wrap()
         with self.lock:
             # 先に prefetch があれば、リスナー入力が無いときそれを使う
-            if not listener and not silence and sess.prefetched and not body.get("force"):
+            if not listener and not silence and sess.prefetched and not body.get("force") and not sess.wrap_requested:
                 res = sess.take_prefetch()
             else:
                 res = sess.next_chunk(listener or None, silence=silence, lang=lang)
@@ -214,6 +231,13 @@ class AppState:
                 pass
         res.update(mode="freetalk", autoplay_music=False, prefetch_ready=bool(sess.prefetched))
         return res
+
+    def freetalk_wrap(self, body):
+        sess = self._get(body)
+        if not isinstance(sess, FreeTalkSession):
+            raise ValueError("フリートークのセッションではありません")
+        with self.lock:
+            return sess.request_wrap()
 
     def freetalk_prefetch(self, body):
         sess = self._get(body)
@@ -662,7 +686,8 @@ def make_handler(state, passcode=None):
                       "/api/next": state.next, "/api/interrupt": state.interrupt, "/api/notion/sync": state.notion_sync,
                       "/api/sound_ack": state.sound_ack, "/api/resume": state.resume, "/api/silence": state.silence,
                       "/api/topics": state.topics_list, "/api/freetalk/chunk": state.freetalk_chunk,
-                      "/api/freetalk/prefetch": state.freetalk_prefetch}
+                      "/api/freetalk/prefetch": state.freetalk_prefetch,
+                      "/api/freetalk/wrap": state.freetalk_wrap}
             fn = routes.get(self.path)
             if not fn:
                 return self._send(404, {"error": "not found"})
