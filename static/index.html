@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>teatender — AIラジオ</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <div class="grain" aria-hidden="true"></div>
+  <div class="app">
+    <header class="top">
+      <h1 class="brand">tea<span>tender</span></h1>
+      <span id="badge" class="badge mock">MOCK</span>
+      <span id="remain" class="note"></span>
+      <span id="aiBadge" class="badge ai hidden" title="返事を作っているAI"></span>
+      <div id="total">合計：—</div>
+    </header>
+
+    <section id="setup" class="hero-setup">
+      <p class="lede">基本は一人でしゃべるラジオ。気が向いたら、いつでも話しかけてください。</p>
+      <div class="hero-visual" aria-hidden="true"></div>
+      <p class="sub">台本どおりに語り、割り込みには短く応えて本線へ戻ります。自作の効果音とBGMが番組内で実際に鳴り（音量・ミュートは下のバーから）、おすすめ曲はリンクカードのみ（自動再生なし）。</p>
+
+      <div class="row">
+        <div>
+          <label>エンジン</label>
+          <select id="engine">
+            <option value="narrator">narrator：語りモード（推奨）</option>
+            <option value="pipeline">pipeline：複数AI分担</option>
+            <option value="single">single：従来の単一プロンプト</option>
+          </select>
+        </div>
+        <div class="narr-only">
+          <label>台本（使用OKのみ）</label>
+          <select id="script">
+            <option value="sample_narrator.md">sample_narrator.md</option>
+            <option value="sample_narrator_music.md">sample_narrator_music.md（おすすめ曲）</option>
+          </select>
+          <div id="scriptNote" class="note"></div>
+          <div style="margin-top:6px"><button id="notionSync" type="button">Notionから再読み込み</button>
+            <span id="notionNote" class="note"></span></div>
+        </div>
+      </div>
+
+      <div class="row narr-only">
+        <div>
+          <label>AI（返事を作る）</label>
+          <select id="llm"></select>
+          <div id="llmNote" class="note"></div>
+        </div>
+      </div>
+
+      <div class="row legacy">
+        <div><label>トピック（single/pipeline）</label><input id="topic" placeholder="空なら作品名を使います"></div>
+        <div><label>ついでに聞く作品</label><input id="film" value="ローマの休日"></div>
+      </div>
+      <div class="row legacy">
+        <div><label>天気（任意）</label><input id="weather" placeholder="渡した内容だけ話す"></div>
+        <div><label>ニュース（任意）</label><input id="news" placeholder="渡した話題だけ"></div>
+      </div>
+      <div class="row legacy">
+        <div>
+          <label>パターン</label>
+          <select id="pattern">
+            <option value="share">share</option>
+            <option value="explore">explore</option>
+          </select>
+        </div>
+        <div><label>オープニング字数（モック）</label><input id="ochars" type="number" min="200" max="4000" step="100" value="900"></div>
+        <div>
+          <label>記憶（pipeline）</label>
+          <select id="usemem"><option value="1">使う</option><option value="0">使わない</option></select>
+        </div>
+      </div>
+      <p class="note">返事を作るAIは上で選べます。モックなら通信しません。AIが台本を書き換えることはありません（リスナーへの短い返事だけ）。</p>
+      <div style="margin-top:8px">
+        <button class="primary" id="startBtn">番組を始める</button>
+        <span id="setupErr" class="note"></span>
+      </div>
+    </section>
+
+    <section id="chat"></section>
+
+    <section id="bar" class="hidden">
+      <div class="inner">
+        <div class="row">
+          <input id="speaker" class="hidden" placeholder="名前（任意）">
+          <input id="text" placeholder="短く一言（Enterで送信）／マイク対応ブラウザでは音声可" maxlength="200">
+          <button class="primary" id="sendBtn">送信</button>
+        </div>
+        <div class="toggles">
+          <button id="listenBtn">聴いている</button>
+          <button id="switchBtn">別の話</button>
+          <button id="endBtn">終わり</button>
+          <button id="newBtn" style="margin-left:auto">新しいセッション</button>
+          <button id="pauseBtn" class="narr hidden">一時停止</button>
+          <span id="logLinks" class="narr hidden note">区切りログ：<a id="logJson" href="#" target="_blank" rel="noopener">JSON</a> / <a id="logCsv" href="#" download>CSV</a></span>
+          <label><input type="checkbox" id="fast"> 文字送りを速く</label>
+          <label class="narr hidden"><input type="checkbox" id="playAudio" checked> 効果音・BGM</label>
+          <span id="sndCtl" class="narr hidden snd" title="アプリ内で鳴る効果音・BGMの音量">
+            <button id="muteBtn" type="button" aria-pressed="false" title="ミュート">🔊</button>
+            <input id="vol" type="range" min="0" max="100" value="80" aria-label="音量">
+            <span id="volVal" class="note">80</span>
+            <span id="nowPlaying" class="note" aria-live="polite"></span>
+          </span>
+          <a class="note narr hidden" href="/static/sfx/catalog.html" target="_blank" rel="noopener">音のカタログ</a>
+          <label><input type="checkbox" id="useTTS" checked> 読み上げ（Web Speech）</label>
+          <label><input type="checkbox" id="useMic"> マイク割り込み</label>
+          <span id="micNote" class="note"></span>
+        </div>
+      </div>
+    </section>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

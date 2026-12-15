@@ -1,0 +1,22 @@
+{
+  "_note": "キューのラベルに『キー』が含まれていたら、そのファイルを使う（上から順）。ファイルは assets/sfx と assets/bgm の自作プレースホルダー音。商用利用できるフリー素材や自作の音に差し替えてください。",
+  "sfx": {
+    "踏み外す": "thud.wav",
+    "ピピピ": "beep3.wav",
+    "カチャ": "click.wav",
+    "ブーン": "hum.wav",
+    "ピンポーン": "ding.wav"
+  },
+  "bgm": {
+    "ゲームオーバー": "gameover.wav",
+    "ファンファーレ": "gameover.wav",
+    "ピアノ": "piano.wav",
+    "ウクレレ": "ukulele.wav",
+    "ジャズ": "bass.wav",
+    "ジングル": "jingle.wav"
+  },
+  "defaults": {
+    "sfx": "blip.wav",
+    "bgm": "piano.wav"
+  }
+}

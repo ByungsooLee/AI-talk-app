@@ -1,0 +1,33 @@
+# 実行時に作られるもの（合言葉・PID・ログなど）
+run/
+logs/
+e2e_out/
+voice_cache/
+
+# 秘密情報
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+gvenv/
+.pytest_cache/
+
+# Local uploads / unpack scratch (never commit)
+uploads/
+
+# Node
+node_modules/
+
+# その他
+data/
+exports/
+*.tmp
+.DS_Store
+.idea/
+.vscode/

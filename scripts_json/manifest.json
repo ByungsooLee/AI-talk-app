@@ -1,0 +1,39 @@
+{
+  "generated_at": "2026-12-15T03:38:10+00:00",
+  "source": "Notion 台本DB（読み取り専用の接続）から書き出したもの",
+  "note": "status は Notion の「状態」。アプリは status=使用OK の台本だけを一覧に出す。使用OKでなくなった台本は status=使用OK以外 にしてファイルは残す。",
+  "scripts": [
+    {
+      "file": "future-song-now-01.json",
+      "id": "future-song-now-01",
+      "title": "「将来」になった今、応援ソングを聞く",
+      "status": "使用OK",
+      "notion_url": "",
+      "page_id": "",
+      "last_edited_time": "2026-12-14T05:57:00.000Z",
+      "synced_at": "2026-12-15T03:38:10+00:00"
+    },
+    {
+      "file": "younger-songs-push-01.json",
+      "id": "younger-songs-push-01",
+      "title": "年下の人の歌に、背中を押されるようになった",
+      "status": "使用OK以外",
+      "notion_url": "",
+      "page_id": "",
+      "last_edited_time": "2026-12-14T04:35:00.000Z",
+      "synced_at": "2026-12-14T05:28:07+00:00",
+      "dropped_at": "2026-12-14T05:50:15+00:00"
+    },
+    {
+      "file": "teen-songs-later-01.json",
+      "id": "teen-songs-later-01",
+      "title": "思春期の歌は、大人になってから響く",
+      "status": "使用OK以外",
+      "notion_url": "",
+      "page_id": "",
+      "last_edited_time": "2026-12-14T04:35:00.000Z",
+      "synced_at": "2026-12-14T05:28:07+00:00",
+      "dropped_at": "2026-12-14T05:50:15+00:00"
+    }
+  ]
+}

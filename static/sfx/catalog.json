@@ -1,0 +1,2153 @@
+{
+  "version": 1,
+  "checked_date": "2026-12-14",
+  "note": "アプリ内で鳴らす音のカタログ。ここにあるIDだけが再生できる。第三者素材は、アプリ組み込みを明確に許すライセンス（CC0 / CC BY 4.0 など）で、source にURL・license・credit_required・checked_date を書いたものだけ追加する。効果音ラボ・DOVA は利用規約上アプリ用に使わない。",
+  "uses": [
+    "気づき",
+    "場面転換",
+    "反応",
+    "ジングル",
+    "締め",
+    "間"
+  ],
+  "roles": {
+    "show_start": "sting_corner",
+    "segment_change": "page_turn",
+    "closing": "chime_close"
+  },
+  "reaction": {
+    "default": "ping_soft",
+    "by_class": {
+      "pickup_reply": "ping_up",
+      "on_topic": "ping_bright",
+      "tangent": "ping_low",
+      "question": "ping_soft",
+      "end": null,
+      "declined": null
+    }
+  },
+  "use_aliases": {
+    "気づき": [
+      "気づ",
+      "はっと",
+      "ひらめ",
+      "発見",
+      "ハッと"
+    ],
+    "場面転換": [
+      "場面",
+      "切り替",
+      "転換",
+      "次の話",
+      "ページ",
+      "めくる"
+    ],
+    "反応": [
+      "反応",
+      "相づち",
+      "あいづち"
+    ],
+    "ジングル": [
+      "ジングル",
+      "コーナー",
+      "あるある",
+      "笑い",
+      "テーマ",
+      "オープニング"
+    ],
+    "締め": [
+      "締め",
+      "しめ",
+      "エンディング",
+      "おしまい",
+      "終わり"
+    ],
+    "間": [
+      "間",
+      "沈黙",
+      "気まずい",
+      "ため",
+      "ツッコミ"
+    ]
+  },
+  "mood_aliases": {
+    "calm": [
+      "穏やか",
+      "静か",
+      "落ち着",
+      "考えごと",
+      "考え事",
+      "のんびり",
+      "ゆっくり",
+      "夜"
+    ],
+    "nostalgic": [
+      "懐かしい",
+      "放課後",
+      "しみじみ",
+      "思い出",
+      "昔",
+      "ノスタルジ",
+      "青春"
+    ],
+    "bright": [
+      "明るい",
+      "前向き",
+      "軽快",
+      "軽め",
+      "軽い",
+      "楽しい",
+      "元気",
+      "ポップ",
+      "朝"
+    ],
+    "lazy": [
+      "ゆるい",
+      "ゆる",
+      "ダラダラ",
+      "だらだら",
+      "脱力",
+      "ぐだぐだ",
+      "グダグダ",
+      "まったり",
+      "気だるい",
+      "けだるい",
+      "とぼけ",
+      "ジャズ",
+      "テーマ"
+    ]
+  },
+  "entries": [
+    {
+      "id": "chime_notice",
+      "file": "self/chime_notice.wav",
+      "kind": "sfx",
+      "use": [
+        "気づき"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "はっと気づく2音のベル（A5→E6）",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "ping_soft",
+      "file": "self/ping_soft.wav",
+      "kind": "sfx",
+      "use": [
+        "反応"
+      ],
+      "mood": [
+        "soft",
+        "neutral"
+      ],
+      "hint": "やわらかいピン。迷ったらこれ（既定）",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "ping_up",
+      "file": "self/ping_up.wav",
+      "kind": "sfx",
+      "use": [
+        "反応"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "問いかけに答えてもらったとき。軽く上がる2音",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "ping_bright",
+      "file": "self/ping_bright.wav",
+      "kind": "sfx",
+      "use": [
+        "反応"
+      ],
+      "mood": [
+        "bright"
+      ],
+      "hint": "話題に沿った一言への、明るい3連のきらめき",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "ping_low",
+      "file": "self/ping_low.wav",
+      "kind": "sfx",
+      "use": [
+        "反応"
+      ],
+      "mood": [
+        "calm",
+        "soft"
+      ],
+      "hint": "話がそれたとき。低めで目立たない丸い音",
+      "gain": 0.85,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "page_turn",
+      "file": "self/page_turn.wav",
+      "kind": "sfx",
+      "use": [
+        "場面転換"
+      ],
+      "mood": [
+        "calm",
+        "neutral"
+      ],
+      "hint": "ページをめくる風切り音（段落が変わるとき）",
+      "gain": 0.85,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "jingle_short",
+      "file": "self/jingle_short.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル"
+      ],
+      "mood": [
+        "bright",
+        "playful"
+      ],
+      "hint": "4音のマリンバ風ジングル（あるある・コーナー）",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "sting_corner",
+      "file": "self/sting_corner.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "warm",
+        "bright"
+      ],
+      "hint": "コーナー・番組開始の合図。和音がふわっと広がる",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "tan_drum",
+      "file": "self/tan_drum.wav",
+      "kind": "sfx",
+      "use": [
+        "間"
+      ],
+      "mood": [
+        "playful",
+        "calm"
+      ],
+      "hint": "やわらかい「タン」。気まずい間・ひと呼吸に",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "tone_pause",
+      "file": "self/tone_pause.wav",
+      "kind": "sfx",
+      "use": [
+        "間"
+      ],
+      "mood": [
+        "calm",
+        "soft"
+      ],
+      "hint": "ふわっと現れて消える低めの2音。間（ま）を示す",
+      "gain": 0.9,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "chime_close",
+      "file": "self/chime_close.wav",
+      "kind": "sfx",
+      "use": [
+        "締め"
+      ],
+      "mood": [
+        "calm",
+        "warm"
+      ],
+      "hint": "下りていく4音のベル。長めの余韻でおしまい",
+      "gain": 0.95,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14"
+    },
+    {
+      "id": "bgm_calm",
+      "file": "self/bgm_calm.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "calm"
+      ],
+      "hint": "静かなパッド（Cmaj7→Am7→Fmaj7→G6）。考えごと向き",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "speech": "safe",
+      "speech_snr_db": 24.3
+    },
+    {
+      "id": "bgm_nostalgic",
+      "file": "self/bgm_nostalgic.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "nostalgic"
+      ],
+      "hint": "F→Dm7→B♭maj7→C のパッド＋ゆっくりしたエレピ風。放課後・思い出",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "speech": "safe",
+      "speech_snr_db": 13.9
+    },
+    {
+      "id": "bgm_bright",
+      "file": "self/bgm_bright.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "bright"
+      ],
+      "hint": "C→G→Am→F のパッド＋軽いマリンバ。前向きな場面（120bpm）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "speech": "safe",
+      "speech_snr_db": 10.5
+    },
+    {
+      "id": "bgm_lazy_theme",
+      "file": "self/bgm_lazy_theme.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "番組テーマ（v6・しゃべり用の下敷き）。90BPM・Fメジャーの明るくゆるい日常系。やわらかい撥弦（1小節2回）＋丸い土台のベース＋ごく弱いキック。下敷きにはメロディなし。口ずさめる自作メロディはステム bgm_lazy_theme_melody で、AIがしゃべっていない間だけ重なる。1〜4kHzを-5dB、音量を一定にならし済み。8小節約21.3秒ループ。完全オリジナル",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_lazy_theme.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "stem": "bgm_lazy_theme_melody",
+      "speech": "safe",
+      "speech_snr_db": 11.1
+    },
+    {
+      "id": "bgm_lazy_theme_melody",
+      "file": "self/bgm_lazy_theme_melody.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "番組テーマのメロディだけのステム（bgm_lazy_theme と同じ長さで同期）。AIがしゃべっていない間だけアプリが重ねる。cue からは選ばれない",
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_lazy_melody.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "gain": 1,
+      "reserved": true
+    },
+    {
+      "id": "jingle_theme",
+      "file": "self/jingle_theme.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm",
+        "playful"
+      ],
+      "hint": "番組の頭・締め用の短いテーマジングル（約4.8秒。メロディ冒頭の1小節＋ファで終止）。cue からは選ばれず、theme_jingle の役割でだけ鳴る",
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_lazy_melody.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "gain": 1,
+      "reserved": true
+    },
+    {
+      "id": "theme_a_bed",
+      "file": "self/theme_a_bed.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案A「テンポ＋シンコペ」の下敷き（しゃべり用・112BPM）。cue からは選ばれず、テーマ a を選んだときだけ bgm_lazy_theme の代わりに鳴る",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "stem": "theme_a_melody",
+      "speech": "safe",
+      "speech_snr_db": 11.9
+    },
+    {
+      "id": "theme_a_melody",
+      "file": "self/theme_a_melody.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案Aのメロディ＋アコギ＋ウクレレ＋リズムのステム。112BPM・Gメジャー。ウクレレのシンコペのストロークが走り、アコギがフックを1オクターブ下でなぞる。キックと指パッチンのバックビート。しゃべっていない間だけ重なる",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "jingle_a",
+      "file": "self/jingle_a.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm",
+        "playful"
+      ],
+      "hint": "テーマ案A「テンポ＋シンコペ」の頭・締め用ジングル（約4.8秒）。cue からは選ばれない",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "theme_b_bed",
+      "file": "self/theme_b_bed.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案B「決めフレーズ＋ブレイク」の下敷き（しゃべり用・104BPM）。cue からは選ばれず、テーマ b を選んだときだけ bgm_lazy_theme の代わりに鳴る",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "stem": "theme_b_melody",
+      "speech": "safe",
+      "speech_snr_db": 10.1
+    },
+    {
+      "id": "theme_b_melody",
+      "file": "self/theme_b_melody.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案Bのメロディ＋アコギ＋ウクレレ＋リズムのステム。104BPM・Dメジャー。「ミミラシ」の決めフレーズ。全員で止まるブレイクの「ジャン！」はアコギ＋ウクレレ。しゃべっていない間だけ重なる",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "jingle_b",
+      "file": "self/jingle_b.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm",
+        "playful"
+      ],
+      "hint": "テーマ案B「決めフレーズ＋ブレイク」の頭・締め用ジングル（約4.8秒）。cue からは選ばれない",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "theme_c_bed",
+      "file": "self/theme_c_bed.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案C「ボケとツッコミ」の下敷き（しゃべり用・92BPM）。cue からは選ばれず、テーマ c を選んだときだけ bgm_lazy_theme の代わりに鳴る",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "stem": "theme_c_melody",
+      "speech": "gap_only",
+      "speech_snr_db": 9.6
+    },
+    {
+      "id": "theme_c_melody",
+      "file": "self/theme_c_melody.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "テーマ案Cのメロディ＋アコギ＋ウクレレ＋リズムのステム。92BPM・Cメジャー。ボケ＝カズー、ツッコミ＝ブラス「ブッ・ブッ」＋ウクレレのチョップ＋アコギのずり下げフレーズ。しゃべっていない間だけ重なる",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "jingle_c",
+      "file": "self/jingle_c.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm",
+        "playful"
+      ],
+      "hint": "テーマ案C「ボケとツッコミ」の頭・締め用ジングル（約4.8秒）。cue からは選ばれない",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_variants.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "bgm_lazy_theme_v1",
+      "file": "self/archive/bgm_lazy_theme_v1.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "v1：ホーンとウォームな電気ピアノのリード入り・80BPM。リードが声と重なるので、AIが黙っている間だけ。過去版の再利用（シーン選曲 scenes からだけ選ばれる。cue からは選ばれない）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが archive/gen_lazy_theme_v1.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": 8.0
+    },
+    {
+      "id": "bgm_lazy_theme_v2",
+      "file": "self/archive/bgm_lazy_theme_v2.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "v2：v1からブラシ音を除きベースを強めた版・80BPM。リード入り。過去版の再利用（シーン選曲 scenes からだけ選ばれる。cue からは選ばれない）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが archive/gen_lazy_theme_v2.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": 11.7
+    },
+    {
+      "id": "bgm_lazy_theme_v3",
+      "file": "self/archive/bgm_lazy_theme_v3.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "v3：ウクレレ・ファンクベース・カズー風リード入りの、ゆるいコメディ調（Bbブルース系）・84BPM。過去版の再利用（シーン選曲 scenes からだけ選ばれる。cue からは選ばれない）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが archive/gen_lazy_theme_v3.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": -1.5
+    },
+    {
+      "id": "bgm_lazy_theme_v4",
+      "file": "self/archive/bgm_lazy_theme_v4.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "v4：声を邪魔しない版（リードなし・ベースとやわらかい撥弦・Bb）・84BPM。過去版の再利用（シーン選曲 scenes からだけ選ばれる。cue からは選ばれない）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが archive/gen_lazy_theme_v4.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "speech": "safe",
+      "speech_snr_db": 12.3
+    },
+    {
+      "id": "bgm_lazy_theme_v5",
+      "file": "self/archive/bgm_lazy_theme_v5.wav",
+      "kind": "bgm",
+      "use": [],
+      "mood": [
+        "lazy"
+      ],
+      "hint": "v5：明るくした版（Fメジャー・90BPM・ベースのフィル・高域の空気感つき）。過去版の再利用（シーン選曲 scenes からだけ選ばれる。cue からは選ばれない）",
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが archive/gen_lazy_theme_v5.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "speech": "gap_only",
+      "speech_snr_db": 8.1
+    },
+    {
+      "id": "dandy_a_bed",
+      "file": "self/dandy_a_bed.wav",
+      "kind": "bgm",
+      "hint": "ダンディー版テーマA「スモーキー・シャッフル」の下敷き（しゃべり用・低い男性声向け）。ベース・キックなし＋280Hzハイパスで80〜300Hzをあけ、ウクレレのコンピングとエレピ。88BPM・Aメジャー・シャッフル。Amaj7→F#m7→Bm7→E7。メロディは「ド#・ミ・ファ#」の3音の上りを3回。cue からは選ばれない",
+      "stem": "dandy_a_melody",
+      "speech": "safe",
+      "speech_snr_db": 10.6,
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "dandy_a_melody",
+      "file": "self/dandy_a_melody.wav",
+      "kind": "bgm",
+      "hint": "ダンディー版テーマAのメロディ＋アコギ＋ウクレレ＋ベース＋指パッチンのステム。しゃべっていない間だけ重なる。88BPM・Aメジャー・シャッフル。Amaj7→F#m7→Bm7→E7。メロディは「ド#・ミ・ファ#」の3音の上りを3回",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "jingle_dandy_a",
+      "file": "self/jingle_dandy_a.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "hint": "ダンディー版テーマA「スモーキー・シャッフル」の頭・締め用ジングル（約4.8秒）。cue からは選ばれない",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "dandy_b_bed",
+      "file": "self/dandy_b_bed.wav",
+      "kind": "bgm",
+      "hint": "ダンディー版テーマB「サンセット・ストロール」の下敷き（しゃべり用・低い男性声向け）。ベース・キックなし＋280Hzハイパスで80〜300Hzをあけ、ウクレレのコンピングとエレピ。104BPM・E♭メジャー・軽いボサ風。Ebmaj7→Cm7→Fm7→Bb7。シンコペの出だしから6度の跳躍。cue からは選ばれない",
+      "stem": "dandy_b_melody",
+      "speech": "safe",
+      "speech_snr_db": 12.0,
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "dandy_b_melody",
+      "file": "self/dandy_b_melody.wav",
+      "kind": "bgm",
+      "hint": "ダンディー版テーマBのメロディ＋アコギ＋ウクレレ＋ベース＋指パッチンのステム。しゃべっていない間だけ重なる。104BPM・E♭メジャー・軽いボサ風。Ebmaj7→Cm7→Fm7→Bb7。シンコペの出だしから6度の跳躍",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "gain": 1,
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "jingle_dandy_b",
+      "file": "self/jingle_dandy_b.wav",
+      "kind": "sfx",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "hint": "ダンディー版テーマB「サンセット・ストロール」の頭・締め用ジングル（約4.8秒）。cue からは選ばれない",
+      "gain": 1,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_dandy.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true
+    },
+    {
+      "id": "motif_m1_bed",
+      "file": "self/motif_m1_bed.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M1「ティー・テン・ダー」の下敷き（しゃべり用・低い男性声向け）。低音なし＋280Hzハイパス。モチーフのリズムをウクレレのスタブに写すだけでメロディは入れない。Gメジャー・100BPM・軽いシャッフル。カズー風リード＋アコギ。コールは D5-G5-B5-E6（4度の跳ね上がり）。cue からは選ばれない",
+      "stem": "motif_m1_melody",
+      "speech": "safe",
+      "speech_snr_db": 12.1,
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m1_melody",
+      "file": "self/motif_m1_melody.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M1「ティー・テン・ダー」のメロディ＋アコギ＋ウクレレ＋ベース＋パーカッションのステム。しゃべっていない間だけ重なる。Gメジャー・100BPM・軽いシャッフル。カズー風リード＋アコギ。コールは D5-G5-B5-E6（4度の跳ね上がり）",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m1_theme",
+      "file": "self/motif_m1_theme.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M1「ティー・テン・ダー」のフルのテーマ（下敷き＋ステムを1本にしたもの）。リード入りなので gap_only（声の前の数秒だけ）。Gメジャー・100BPM・軽いシャッフル。カズー風リード＋アコギ。コールは D5-G5-B5-E6（4度の跳ね上がり）",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": -4.2,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "jingle_motif_m1",
+      "file": "self/jingle_motif_m1.wav",
+      "kind": "sfx",
+      "hint": "ソニックロゴ案M1「ティー・テン・ダー」の頭・締め用ジングル（コール＋着地＋決めの和音）。cue からは選ばれない",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m1_bright",
+      "file": "self/sting_motif_m1_bright.wav",
+      "kind": "sfx",
+      "hint": "案M1「ティー・テン・ダー」の場面転換（明るい版）：同じモチーフを速く・ウクレレの上りストローク付きで。気づき・本題・明るい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "bright"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m1_funny",
+      "file": "self/sting_motif_m1_funny.wav",
+      "kind": "sfx",
+      "hint": "案M1「ティー・テン・ダー」の場面転換（笑い版）：同じモチーフをスタッカートにして、最後の音がびよーんとずっこける。ツッコミ・あるあるの切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "playful"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m1_shimi",
+      "file": "self/sting_motif_m1_shimi.wav",
+      "kind": "sfx",
+      "hint": "案M1「ティー・テン・ダー」の場面転換（しみじみ版）：同じモチーフをゆっくり・エレピで。借用和音の♭6→5のため息で着地。しみじみ・落ち着き・ゆるい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m2_bed",
+      "file": "self/motif_m2_bed.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M2「ポ・ポ・ポーン」の下敷き（しゃべり用・低い男性声向け）。低音なし＋280Hzハイパス。モチーフのリズムをウクレレのスタブに写すだけでメロディは入れない。Fメジャー・112BPM・軽いボサ風。口笛風リード。コールは C5-C5-C5 のノックから A5 への6度の跳躍。cue からは選ばれない",
+      "stem": "motif_m2_melody",
+      "speech": "safe",
+      "speech_snr_db": 13.2,
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m2_melody",
+      "file": "self/motif_m2_melody.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M2「ポ・ポ・ポーン」のメロディ＋アコギ＋ウクレレ＋ベース＋パーカッションのステム。しゃべっていない間だけ重なる。Fメジャー・112BPM・軽いボサ風。口笛風リード。コールは C5-C5-C5 のノックから A5 への6度の跳躍",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m2_theme",
+      "file": "self/motif_m2_theme.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M2「ポ・ポ・ポーン」のフルのテーマ（下敷き＋ステムを1本にしたもの）。リード入りなので gap_only（声の前の数秒だけ）。Fメジャー・112BPM・軽いボサ風。口笛風リード。コールは C5-C5-C5 のノックから A5 への6度の跳躍",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": -0.4,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "jingle_motif_m2",
+      "file": "self/jingle_motif_m2.wav",
+      "kind": "sfx",
+      "hint": "ソニックロゴ案M2「ポ・ポ・ポーン」の頭・締め用ジングル（コール＋着地＋決めの和音）。cue からは選ばれない",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m2_bright",
+      "file": "self/sting_motif_m2_bright.wav",
+      "kind": "sfx",
+      "hint": "案M2「ポ・ポ・ポーン」の場面転換（明るい版）：同じモチーフを速く・ウクレレの上りストローク付きで。気づき・本題・明るい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "bright"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m2_funny",
+      "file": "self/sting_motif_m2_funny.wav",
+      "kind": "sfx",
+      "hint": "案M2「ポ・ポ・ポーン」の場面転換（笑い版）：同じモチーフをスタッカートにして、最後の音がびよーんとずっこける。ツッコミ・あるあるの切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "playful"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m2_shimi",
+      "file": "self/sting_motif_m2_shimi.wav",
+      "kind": "sfx",
+      "hint": "案M2「ポ・ポ・ポーン」の場面転換（しみじみ版）：同じモチーフをゆっくり・エレピで。借用和音の♭6→5のため息で着地。しみじみ・落ち着き・ゆるい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m3_bed",
+      "file": "self/motif_m3_bed.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M3「しみじみ・ひとやすみ」の下敷き（しゃべり用・低い男性声向け）。低音なし＋280Hzハイパス。モチーフのリズムをウクレレのスタブに写すだけでメロディは入れない。Dメジャー・84BPM・ゆったりシャッフル。エレピ＋ナイロン弦風。コールは A5-D6-C♯6-A5、借用和音 Gm6 の♭6→5。cue からは選ばれない",
+      "stem": "motif_m3_melody",
+      "speech": "safe",
+      "speech_snr_db": 10.4,
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m3_melody",
+      "file": "self/motif_m3_melody.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M3「しみじみ・ひとやすみ」のメロディ＋アコギ＋ウクレレ＋ベース＋パーカッションのステム。しゃべっていない間だけ重なる。Dメジャー・84BPM・ゆったりシャッフル。エレピ＋ナイロン弦風。コールは A5-D6-C♯6-A5、借用和音 Gm6 の♭6→5",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "motif_m3_theme",
+      "file": "self/motif_m3_theme.wav",
+      "kind": "bgm",
+      "hint": "ソニックロゴ案M3「しみじみ・ひとやすみ」のフルのテーマ（下敷き＋ステムを1本にしたもの）。リード入りなので gap_only（声の前の数秒だけ）。Dメジャー・84BPM・ゆったりシャッフル。エレピ＋ナイロン弦風。コールは A5-D6-C♯6-A5、借用和音 Gm6 の♭6→5",
+      "use": [],
+      "mood": [
+        "warm"
+      ],
+      "loop": true,
+      "lead": true,
+      "speech": "gap_only",
+      "speech_snr_db": -7.9,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "jingle_motif_m3",
+      "file": "self/jingle_motif_m3.wav",
+      "kind": "sfx",
+      "hint": "ソニックロゴ案M3「しみじみ・ひとやすみ」の頭・締め用ジングル（コール＋着地＋決めの和音）。cue からは選ばれない",
+      "use": [
+        "ジングル",
+        "締め"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m3_bright",
+      "file": "self/sting_motif_m3_bright.wav",
+      "kind": "sfx",
+      "hint": "案M3「しみじみ・ひとやすみ」の場面転換（明るい版）：同じモチーフを速く・ウクレレの上りストローク付きで。気づき・本題・明るい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "bright"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m3_funny",
+      "file": "self/sting_motif_m3_funny.wav",
+      "kind": "sfx",
+      "hint": "案M3「しみじみ・ひとやすみ」の場面転換（笑い版）：同じモチーフをスタッカートにして、最後の音がびよーんとずっこける。ツッコミ・あるあるの切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "playful"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    },
+    {
+      "id": "sting_motif_m3_shimi",
+      "file": "self/sting_motif_m3_shimi.wav",
+      "kind": "sfx",
+      "hint": "案M3「しみじみ・ひとやすみ」の場面転換（しみじみ版）：同じモチーフをゆっくり・エレピで。借用和音の♭6→5のため息で着地。しみじみ・落ち着き・ゆるい話題の切り替え",
+      "use": [
+        "ジングル",
+        "場面転換"
+      ],
+      "mood": [
+        "warm"
+      ],
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが gen_theme_motif.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-14",
+      "reserved": true,
+      "gain": 1
+    }
+  ],
+  "theme_jingle": {
+    "show_start": "jingle_theme",
+    "closing": "jingle_theme"
+  },
+  "themes": {
+    "default": {
+      "label": "v6の下敷き＋メロディ v1（標準）",
+      "bed": "bgm_lazy_theme",
+      "jingle": "jingle_theme"
+    },
+    "a": {
+      "label": "A テンポ＋シンコペ",
+      "bed": "theme_a_bed",
+      "jingle": "jingle_a"
+    },
+    "b": {
+      "label": "B 決めフレーズ＋ブレイク",
+      "bed": "theme_b_bed",
+      "jingle": "jingle_b"
+    },
+    "c": {
+      "label": "C ボケとツッコミ",
+      "bed": "theme_c_bed",
+      "jingle": "jingle_c"
+    },
+    "dandy_a": {
+      "label": "D1 スモーキー・シャッフル（低い声向け）",
+      "bed": "dandy_a_bed",
+      "jingle": "jingle_dandy_a"
+    },
+    "dandy_b": {
+      "label": "D2 サンセット・ストロール（低い声向け）",
+      "bed": "dandy_b_bed",
+      "jingle": "jingle_dandy_b"
+    },
+    "motif_m1": {
+      "label": "M1「ティー・テン・ダー」（ソニックロゴ案・低い声向け）",
+      "bed": "motif_m1_bed",
+      "jingle": "jingle_motif_m1"
+    },
+    "motif_m2": {
+      "label": "M2「ポ・ポ・ポーン」（ソニックロゴ案・低い声向け）",
+      "bed": "motif_m2_bed",
+      "jingle": "jingle_motif_m2"
+    },
+    "motif_m3": {
+      "label": "M3「しみじみ・ひとやすみ」（ソニックロゴ案・低い声向け）",
+      "bed": "motif_m3_bed",
+      "jingle": "jingle_motif_m3"
+    }
+  },
+  "active_theme": "default",
+  "scenes": {
+    "mode": "scenes",
+    "note": "場面に合わせた選曲（編集可）。mode=scenes が標準。環境変数 TEATENDER_THEME を指定すると、このシーン選曲を使わず、その1テーマだけ（themes）で流す。bed（しゃべりの下に流す曲）は speech=safe の曲だけ。gap（すき間BGM）は AIが黙っている間だけ流れ、しゃべり始めで 0.3 秒で消える（speech=gap_only の曲もここで使う）。mood は上から順に、区切りの見出しとキュー（BGM・効果音）の言葉に keywords が含まれるかで決める。どれにも合わなければ default。",
+    "open": {
+      "jingle": "jingle_b",
+      "bed": "bgm_lazy_theme",
+      "hold_sec": 4.0,
+      "why": "番組の頭：決めフレーズのジングルB → テーマのメロディ（v6の下敷き＋メロディのステム）を、最初のひと言の前に4秒だけ聞かせる"
+    },
+    "closing": {
+      "gap": "bgm_lazy_theme_v1",
+      "gap_hold_sec": 4.0,
+      "jingle": "jingle_theme",
+      "why": "締め：しゃべり出す前に v1（リード入り・声の下には流せない）を4秒だけ → 最後のひと言のあとに、やわらかいテーマジングルで終わってフェードアウト"
+    },
+    "moods": [
+      {
+        "mood": "funny",
+        "label": "笑い・あるある",
+        "keywords": [
+          "あるある",
+          "笑い",
+          "おかしい",
+          "ツッコミ",
+          "気まずい",
+          "ズッコケ",
+          "間抜け",
+          "どうでもいい",
+          "クスッ"
+        ],
+        "jingles": [
+          "jingle_c",
+          "jingle_a"
+        ],
+        "gap": "theme_c_bed",
+        "gap_hold_sec": 3.0,
+        "bed": [
+          "bgm_lazy_theme",
+          "theme_b_bed"
+        ]
+      },
+      {
+        "mood": "key",
+        "label": "気づき・本題",
+        "keywords": [
+          "気づき",
+          "気づ",
+          "本題",
+          "ひらめ",
+          "発見",
+          "ポイント",
+          "まとめ",
+          "結論",
+          "実は"
+        ],
+        "jingles": [
+          "jingle_b",
+          "jingle_c"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "theme_b_bed",
+          "bgm_lazy_theme_v4"
+        ]
+      },
+      {
+        "mood": "upbeat",
+        "label": "明るい・テンポ",
+        "keywords": [
+          "明るい",
+          "前向き",
+          "軽快",
+          "テンポ",
+          "元気",
+          "楽しい",
+          "ポップ",
+          "ワクワク",
+          "朝"
+        ],
+        "jingles": [
+          "jingle_a",
+          "jingle_b"
+        ],
+        "gap": "bgm_lazy_theme_v5",
+        "gap_hold_sec": 2.5,
+        "bed": [
+          "theme_a_bed",
+          "bgm_bright"
+        ]
+      },
+      {
+        "mood": "nostalgic",
+        "label": "しみじみ・懐かしい",
+        "keywords": [
+          "しみじみ",
+          "懐かしい",
+          "放課後",
+          "思い出",
+          "昔",
+          "青春",
+          "ノスタルジ",
+          "あのころ"
+        ],
+        "jingles": [
+          "jingle_theme",
+          "jingle_b"
+        ],
+        "gap": "bgm_lazy_theme_v2",
+        "gap_hold_sec": 2.5,
+        "bed": [
+          "bgm_lazy_theme_v4",
+          "bgm_nostalgic"
+        ]
+      },
+      {
+        "mood": "calm",
+        "label": "落ち着き",
+        "keywords": [
+          "落ち着",
+          "穏やか",
+          "静か",
+          "考えごと",
+          "考え事",
+          "のんびり",
+          "ゆっくり",
+          "夜"
+        ],
+        "jingles": [
+          "jingle_theme",
+          "jingle_b"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "bgm_calm",
+          "bgm_nostalgic"
+        ]
+      },
+      {
+        "mood": "lazy",
+        "label": "ゆるい",
+        "keywords": [
+          "ゆるい",
+          "ゆる",
+          "脱力",
+          "だらだら",
+          "ダラダラ",
+          "まったり",
+          "ぐだぐだ",
+          "軽め"
+        ],
+        "jingles": [
+          "jingle_c",
+          "jingle_a",
+          "jingle_b"
+        ],
+        "gap": "bgm_lazy_theme_v3",
+        "gap_hold_sec": 3.0,
+        "bed": [
+          "bgm_lazy_theme",
+          "bgm_lazy_theme_v4"
+        ]
+      }
+    ],
+    "default": {
+      "label": "どれにも合わない",
+      "jingles": [
+        "jingle_a",
+        "jingle_b",
+        "jingle_c"
+      ],
+      "gap": null,
+      "gap_hold_sec": 0,
+      "bed": [
+        "bgm_lazy_theme"
+      ]
+    }
+  },
+  "scene_profiles": {
+    "dandy": {
+      "mode": "scenes",
+      "note": "低くて深い男性ラジオ声（Algieba）向けの選曲（編集可）。しゃべりの下はベース・キックのない dandy_a/dandy_b だけ（80〜300Hzを声にあける）。ジングルとすき間BGM（gap_only）は声のないすき間だけなので、従来の A/B/C・v1〜v5 も使い分ける。classic（scenes）に戻すには TEATENDER_SCENE_PROFILE=classic。",
+      "open": {
+        "jingle": "jingle_dandy_a",
+        "bed": "dandy_a_bed",
+        "hold_sec": 4.0,
+        "why": "番組の頭：ダンディー版ジングルD1 → テーマD1のメロディ（ベース・キックなしの下敷き＋メロディのステム）を、最初のひと言の前に4秒だけ聞かせる"
+      },
+      "closing": {
+        "gap": "bgm_lazy_theme_v1",
+        "gap_hold_sec": 4.0,
+        "jingle": "jingle_dandy_a",
+        "why": "締め：しゃべり出す前に v1（リード入り・声の下には流せない）を4秒だけ → 最後のひと言のあとに、ダンディー版ジングルD1で終わってフェードアウト"
+      },
+      "moods": [
+        {
+          "mood": "funny",
+          "label": "笑い・あるある",
+          "keywords": [
+            "あるある",
+            "笑い",
+            "おかしい",
+            "ツッコミ",
+            "気まずい",
+            "ズッコケ",
+            "間抜け",
+            "どうでもいい",
+            "クスッ"
+          ],
+          "jingles": [
+            "jingle_c",
+            "jingle_a"
+          ],
+          "gap": "theme_c_bed",
+          "gap_hold_sec": 3.0,
+          "bed": [
+            "dandy_b_bed",
+            "dandy_a_bed"
+          ]
+        },
+        {
+          "mood": "key",
+          "label": "気づき・本題",
+          "keywords": [
+            "気づき",
+            "気づ",
+            "本題",
+            "ひらめ",
+            "発見",
+            "ポイント",
+            "まとめ",
+            "結論",
+            "実は"
+          ],
+          "jingles": [
+            "jingle_dandy_b",
+            "jingle_b"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "dandy_a_bed",
+            "dandy_b_bed"
+          ]
+        },
+        {
+          "mood": "upbeat",
+          "label": "明るい・テンポ",
+          "keywords": [
+            "明るい",
+            "前向き",
+            "軽快",
+            "テンポ",
+            "元気",
+            "楽しい",
+            "ポップ",
+            "ワクワク",
+            "朝"
+          ],
+          "jingles": [
+            "jingle_dandy_b",
+            "jingle_a"
+          ],
+          "gap": "bgm_lazy_theme_v5",
+          "gap_hold_sec": 2.5,
+          "bed": [
+            "dandy_b_bed",
+            "dandy_a_bed"
+          ]
+        },
+        {
+          "mood": "nostalgic",
+          "label": "しみじみ・懐かしい",
+          "keywords": [
+            "しみじみ",
+            "懐かしい",
+            "放課後",
+            "思い出",
+            "昔",
+            "青春",
+            "ノスタルジ",
+            "あのころ"
+          ],
+          "jingles": [
+            "jingle_dandy_a",
+            "jingle_theme"
+          ],
+          "gap": "bgm_lazy_theme_v2",
+          "gap_hold_sec": 2.5,
+          "bed": [
+            "dandy_a_bed",
+            "dandy_b_bed"
+          ]
+        },
+        {
+          "mood": "calm",
+          "label": "落ち着き",
+          "keywords": [
+            "落ち着",
+            "穏やか",
+            "静か",
+            "考えごと",
+            "考え事",
+            "のんびり",
+            "ゆっくり",
+            "夜"
+          ],
+          "jingles": [
+            "jingle_theme",
+            "jingle_dandy_a"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "dandy_a_bed",
+            "dandy_b_bed"
+          ]
+        },
+        {
+          "mood": "lazy",
+          "label": "ゆるい",
+          "keywords": [
+            "ゆるい",
+            "ゆる",
+            "脱力",
+            "だらだら",
+            "ダラダラ",
+            "まったり",
+            "ぐだぐだ",
+            "軽め"
+          ],
+          "jingles": [
+            "jingle_dandy_a",
+            "jingle_c",
+            "jingle_b"
+          ],
+          "gap": "bgm_lazy_theme_v3",
+          "gap_hold_sec": 3.0,
+          "bed": [
+            "dandy_a_bed",
+            "dandy_b_bed"
+          ]
+        }
+      ],
+      "default": {
+        "label": "どれにも合わない",
+        "jingles": [
+          "jingle_dandy_a",
+          "jingle_dandy_b",
+          "jingle_a"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "dandy_a_bed"
+        ]
+      }
+    },
+    "motif_m1": {
+      "mode": "scenes",
+      "note": "ソニックロゴ案 M1「ティー・テン・ダー」 の選曲（編集可）。決めのモチーフ1つを、頭のジングル・場面転換（bright/funny/shimi）・テーマ（gap_only）・しゃべり用の下敷きに使い回す。しゃべりの下は motif_m1_bed だけ（低音なし＋280Hzハイパス）。標準にする場合は active_scene_profile を motif_m1 に。",
+      "open": {
+        "jingle": "jingle_motif_m1",
+        "bed": "motif_m1_bed",
+        "hold_sec": 4.0,
+        "why": "番組の頭：ソニックロゴ（M1「ティー・テン・ダー」）→ 同じモチーフのテーマのメロディを、最初のひと言の前に4秒だけ聞かせる"
+      },
+      "closing": {
+        "gap": "motif_m1_theme",
+        "gap_hold_sec": 4.0,
+        "jingle": "jingle_motif_m1",
+        "why": "締め：しゃべり出す前に フルのテーマを4秒だけ（gap_only）→ 最後のひと言のあとに、ソニックロゴで終わってフェードアウト"
+      },
+      "moods": [
+        {
+          "mood": "funny",
+          "label": "笑い・あるある",
+          "keywords": [
+            "あるある",
+            "笑い",
+            "おかしい",
+            "ツッコミ",
+            "気まずい",
+            "ズッコケ",
+            "間抜け",
+            "どうでもいい",
+            "クスッ"
+          ],
+          "jingles": [
+            "sting_motif_m1_funny"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        },
+        {
+          "mood": "key",
+          "label": "気づき・本題",
+          "keywords": [
+            "気づき",
+            "気づ",
+            "本題",
+            "ひらめ",
+            "発見",
+            "ポイント",
+            "まとめ",
+            "結論",
+            "実は"
+          ],
+          "jingles": [
+            "sting_motif_m1_bright",
+            "jingle_motif_m1"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        },
+        {
+          "mood": "upbeat",
+          "label": "明るい・テンポ",
+          "keywords": [
+            "明るい",
+            "前向き",
+            "軽快",
+            "テンポ",
+            "元気",
+            "楽しい",
+            "ポップ",
+            "ワクワク",
+            "朝"
+          ],
+          "jingles": [
+            "sting_motif_m1_bright"
+          ],
+          "gap": "motif_m1_theme",
+          "gap_hold_sec": 2.5,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        },
+        {
+          "mood": "nostalgic",
+          "label": "しみじみ・懐かしい",
+          "keywords": [
+            "しみじみ",
+            "懐かしい",
+            "放課後",
+            "思い出",
+            "昔",
+            "青春",
+            "ノスタルジ",
+            "あのころ"
+          ],
+          "jingles": [
+            "sting_motif_m1_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        },
+        {
+          "mood": "calm",
+          "label": "落ち着き",
+          "keywords": [
+            "落ち着",
+            "穏やか",
+            "静か",
+            "考えごと",
+            "考え事",
+            "のんびり",
+            "ゆっくり",
+            "夜"
+          ],
+          "jingles": [
+            "sting_motif_m1_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        },
+        {
+          "mood": "lazy",
+          "label": "ゆるい",
+          "keywords": [
+            "ゆるい",
+            "ゆる",
+            "脱力",
+            "だらだら",
+            "ダラダラ",
+            "まったり",
+            "ぐだぐだ",
+            "軽め"
+          ],
+          "jingles": [
+            "sting_motif_m1_shimi",
+            "sting_motif_m1_funny"
+          ],
+          "gap": "motif_m1_theme",
+          "gap_hold_sec": 3.0,
+          "bed": [
+            "motif_m1_bed"
+          ]
+        }
+      ],
+      "default": {
+        "label": "どれにも合わない",
+        "jingles": [
+          "sting_motif_m1_bright",
+          "sting_motif_m1_shimi"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "motif_m1_bed"
+        ]
+      }
+    },
+    "motif_m2": {
+      "mode": "scenes",
+      "note": "ソニックロゴ案 M2「ポ・ポ・ポーン」 の選曲（編集可）。決めのモチーフ1つを、頭のジングル・場面転換（bright/funny/shimi）・テーマ（gap_only）・しゃべり用の下敷きに使い回す。しゃべりの下は motif_m2_bed だけ（低音なし＋280Hzハイパス）。標準にする場合は active_scene_profile を motif_m2 に。",
+      "open": {
+        "jingle": "jingle_motif_m2",
+        "bed": "motif_m2_bed",
+        "hold_sec": 4.0,
+        "why": "番組の頭：ソニックロゴ（M2「ポ・ポ・ポーン」）→ 同じモチーフのテーマのメロディを、最初のひと言の前に4秒だけ聞かせる"
+      },
+      "closing": {
+        "gap": "motif_m2_theme",
+        "gap_hold_sec": 4.0,
+        "jingle": "jingle_motif_m2",
+        "why": "締め：しゃべり出す前に フルのテーマを4秒だけ（gap_only）→ 最後のひと言のあとに、ソニックロゴで終わってフェードアウト"
+      },
+      "moods": [
+        {
+          "mood": "funny",
+          "label": "笑い・あるある",
+          "keywords": [
+            "あるある",
+            "笑い",
+            "おかしい",
+            "ツッコミ",
+            "気まずい",
+            "ズッコケ",
+            "間抜け",
+            "どうでもいい",
+            "クスッ"
+          ],
+          "jingles": [
+            "sting_motif_m2_funny"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        },
+        {
+          "mood": "key",
+          "label": "気づき・本題",
+          "keywords": [
+            "気づき",
+            "気づ",
+            "本題",
+            "ひらめ",
+            "発見",
+            "ポイント",
+            "まとめ",
+            "結論",
+            "実は"
+          ],
+          "jingles": [
+            "sting_motif_m2_bright",
+            "jingle_motif_m2"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        },
+        {
+          "mood": "upbeat",
+          "label": "明るい・テンポ",
+          "keywords": [
+            "明るい",
+            "前向き",
+            "軽快",
+            "テンポ",
+            "元気",
+            "楽しい",
+            "ポップ",
+            "ワクワク",
+            "朝"
+          ],
+          "jingles": [
+            "sting_motif_m2_bright"
+          ],
+          "gap": "motif_m2_theme",
+          "gap_hold_sec": 2.5,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        },
+        {
+          "mood": "nostalgic",
+          "label": "しみじみ・懐かしい",
+          "keywords": [
+            "しみじみ",
+            "懐かしい",
+            "放課後",
+            "思い出",
+            "昔",
+            "青春",
+            "ノスタルジ",
+            "あのころ"
+          ],
+          "jingles": [
+            "sting_motif_m2_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        },
+        {
+          "mood": "calm",
+          "label": "落ち着き",
+          "keywords": [
+            "落ち着",
+            "穏やか",
+            "静か",
+            "考えごと",
+            "考え事",
+            "のんびり",
+            "ゆっくり",
+            "夜"
+          ],
+          "jingles": [
+            "sting_motif_m2_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        },
+        {
+          "mood": "lazy",
+          "label": "ゆるい",
+          "keywords": [
+            "ゆるい",
+            "ゆる",
+            "脱力",
+            "だらだら",
+            "ダラダラ",
+            "まったり",
+            "ぐだぐだ",
+            "軽め"
+          ],
+          "jingles": [
+            "sting_motif_m2_shimi",
+            "sting_motif_m2_funny"
+          ],
+          "gap": "motif_m2_theme",
+          "gap_hold_sec": 3.0,
+          "bed": [
+            "motif_m2_bed"
+          ]
+        }
+      ],
+      "default": {
+        "label": "どれにも合わない",
+        "jingles": [
+          "sting_motif_m2_bright",
+          "sting_motif_m2_shimi"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "motif_m2_bed"
+        ]
+      }
+    },
+    "motif_m3": {
+      "mode": "scenes",
+      "note": "ソニックロゴ案 M3「しみじみ・ひとやすみ」 の選曲（編集可）。決めのモチーフ1つを、頭のジングル・場面転換（bright/funny/shimi）・テーマ（gap_only）・しゃべり用の下敷きに使い回す。しゃべりの下は motif_m3_bed だけ（低音なし＋280Hzハイパス）。標準にする場合は active_scene_profile を motif_m3 に。",
+      "open": {
+        "jingle": "jingle_motif_m3",
+        "bed": "motif_m3_bed",
+        "hold_sec": 4.0,
+        "why": "番組の頭：ソニックロゴ（M3「しみじみ・ひとやすみ」）→ 同じモチーフのテーマのメロディを、最初のひと言の前に4秒だけ聞かせる"
+      },
+      "closing": {
+        "gap": "motif_m3_theme",
+        "gap_hold_sec": 4.0,
+        "jingle": "jingle_motif_m3",
+        "why": "締め：しゃべり出す前に フルのテーマを4秒だけ（gap_only）→ 最後のひと言のあとに、ソニックロゴで終わってフェードアウト"
+      },
+      "moods": [
+        {
+          "mood": "funny",
+          "label": "笑い・あるある",
+          "keywords": [
+            "あるある",
+            "笑い",
+            "おかしい",
+            "ツッコミ",
+            "気まずい",
+            "ズッコケ",
+            "間抜け",
+            "どうでもいい",
+            "クスッ"
+          ],
+          "jingles": [
+            "sting_motif_m3_funny"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        },
+        {
+          "mood": "key",
+          "label": "気づき・本題",
+          "keywords": [
+            "気づき",
+            "気づ",
+            "本題",
+            "ひらめ",
+            "発見",
+            "ポイント",
+            "まとめ",
+            "結論",
+            "実は"
+          ],
+          "jingles": [
+            "sting_motif_m3_bright",
+            "jingle_motif_m3"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        },
+        {
+          "mood": "upbeat",
+          "label": "明るい・テンポ",
+          "keywords": [
+            "明るい",
+            "前向き",
+            "軽快",
+            "テンポ",
+            "元気",
+            "楽しい",
+            "ポップ",
+            "ワクワク",
+            "朝"
+          ],
+          "jingles": [
+            "sting_motif_m3_bright"
+          ],
+          "gap": "motif_m3_theme",
+          "gap_hold_sec": 2.5,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        },
+        {
+          "mood": "nostalgic",
+          "label": "しみじみ・懐かしい",
+          "keywords": [
+            "しみじみ",
+            "懐かしい",
+            "放課後",
+            "思い出",
+            "昔",
+            "青春",
+            "ノスタルジ",
+            "あのころ"
+          ],
+          "jingles": [
+            "sting_motif_m3_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        },
+        {
+          "mood": "calm",
+          "label": "落ち着き",
+          "keywords": [
+            "落ち着",
+            "穏やか",
+            "静か",
+            "考えごと",
+            "考え事",
+            "のんびり",
+            "ゆっくり",
+            "夜"
+          ],
+          "jingles": [
+            "sting_motif_m3_shimi"
+          ],
+          "gap": null,
+          "gap_hold_sec": 0,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        },
+        {
+          "mood": "lazy",
+          "label": "ゆるい",
+          "keywords": [
+            "ゆるい",
+            "ゆる",
+            "脱力",
+            "だらだら",
+            "ダラダラ",
+            "まったり",
+            "ぐだぐだ",
+            "軽め"
+          ],
+          "jingles": [
+            "sting_motif_m3_shimi",
+            "sting_motif_m3_funny"
+          ],
+          "gap": "motif_m3_theme",
+          "gap_hold_sec": 3.0,
+          "bed": [
+            "motif_m3_bed"
+          ]
+        }
+      ],
+      "default": {
+        "label": "どれにも合わない",
+        "jingles": [
+          "sting_motif_m3_bright",
+          "sting_motif_m3_shimi"
+        ],
+        "gap": null,
+        "gap_hold_sec": 0,
+        "bed": [
+          "motif_m3_bed"
+        ]
+      }
+    }
+  },
+  "active_scene_profile": "dandy"
+}

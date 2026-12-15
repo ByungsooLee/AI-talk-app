@@ -1,0 +1,59 @@
+{
+  "_note": "タグ付き効果音ライブラリ。自作／プレースホルダー音のみ。商用曲は含めない。matcher は tags / keywords / mood で照合する。",
+  "entries": [
+    {
+      "id": "thud",
+      "file": "sfx/thud.wav",
+      "tags": ["impact", "fall", "stumble", "heavy"],
+      "keywords": ["踏み外", "落下", "ドスン", "転", "階段", "thud"],
+      "mood": ["surprise", "comic", "tense"],
+      "duration_sec": 0.6,
+      "intensity_default": 0.8
+    },
+    {
+      "id": "beep3",
+      "file": "sfx/beep3.wav",
+      "tags": ["alarm", "snooze", "clock", "beep"],
+      "keywords": ["ピピピ", "スヌーズ", "目覚まし", "アラーム", "時計"],
+      "mood": ["morning", "comic", "urgent"],
+      "duration_sec": 1.0,
+      "intensity_default": 0.7
+    },
+    {
+      "id": "click",
+      "file": "sfx/click.wav",
+      "tags": ["click", "switch", "fridge", "door"],
+      "keywords": ["カチャ", "開", "閉", "冷蔵庫", "スイッチ", "ドア"],
+      "mood": ["neutral", "domestic"],
+      "duration_sec": 0.3,
+      "intensity_default": 0.5
+    },
+    {
+      "id": "hum",
+      "file": "sfx/hum.wav",
+      "tags": ["hum", "drone", "fridge", "machine"],
+      "keywords": ["ブーン", "唸", "冷蔵庫", "モーター", "機械"],
+      "mood": ["domestic", "calm", "night"],
+      "duration_sec": 1.5,
+      "intensity_default": 0.4
+    },
+    {
+      "id": "ding",
+      "file": "sfx/ding.wav",
+      "tags": ["ding", "bell", "notify", "arrive"],
+      "keywords": ["ピンポーン", "ベル", "到着", "チャイム", "お知らせ"],
+      "mood": ["bright", "comic", "sunny"],
+      "duration_sec": 0.8,
+      "intensity_default": 0.6
+    },
+    {
+      "id": "blip",
+      "file": "sfx/blip.wav",
+      "tags": ["blip", "ui", "soft", "ack"],
+      "keywords": ["ピッ", "確認", "はい", "了解", "ack"],
+      "mood": ["neutral", "soft"],
+      "duration_sec": 0.25,
+      "intensity_default": 0.4
+    }
+  ]
+}

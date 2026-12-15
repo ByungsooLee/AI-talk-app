@@ -1,0 +1,557 @@
+#!/usr/bin/env python3
+"""teatender v1 — ブラウザで動く AI ラジオ（モック既定・標準ライブラリ）。
+
+起動: python3 app.py
+ → http://127.0.0.1:8765
+"""
+import argparse
+import json
+import mimetypes
+import re
+import sys
+import threading
+import uuid
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import radio
+from narrator import LocalFileBackend, NarratorSession
+from narrator.sfx_catalog import CatalogBackend, CatalogError, SfxCatalog
+from narrator.script import load_script
+from notion_import import Syncer
+import llm_provider
+import voice
+from urllib.parse import parse_qs
+from narrator.json_script import APPROVED, list_json_scripts, load_json_script, script_status
+import os
+from pipeline import LiveLLM, MockLLM, PipelineSession
+from speech import BrowserSTTHint, BrowserTTSHint
+
+MAX_SESSIONS = 50
+MAX_BODY = 16 * 1024
+MAX_FIELD = 200
+ROOT = Path(__file__).resolve().parent
+SCRIPTS_DIR = ROOT / "scripts"
+# Notion 台本DB から書き出した JSON 台本の置き場。既定は同梱の scripts_json/（環境変数 TEATENDER_SCRIPTS_DIR で変更可）
+JSON_SCRIPTS_DIR = Path(os.environ.get("TEATENDER_SCRIPTS_DIR") or (ROOT / "scripts_json"))
+# 確認用：1 にすると 使用OK 以外の台本も「未承認」と明記して出す（既定は使用OKだけ）
+SHOW_UNAPPROVED = os.environ.get("TEATENDER_SHOW_UNAPPROVED") == "1"
+# 区切りごとの時間ログ（セッションごとに JSON と CSV）
+LOG_DIR = Path(os.environ.get("TEATENDER_LOG_DIR", str(ROOT / "logs" / "sessions")))
+LOG_RE = re.compile(r"^/api/sessions/([0-9a-f]{32})/log\.(json|csv)$")
+ASSETS_DIR = ROOT / "assets"
+STATIC_DIR = ROOT / "static"
+# ---- 試す用の切り替え（画面の「設定」から選ぶ。未決定のものは全部ここ） ----
+SCENE_PROFILES = ("dandy", "classic", "motif_m1", "motif_m2", "motif_m3")
+DEFAULT_SCENE_PROFILE = "dandy"
+OPENING_STYLES = ("A", "B", "C")          # A 夜 / B 朝 / C 話から入る
+DEFAULT_OPENING_STYLE = "A"
+FRAMING_LINE = "基本は私が話します。気が向いたら、いつでも話しかけてください。"
+SHOW_NAME = "teatender"
+SCENE_PROFILE_LABELS = {"dandy": "dandy（標準・低い声向け）", "classic": "classic（従来の選曲）",
+                        "motif_m1": "M1「ティー・テン・ダー」カズー＋ギター", "motif_m2": "M2「ポ・ポ・ポーン」口笛",
+                        "motif_m3": "M3「しみじみ・ひとやすみ」エレピ"}
+
+
+def intro_for(style, say_name):
+    """オープニングの型と名乗りから、台本の最初の行の前（before）と後（after）に言う決まった一言を返す。台本は変えない。"""
+    name = [f"{SHOW_NAME} です。"] if say_name else []
+    if style == "B":
+        return ["おはようございます。"] + name + ["朝の支度をしながら、気軽に聞いてください。", FRAMING_LINE], []
+    if style == "C":
+        return [], name + [FRAMING_LINE]
+    return ["こんばんは。"] + name + ["夜の時間に、少しだけお付き合いください。", FRAMING_LINE], []
+
+
+def truthy(v, default=False):
+    if v is None:
+        return default
+    if isinstance(v, bool):
+        return v
+    return str(v).strip().lower() in ("1", "true", "on", "yes")
+
+
+ASSET_RE = re.compile(r"^/assets/(sfx|bgm)/([\w.-]+\.wav)$")
+STATIC_RE = re.compile(r"^/static/([\w./-]+)$")
+
+# 10分番組のライブ費用の目安（推定）。pipeline 想定で多めの呼び出し。
+# 入力〜出力トークンの粗い仮定 × USD単価 × 円換算（150円/USD）。ラベルは必ず「推定」。
+USD_JPY = 150
+# pipeline 想定の粗いトークン量（履歴肥大・複数ロール）。実際は呼び出し上限とモデルで大きく変わる。
+EST_TOK_IN_10MIN = 250_000
+EST_TOK_OUT_10MIN = 50_000
+
+
+def estimate_jpy_per_10min():
+    usd = (EST_TOK_IN_10MIN * radio.PRICE_INPUT_PER_M + EST_TOK_OUT_10MIN * radio.PRICE_OUTPUT_PER_M) / 1e6
+    return int(round(usd * USD_JPY))
+
+
+class AppState:
+    def __init__(self, live=None, llm=None, gemini_model=None):
+        self.live = live
+        # 返事を作る AI の既定。mock が既定（xAI は既定にしない）。セッションごとに画面から選べる
+        self.llm = llm if llm in llm_provider.PROVIDERS else "mock"
+        self.gemini_model = gemini_model
+        self.llm_http = None            # テスト用：Gemini の HTTP を差し替える
+        self._syncer = None
+        try:        # アプリ内で鳴らす音のカタログ（static/sfx/catalog.json）。不正なら音なしで続ける（起動は止めない）
+            self.sfx_catalog = SfxCatalog.load()
+            self.sfx_error = None
+        except (CatalogError, OSError, ValueError) as e:
+            self.sfx_catalog, self.sfx_error = None, str(e)[:200]
+        self._catalogs = {}
+        self.sessions = {}
+        self.lock = threading.Lock()
+
+    def catalog_for(self, profile):
+        """選曲プロファイルごとのカタログ（起動時に一度読み込んで使い回す）。読めなければ既定のカタログ。"""
+        if profile not in SCENE_PROFILES:
+            raise ValueError("BGMの選曲プロファイルが不正です")
+        if profile not in self._catalogs:
+            try:
+                self._catalogs[profile] = SfxCatalog.load(scene_profile=profile)
+            except (CatalogError, OSError, ValueError):
+                self._catalogs[profile] = self.sfx_catalog
+        return self._catalogs[profile]
+
+    def status(self):
+        lv = self.live
+        return {
+            "mode": "live" if lv else "mock",
+            "model": radio.MODEL,
+            "live_remaining": lv.remaining if lv else None,
+            "live_max_calls": lv.max_calls if lv else None,
+            "patterns": list(radio.PATTERNS),
+            "autoplay_music": False,
+            "cost_estimate_jpy_per_10min": estimate_jpy_per_10min(),
+            "cost_estimate_note": "推定。モデル・呼び出し回数・為替で変動します。",
+            "speech": {"stt": BrowserSTTHint().to_dict(), "tts": BrowserTTSHint().to_dict()},
+            "llm": self.llm_status(),
+            "settings": self.settings_info(),
+            "voices": voice.status(),
+            "sfx": {"enabled": self.sfx_catalog is not None, "count": len(self.sfx_catalog.entries) if self.sfx_catalog else 0,
+                    "error": self.sfx_error, "scene_profile": (self.sfx_catalog.scene_profile if self.sfx_catalog and self.sfx_catalog.scene_mode else None), "music_mode": ("scenes" if self.sfx_catalog and self.sfx_catalog.scene_mode else f"theme:{self.sfx_catalog.active_theme}" if self.sfx_catalog else None), "catalog_url": "/static/sfx/catalog.json", "viewer_url": "/static/sfx/catalog.html"},
+        }
+
+    def llm_status(self):
+        gm = llm_provider.GeminiClient(model=self.gemini_model)
+        opts = [{"value": "mock", "label": llm_provider.PROVIDER_LABELS["mock"], "available": True,
+                 "cost": llm_provider.COST_NOTES["mock"]},
+                {"value": "gemini", "label": llm_provider.PROVIDER_LABELS["gemini"], "available": True,
+                 "cost": llm_provider.COST_NOTES["gemini"], "key_present": gm.key_present, "model": gm.model,
+                 "note": "無料枠の入力は Google の製品改善に使われます。個人情報は話さないでください。"
+                         + ("" if gm.key_present else "（キー未設定：台本のみで動きます）")},
+                {"value": "xai", "label": llm_provider.PROVIDER_LABELS["xai"], "available": self.live is not None,
+                 "cost": f"推定 約{estimate_jpy_per_10min()}円/10分",
+                 "note": "有料。--live で起動したときだけ選べます。"}]
+        return {"default": self.llm, "options": opts,
+                "max_calls": llm_provider.Reactor("mock").max_calls, "timeout_sec": gm.timeout}
+
+    def _start_narrator(self, body):
+        name = Path(str(body.get("script") or "sample_narrator.md")).name
+        show_unapproved = truthy(body.get("show_unapproved"), SHOW_UNAPPROVED)
+        profile = str(body.get("scene_profile") or DEFAULT_SCENE_PROFILE)
+        style = str(body.get("opening_style") or DEFAULT_OPENING_STYLE).upper()
+        if style not in OPENING_STYLES:
+            raise ValueError("オープニングの型が不正です")
+        say_name = truthy(body.get("say_name"), True)
+        reply_style = str(body.get("reply_style") or "conversation")
+        if reply_style not in llm_provider.REPLY_STYLES:
+            raise ValueError("返事の型が不正です")
+        if re.fullmatch(r"[\w.-]+\.json", name) and (JSON_SCRIPTS_DIR / name).is_file():
+            if not show_unapproved and script_status(JSON_SCRIPTS_DIR, name) != APPROVED:
+                raise ValueError("この台本はまだ「使用OK」になっていません")
+            script = load_json_script(JSON_SCRIPTS_DIR / name)
+        else:
+            path = SCRIPTS_DIR / name
+            if not re.fullmatch(r"[\w.-]+\.md", name) or not path.is_file():
+                raise ValueError("台本が見つかりません")
+            script = load_script(path)
+        cat = self.catalog_for(profile) if self.sfx_catalog else None
+        before, after = intro_for(style, say_name)
+        sess = NarratorSession(script, backend=CatalogBackend(cat) if cat else LocalFileBackend(), sfx_catalog=cat,
+                               theme_jingle=bool(cat and cat.theme_jingle), intro_lines=before, intro_after_first=after)
+        choice = str(body.get("llm") or self.llm)
+        if choice not in llm_provider.PROVIDERS:
+            raise ValueError("llm が不正です")
+        sess.reactor = llm_provider.make_reactor(choice, live=self.live, http=self.llm_http, model=self.gemini_model, style=reply_style)
+        sess.settings = {"scene_profile": profile if cat is None or cat.scene_profile == profile else cat.scene_profile,
+                         "opening_style": style, "say_name": say_name, "reply_style": reply_style,
+                         "show_unapproved": show_unapproved, "llm": choice}
+        sid = uuid.uuid4().hex
+        sess.session_id = sid
+        with self.lock:
+            if len(self.sessions) >= MAX_SESSIONS:
+                self.sessions.pop(next(iter(self.sessions)))
+            self.sessions[sid] = sess
+            res = sess.opening()
+        self.write_log(sess)
+        res.update(session_id=sid, mode="mock", topic=sess.script.title, pattern="narrator", engine="narrator",
+                   log_urls=self.log_urls(sid), ai=sess.reactor.status("idle" if choice == "mock" else "ok"),
+                   llm=choice, settings=sess.settings,
+                   inputs={"weather": None, "news": None, "film": None}, autoplay_music=False)
+        return res
+
+    # ---- Notion 台本DB から「使用OK」を取り込む（読み取り専用。トークンは環境変数だけ） ----
+    @property
+    def syncer(self):
+        if self._syncer is None or str(self._syncer.directory) != str(JSON_SCRIPTS_DIR):
+            self._syncer = Syncer(JSON_SCRIPTS_DIR)
+        return self._syncer
+
+    def notion_sync(self, body):
+        res = self.syncer.run()
+        return {"notion": res}
+
+    def notion_status(self):
+        return {"notion": self.syncer.status()}
+
+    @staticmethod
+    def log_urls(sid):
+        return {"json": f"/api/sessions/{sid}/log.json", "csv": f"/api/sessions/{sid}/log.csv"}
+
+    def write_log(self, sess):
+        """区切りごとの時間ログを logs/sessions/<id>.json と .csv に書く（毎回上書き）。"""
+        if not sess.session_id:
+            return
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        (LOG_DIR / f"{sess.session_id}.json").write_text(
+            json.dumps(sess.timing_log(), ensure_ascii=False, indent=2), encoding="utf-8")
+        (LOG_DIR / f"{sess.session_id}.csv").write_text(sess.timing_csv(), encoding="utf-8")
+
+    def session_log(self, sid, fmt):
+        sess = self.sessions.get(sid)
+        if isinstance(sess, NarratorSession):
+            return sess.timing_log() if fmt == "json" else sess.timing_csv()
+        p = LOG_DIR / f"{sid}.{fmt}"
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8")
+            return json.loads(txt) if fmt == "json" else txt
+        raise LookupError("ログが見つかりません")
+
+    def next(self, body):
+        sess = self._get(body)
+        if not isinstance(sess, NarratorSession):
+            raise ValueError("語りモードのセッションではありません")
+        with self.lock:
+            res = sess.step()
+            self.write_log(sess)
+            res["prefetch"] = sess.next_speech_texts()
+        res.update(mode="mock", autoplay_music=False)
+        return res
+
+    def interrupt(self, body):
+        sess = self._get(body)
+        if not isinstance(sess, NarratorSession):
+            raise ValueError("語りモードのセッションではありません")
+        text = str(body.get("text") or "")[:MAX_FIELD]
+        cut = body.get("cut_line")
+        cut = cut if isinstance(cut, int) and not isinstance(cut, bool) else None
+        with self.lock:
+            res = sess.interrupt(text, hold=truthy(body.get("hold")), cut_line=cut)
+            self.write_log(sess)
+        res.update(mode="mock", sent=text, autoplay_music=False)
+        return res
+
+    def resume(self, body):
+        """会話（hold）を終えて台本へ戻る：戻りの一言（mid_return_line / return_line）だけを返す。"""
+        sess = self._get(body)
+        if not isinstance(sess, NarratorSession):
+            raise ValueError("語りモードのセッションではありません")
+        with self.lock:
+            res = sess.resume()
+            self.write_log(sess)
+        res.update(mode="mock", autoplay_music=False)
+        return res
+
+    def settings_info(self):
+        return {"scene_profiles": [{"value": p, "label": SCENE_PROFILE_LABELS.get(p, p)} for p in SCENE_PROFILES],
+                "default_scene_profile": DEFAULT_SCENE_PROFILE,
+                "opening_styles": [{"value": "A", "label": "A 夜（こんばんは）"}, {"value": "B", "label": "B 朝（おはようございます）"},
+                                   {"value": "C", "label": "C 話から入る（あいさつなし）"}],
+                "default_opening_style": DEFAULT_OPENING_STYLE, "default_say_name": True,
+                "reply_styles": [{"value": "conversation", "label": "会話（短い質問も可・台本の内容で答える）"},
+                                 {"value": "strict", "label": "厳しめ（言い換えだけ・質問なし）"}],
+                "default_reply_style": "conversation", "default_show_unapproved": True}
+
+    def sound_ack(self, body):
+        """ブラウザが、音を実際に鳴らしたか（ミュート・オフなら False）を知らせる。区切りログの played に反映する。"""
+        sess = self._get(body)
+        if not isinstance(sess, NarratorSession):
+            raise ValueError("語りモードのセッションではありません")
+        try:
+            n = int(body.get("n"))
+        except (TypeError, ValueError):
+            raise ValueError("n が不正です")
+        with self.lock:
+            ok = sess.ack_sound(n, bool(body.get("played")))
+            if ok:
+                self.write_log(sess)
+        return {"ok": ok}
+
+    def start(self, body):
+        if body.get("engine") == "narrator":
+            return self._start_narrator(body)
+
+        def field(k):
+            v = (body.get(k) or "").strip()
+            return v[:MAX_FIELD] or None
+        topic, film = field("topic"), field("film")
+        topic = topic or film
+        if not topic:
+            raise ValueError("トピックか作品名を入力してください")
+        pattern = body.get("pattern") or "share"
+        if pattern not in radio.PATTERNS:
+            raise ValueError("pattern が不正です")
+        try:
+            chars = int(body.get("opening_chars") or 900)
+        except (TypeError, ValueError):
+            chars = 900
+        chars = max(200, min(chars, radio.TARGET_OPENING_CHARS))
+        live = self.live if (self.live and self.live.remaining > 0) else None
+        if body.get("engine") == "pipeline":
+            llm = LiveLLM(live, enabled=True) if live else MockLLM()
+            sess = PipelineSession(topic, film, field("weather"), field("news"), pattern, llm,
+                                   use_memory=bool(body.get("use_memory", True)), opening_chars=min(chars, 1200))
+        else:
+            sess = radio.Session(topic, film, field("weather"), field("news"), pattern, live, chars)
+        sid = uuid.uuid4().hex
+        with self.lock:
+            if len(self.sessions) >= MAX_SESSIONS:
+                self.sessions.pop(next(iter(self.sessions)))
+            self.sessions[sid] = sess
+            res = sess.opening()
+        res.update(session_id=sid, mode=sess.mode, topic=topic, pattern=pattern,
+                   engine="pipeline" if isinstance(sess, PipelineSession) else "single",
+                   inputs={"weather": sess.weather, "news": sess.news, "film": sess.film},
+                   autoplay_music=False)
+        return res
+
+    def _get(self, body):
+        sess = self.sessions.get(body.get("session_id") or "")
+        if not sess:
+            raise LookupError("セッションが見つかりません。新しいセッションを始めてください")
+        return sess
+
+    def reply(self, body):
+        sess = self._get(body)
+        text = str(body.get("text") or "")[:MAX_FIELD]
+        speaker = str(body.get("speaker") or "").strip()[:20]
+        raw = f"{speaker}: {text}" if speaker and text.strip() else text
+        with self.lock:
+            res = sess.reply(raw)
+        res.update(mode=sess.mode, sent=raw, autoplay_music=False)
+        return res
+
+    def end(self, body):
+        sess = self._get(body)
+        with self.lock:
+            res = sess.end()
+            if isinstance(sess, NarratorSession):
+                self.write_log(sess)
+        res.update(mode=sess.mode, autoplay_music=False)
+        return res
+
+
+PASS_PAGE = """<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>teatender</title><body style="font-family:sans-serif;max-width:420px;margin:15vh auto;padding:0 16px">
+<h2>teatender（テスト用）</h2><p>合言葉を入れてください。</p>
+<form method="get"><input name="pass" autofocus style="font-size:18px;padding:6px;width:70%%"> <button style="font-size:18px">入る</button></form>
+<p style="color:#a33">%s</p></body></html>"""
+
+
+def passcode_token(code):
+    import hashlib
+    return hashlib.sha256(("teatender|" + code).encode("utf-8")).hexdigest()[:32]
+
+
+def make_handler(state, passcode=None):
+    passcode = passcode if passcode is not None else (os.environ.get("TEATENDER_PASSCODE") or "")
+    token = passcode_token(passcode) if passcode else ""
+
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "teatender/1.0"
+
+        def _authed(self):
+            """合言葉（TEATENDER_PASSCODE）が設定されているときだけ確認する。公開URL（トンネル）で使う。"""
+            if not passcode:
+                return True
+            for part in (self.headers.get("Cookie") or "").split(";"):
+                k, _, v = part.strip().partition("=")
+                if k == "tt_pass" and v == token:
+                    return True
+            q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            if (q.get("pass") or [""])[0].strip() == passcode:
+                self.send_response(302)
+                self.send_header("Set-Cookie", f"tt_pass={token}; Path=/; Max-Age=1209600; HttpOnly; SameSite=Lax")
+                self.send_header("Location", self.path.split("?", 1)[0] or "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return None
+            if self.path.startswith("/api/") and self.command == "POST":
+                self._send(401, {"error": "合言葉が必要です"})
+            else:
+                bad = "合言葉が違います。" if q.get("pass") else ""
+                self._send(401, (PASS_PAGE % bad).encode("utf-8"), "text/html; charset=utf-8")
+            return False
+
+        def log_message(self, fmt, *args):
+            sys.stderr.write("[http] " + (fmt % args) + "\n")
+
+        def _send(self, code, payload, ctype="application/json; charset=utf-8"):
+            data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _send_file(self, path: Path):
+            if not path.is_file():
+                return self._send(404, {"error": "not found"})
+            ctype = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+            if path.suffix == ".js":
+                ctype = "application/javascript; charset=utf-8"
+            elif path.suffix == ".css":
+                ctype = "text/css; charset=utf-8"
+            elif path.suffix == ".html":
+                ctype = "text/html; charset=utf-8"
+            self._send(200, path.read_bytes(), ctype)
+
+        def do_GET(self):
+            if not self._authed():
+                return
+            path = self.path.split("?", 1)[0]
+            if path == "/":
+                return self._send_file(STATIC_DIR / "index.html")
+            if path in ("/play", "/play/"):
+                return self._send_file(STATIC_DIR / "play.html")
+            if path == "/api/tts":
+                q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                try:
+                    data, ctype = voice.synth((q.get("voice") or [""])[0], (q.get("text") or [""])[0])
+                except voice.VoiceUnavailable as e:
+                    return self._send(404 if e.reason == "not_cached" else 503, {"error": e.reason})
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "private, max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            if path == "/api/status":
+                return self._send(200, state.status())
+            if path == "/api/notion/status":
+                return self._send(200, state.notion_status())
+            if path == "/api/scripts":
+                q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+                show_all = truthy((q.get("all") or [None])[0], SHOW_UNAPPROVED)
+                json_items = [{"value": n, "title": t if st == APPROVED else f"【未承認・{'確認待ち' if st == '使用OK以外' else st}】{t}",
+                               "status": st, "sample": False}
+                              for n, t, st in list_json_scripts(JSON_SCRIPTS_DIR, include_unapproved=show_all)]
+                md = sorted(p.name for p in SCRIPTS_DIR.glob("*.md"))
+                return self._send(200, {"scripts": md + [i["value"] for i in json_items],
+                                        "items": json_items + [{"value": n, "title": f"【サンプル】{n}", "status": "サンプル",
+                                                                "sample": True} for n in md],
+                                        "approved_count": sum(1 for i in json_items if i["status"] == APPROVED)})
+            m = LOG_RE.match(path)
+            if m:
+                try:
+                    out = state.session_log(m.group(1), m.group(2))
+                except LookupError as e:
+                    return self._send(404, {"error": str(e)})
+                if m.group(2) == "json":
+                    return self._send(200, out)
+                data = ("\ufeff" + out).encode("utf-8")      # Excel でも文字化けしないよう BOM 付き
+                self.send_response(200)
+                self.send_header("Content-Type", "text/csv; charset=utf-8")
+                self.send_header("Content-Disposition", f'attachment; filename="teatender-{m.group(1)[:8]}.csv"')
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+                return
+            m = ASSET_RE.match(path)
+            if m:
+                kind, name = m.groups()
+                f = ASSETS_DIR / kind / name
+                if f.is_file():
+                    return self._send(200, f.read_bytes(), "audio/wav")
+                return self._send(404, {"error": "not found"})
+            m = STATIC_RE.match(path)
+            if m:
+                rel = Path(m.group(1))
+                if ".." in rel.parts:
+                    return self._send(404, {"error": "not found"})
+                return self._send_file(STATIC_DIR / rel)
+            return self._send(404, {"error": "not found"})
+
+        def do_POST(self):
+            if not self._authed():
+                return
+            routes = {"/api/start": state.start, "/api/reply": state.reply, "/api/end": state.end,
+                      "/api/next": state.next, "/api/interrupt": state.interrupt, "/api/notion/sync": state.notion_sync,
+                      "/api/sound_ack": state.sound_ack, "/api/resume": state.resume}
+            fn = routes.get(self.path)
+            if not fn:
+                return self._send(404, {"error": "not found"})
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n > MAX_BODY:
+                    return self._send(413, {"error": "too large"})
+                body = json.loads(self.rfile.read(n).decode("utf-8") or "{}")
+                if not isinstance(body, dict):
+                    raise ValueError("JSONオブジェクトを送ってください")
+                res = fn(body)
+                res["status"] = state.status()
+                self._send(200, res)
+            except LookupError as e:
+                self._send(404, {"error": str(e)})
+            except (ValueError, RuntimeError) as e:
+                self._send(400, {"error": str(e)})
+    return Handler
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="teatender ラジオ（デフォルトはモック）")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--open", action="store_true", help="起動後にブラウザを開く")
+    radio.add_live_args(ap)
+    ap.add_argument("--llm", choices=llm_provider.PROVIDERS, default=os.environ.get("TEATENDER_LLM", "mock"),
+                    help="語りモードの返事を作るAI（既定 mock。gemini は無料枠・GEMINI_API_KEY が必要、xai は --live も必要）")
+    ap.add_argument("--gemini-model", default=None,
+                    help=f"Gemini のモデルID（既定 TEATENDER_GEMINI_MODEL または {llm_provider.DEFAULT_GEMINI_MODEL}）")
+    args = ap.parse_args(argv)
+    state = AppState(radio.make_live_client(args), llm=args.llm if args.llm in llm_provider.PROVIDERS else "mock",
+                     gemini_model=args.gemini_model)
+    # 起動時に Notion から読み込む（別スレッド。トークンが無ければローカルのファイルのまま）。
+    # 定期読み込みは TEATENDER_NOTION_POLL_MIN（分）。既定は 0 = 起動時とボタンだけ。
+    try:
+        poll_min = max(0, int(os.environ.get("TEATENDER_NOTION_POLL_MIN", "0") or 0))
+    except ValueError:
+        poll_min = 0
+    state.syncer.start_background(poll_min)
+    srv = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(state))
+    url = f"http://127.0.0.1:{args.port}"
+    mode = f"LIVE（最大{state.live.max_calls}回）" if state.live else ("MOCK（xAI不使用・返事のAI=Gemini無料枠）" if state.llm == "gemini" else "MOCK（ネットワーク接続なし）")
+    print(f"teatender [{mode}] → {url}  （Ctrl+Cで終了）", flush=True)
+    gm = llm_provider.GeminiClient(model=args.gemini_model)
+    print(f"  返事のAI: {state.llm}" + (f"（モデル {gm.model}・キー{'あり' if gm.key_present else '未設定→台本のみ'}・無料枠）" if state.llm == "gemini" else ""), flush=True)
+    print(f"  Notion同期: 起動時＋ボタン" + (f"＋{poll_min}分ごと" if poll_min else "（定期読み込みは無効）"), flush=True)
+    print(f"  10分あたり費用の目安（推定）: 約{estimate_jpy_per_10min()}円（ライブ時・モデル依存）", flush=True)
+    if args.open:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+if __name__ == "__main__":
+    main()

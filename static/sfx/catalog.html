@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>teatender — 音のカタログ</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <style>
+    body{padding:18px}
+    table.cat{border-collapse:collapse;width:100%;font-size:13px;background:#fffaf0}
+    table.cat th,table.cat td{border:1px solid #d9ccb5;padding:6px 8px;vertical-align:top;text-align:left}
+    table.cat th{background:#f1e7d3}
+    .tag{display:inline-block;border:1px solid #cdbfa6;border-radius:999px;padding:0 8px;margin:1px 2px 1px 0;font-size:12px;background:#fff}
+    .tag.use{border-color:#b08a3c;color:#6a4f16}
+    .tag.mood{border-color:#2f6f5e;color:#1d4a3d}
+    .play{min-width:72px;white-space:nowrap}
+    .ok{color:#1d6b3a} .ng{color:#a02020}
+    .meta-row{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:8px 0}
+    code{background:#f4efe4;padding:0 4px;border-radius:3px}
+  </style>
+</head>
+<body>
+  <h2 style="margin:0 0 4px">音のカタログ <span class="note" id="summary"></span></h2>
+  <p class="note">アプリの中で実際に鳴る音の一覧です。台本のキュー（type+mood）と、リスナーへの返事の「反応」音は、ここにあるIDだけから選ばれます。
+    すべて自作（<code>static/sfx/self/generate_sfx.py</code> で合成）。第三者の素材は、アプリへの組み込みを明確に許すライセンスのものだけ、出どころとライセンスを書いて追加します。</p>
+  <div class="meta-row">
+    <label>音量 <input id="v" type="range" min="0" max="100" value="70"></label>
+    <span id="check" class="note"></span>
+    <a class="note" href="/static/sfx/catalog.json">catalog.json</a>
+    <a class="note" href="/">アプリへ戻る</a>
+  </div>
+  <table class="cat" id="tbl">
+    <thead><tr><th>再生</th><th>ID</th><th>種類</th><th>使いどころ（use）</th><th>気分（mood）</th><th>説明</th><th>長さ</th><th>出どころ</th><th>ライセンス</th><th>クレジット</th><th>確認日</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <h3>反応の自動選択（リスナーが話したとき）</h3>
+  <div id="react" class="note"></div>
+  <h3>自動で鳴る場面</h3>
+  <div id="roles" class="note"></div>
+<script>
+(async () => {
+  const cat = await (await fetch("/static/sfx/catalog.json")).json();
+  const st = await (await fetch("/api/status")).json().catch(() => ({}));
+  const tb = document.querySelector("#tbl tbody");
+  let cur = null;
+  const vol = document.getElementById("v");
+  function stop() { if (cur) { cur.pause(); cur.currentTime = 0; cur.btn.textContent = "▶ 再生"; cur = null; } }
+  vol.oninput = () => { if (cur) cur.volume = vol.value / 100; };
+  const tag = (t, c) => '<span class="tag ' + c + '">' + t + '</span>';
+  for (const e of cat.entries) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = '<td><button class="play" type="button">▶ 再生</button></td><td><b>' + e.id + '</b></td><td>' + (e.kind === "bgm" ? "BGM（ループ）" : "効果音") + '</td><td>' +
+      (e.use.map(u => tag(u, "use")).join("") || "—") + '</td><td>' + e.mood.map(m => tag(m, "mood")).join("") + '</td><td>' + e.hint + '</td><td class="dur">…</td><td>' +
+      (e.source === "self" ? "自作" : '<a href="' + e.source + '">' + e.source + '</a>') + '</td><td>' + e.license + '</td><td>' + (e.credit_required ? "要" : "不要") + '</td><td>' + e.checked_date + '</td>';
+    tb.appendChild(tr);
+    const btn = tr.querySelector("button");
+    const a = new Audio("/static/sfx/" + e.file); a.loop = e.kind === "bgm"; a.preload = "metadata"; a.btn = btn;
+    a.addEventListener("loadedmetadata", () => { tr.querySelector(".dur").textContent = a.duration.toFixed(1) + "秒"; });
+    a.addEventListener("ended", () => { btn.textContent = "▶ 再生"; if (cur === a) cur = null; });
+    btn.onclick = () => { if (cur === a) { stop(); return; } stop(); a.volume = vol.value / 100; a.play(); btn.textContent = "■ 停止"; cur = a; };
+  }
+  const bc = cat.reaction.by_class, names = { pickup_reply: "問いかけへの答え", on_topic: "話題に沿った一言", tangent: "話がそれたとき", question: "質問", end: "終了の合図", declined: "受け付けない発言" };
+  document.getElementById("react").innerHTML = "Gemini が選べるのは「反応」タグの音だけ："
+    + cat.entries.filter(e => e.use.includes("反応")).map(e => tag(e.id, "use")).join("") + "<br>無効なID → <b>" + cat.reaction.default + "</b>（既定のやわらかいピン）／ 指定なし・モック → 判定に応じて："
+    + Object.entries(bc).map(([k, v]) => (names[k] || k) + "→" + (v || "鳴らさない")).join(" ・ ");
+  const rn = { show_start: "番組開始", segment_change: "区切りが変わるとき（BGMも下げて戻す）", closing: "締めに入るとき（BGMはフェードアウト）" };
+  document.getElementById("roles").innerHTML = Object.entries(cat.roles).map(([k, v]) => (rn[k] || k) + " → <b>" + v + "</b>").join("<br>");
+  const sfxN = cat.entries.filter(e => e.kind === "sfx").length, bgmN = cat.entries.length - sfxN;
+  document.getElementById("summary").textContent = "（効果音 " + sfxN + " ・ BGM " + bgmN + " ・ 確認日 " + cat.checked_date + "）";
+  document.getElementById("check").innerHTML = st.sfx ? (st.sfx.enabled ? '<span class="ok">サーバーの検証：OK（' + st.sfx.count + '件）</span>' : '<span class="ng">サーバーの検証：エラー ' + (st.sfx.error || "") + '</span>') : "";
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,296 @@
+{
+  "chime_notice": {
+    "sec": 1.81,
+    "peak_db": -7.5,
+    "rms_db": -22.6
+  },
+  "ping_soft": {
+    "sec": 0.82,
+    "peak_db": -10.1,
+    "rms_db": -23.6
+  },
+  "ping_up": {
+    "sec": 1.43,
+    "peak_db": -10.3,
+    "rms_db": -24.2
+  },
+  "ping_bright": {
+    "sec": 1.14,
+    "peak_db": -9.1,
+    "rms_db": -25.2
+  },
+  "ping_low": {
+    "sec": 1.04,
+    "peak_db": -8.7,
+    "rms_db": -23.2
+  },
+  "page_turn": {
+    "sec": 0.99,
+    "peak_db": -7.5,
+    "rms_db": -25.0
+  },
+  "jingle_short": {
+    "sec": 2.38,
+    "peak_db": -9.3,
+    "rms_db": -23.4
+  },
+  "sting_corner": {
+    "sec": 3.06,
+    "peak_db": -7.7,
+    "rms_db": -22.5
+  },
+  "tan_drum": {
+    "sec": 0.99,
+    "peak_db": -8.8,
+    "rms_db": -23.9
+  },
+  "tone_pause": {
+    "sec": 2.03,
+    "peak_db": -12.2,
+    "rms_db": -23.3
+  },
+  "chime_close": {
+    "sec": 4.69,
+    "peak_db": -8.0,
+    "rms_db": -22.4
+  },
+  "bgm_calm": {
+    "sec": 16.0,
+    "peak_db": -13.2,
+    "rms_db": -27.0,
+    "loop_seam_jump": 0.00427
+  },
+  "bgm_nostalgic": {
+    "sec": 16.0,
+    "peak_db": -13.4,
+    "rms_db": -27.0,
+    "loop_seam_jump": 0.00514
+  },
+  "bgm_bright": {
+    "sec": 16.0,
+    "peak_db": -13.8,
+    "rms_db": -27.0,
+    "loop_seam_jump": 0.00489
+  },
+  "bgm_lazy_theme": {
+    "sec": 21.333,
+    "bpm": 90,
+    "bars": 8,
+    "peak_db": -14.7,
+    "rms_db": -27.0,
+    "loop_seam_jump": 0.00053,
+    "version": 6
+  },
+  "bgm_lazy_theme_melody": {
+    "sec": 21.333,
+    "samples": 940800,
+    "peak_db": -11.7,
+    "rms_db_when_playing": -24.0,
+    "notes": 25,
+    "range_midi": [
+      67,
+      77
+    ],
+    "loop_seam_jump": 0.0
+  },
+  "jingle_theme": {
+    "sec": 4.8,
+    "peak_db": -7.5,
+    "rms_db": -21.0
+  },
+  "theme_a": {
+    "title": "テンポ＋シンコペ",
+    "bpm": 112,
+    "bars": 8,
+    "sec": 17.143,
+    "bed_peak_db": -16.1,
+    "bed_rms_db": -27.0,
+    "stem_peak_db": -8.3,
+    "stem_rms_db_when_playing": -22.0,
+    "jingle_sec": 4.8,
+    "jingle_peak_db": -3.0,
+    "jingle_rms_db": -20.5,
+    "loop_seam_jump": [
+      0.00146,
+      0.00821
+    ]
+  },
+  "theme_b": {
+    "title": "決めフレーズ＋ブレイク",
+    "bpm": 104,
+    "bars": 8,
+    "sec": 18.462,
+    "bed_peak_db": -15.9,
+    "bed_rms_db": -27.0,
+    "stem_peak_db": -6.7,
+    "stem_rms_db_when_playing": -22.0,
+    "jingle_sec": 4.8,
+    "jingle_peak_db": -4.1,
+    "jingle_rms_db": -20.0,
+    "loop_seam_jump": [
+      0.00119,
+      4e-05
+    ]
+  },
+  "theme_c": {
+    "title": "ボケとツッコミ",
+    "bpm": 92,
+    "bars": 8,
+    "sec": 20.87,
+    "bed_peak_db": -15.0,
+    "bed_rms_db": -27.0,
+    "stem_peak_db": -4.5,
+    "stem_rms_db_when_playing": -22.0,
+    "jingle_sec": 4.8,
+    "jingle_peak_db": -3.0,
+    "jingle_rms_db": -21.4,
+    "loop_seam_jump": [
+      1e-05,
+      0.00058
+    ]
+  },
+  "dandy_a": {
+    "title": "スモーキー・シャッフル",
+    "bpm": 88,
+    "bars": 8,
+    "sec": 21.818,
+    "bed_highpass_hz": 280.0,
+    "bed_peak_db": -21.6,
+    "bed_rms_db": -32.0,
+    "stem_peak_db": -10.3,
+    "stem_rms_db_when_playing": -24.0,
+    "jingle_sec": 4.8,
+    "jingle_peak_db": -4.2,
+    "jingle_rms_db": -20.0,
+    "loop_seam_jump": [
+      0.00348,
+      0.00013
+    ],
+    "melody_non_chord_tones_on_strong_beats": []
+  },
+  "dandy_b": {
+    "title": "サンセット・ストロール",
+    "bpm": 104,
+    "bars": 8,
+    "sec": 18.462,
+    "bed_highpass_hz": 280.0,
+    "bed_peak_db": -23.7,
+    "bed_rms_db": -33.7,
+    "stem_peak_db": -11.2,
+    "stem_rms_db_when_playing": -24.0,
+    "jingle_sec": 4.8,
+    "jingle_peak_db": -3.0,
+    "jingle_rms_db": -20.2,
+    "loop_seam_jump": [
+      0.00071,
+      0.00252
+    ],
+    "melody_non_chord_tones_on_strong_beats": [
+      [
+        5,
+        2.0,
+        74,
+        "C7"
+      ],
+      [
+        6,
+        2.0,
+        72,
+        "Bb7"
+      ]
+    ]
+  },
+  "motif_m1": {
+    "title": "ティー・テン・ダー",
+    "bpm": 100,
+    "bars": 8,
+    "sec": 19.2,
+    "bed_highpass_hz": 280.0,
+    "bed_rms_db": -33.6,
+    "stem_rms_db_when_playing": -26.0,
+    "jingle_sec": 4.36,
+    "sting_sec": {
+      "bright": 3.12,
+      "funny": 3.6,
+      "shimi": 4.9
+    },
+    "loop_seam_jump": [
+      0.0006,
+      0.00012
+    ],
+    "call": [
+      "D5",
+      "G5",
+      "B5",
+      "E6"
+    ],
+    "call_intervals": [
+      5,
+      4,
+      5
+    ],
+    "melody_non_chord_tones_on_strong_beats": []
+  },
+  "motif_m2": {
+    "title": "ポ・ポ・ポーン",
+    "bpm": 112,
+    "bars": 8,
+    "sec": 17.143,
+    "bed_highpass_hz": 280.0,
+    "bed_rms_db": -35.8,
+    "stem_rms_db_when_playing": -25.0,
+    "jingle_sec": 4.9,
+    "sting_sec": {
+      "bright": 3.31,
+      "funny": 3.6,
+      "shimi": 4.9
+    },
+    "loop_seam_jump": [
+      0.00303,
+      0.00274
+    ],
+    "call": [
+      "C5",
+      "C5",
+      "C5",
+      "A5"
+    ],
+    "call_intervals": [
+      0,
+      0,
+      9
+    ],
+    "melody_non_chord_tones_on_strong_beats": []
+  },
+  "motif_m3": {
+    "title": "しみじみ・ひとやすみ",
+    "bpm": 84,
+    "bars": 8,
+    "sec": 22.857,
+    "bed_highpass_hz": 280.0,
+    "bed_rms_db": -32.0,
+    "stem_rms_db_when_playing": -27.0,
+    "jingle_sec": 4.9,
+    "sting_sec": {
+      "bright": 3.4,
+      "funny": 3.6,
+      "shimi": 4.9
+    },
+    "loop_seam_jump": [
+      0.0002,
+      0.00038
+    ],
+    "call": [
+      "A5",
+      "D6",
+      "C♯6",
+      "A5"
+    ],
+    "call_intervals": [
+      5,
+      -1,
+      -4
+    ],
+    "melody_non_chord_tones_on_strong_beats": []
+  }
+}

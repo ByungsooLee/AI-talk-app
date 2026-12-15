@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>teatender — 試す版</title>
+  <link rel="stylesheet" href="/static/play.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>tea<span>tender</span> <small>試す版</small></h1>
+    <span id="stateBadge" class="badge idle">待機中</span>
+    <span id="aiBadge" class="badge">AI: —</span>
+    <span id="voiceBadge" class="badge">声: —</span>
+    <button id="gear" class="gear" title="設定" aria-expanded="false">⚙ 設定</button>
+  </header>
+
+  <aside id="settings" class="settings hidden" aria-label="設定">
+    <h3>設定 <small>（迷っているものはここで切り替え。変えたら「番組を始める」からやり直し）</small></h3>
+    <label>BGMの選曲 <select id="setProfile"></select></label>
+    <label>声 <select id="setVoice"></select></label>
+    <label>オープニングの型 <select id="setOpening"></select></label>
+    <label class="chk"><input type="checkbox" id="setName"> 冒頭で「teatender」と名乗る</label>
+    <label class="chk"><input type="checkbox" id="setUnapproved"> 確認待ちの台本も出す（テスト用）</label>
+    <label>返事の型 <select id="setReply"></select></label>
+    <hr>
+    <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る（マイク）</label>
+    <label>割り込みの感度 <input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></label>
+    <label>会話を待つ秒数（黙ったら台本に戻る） <input type="number" id="setWindow" min="2" max="20" step="1"></label>
+    <label>会話の往復の上限 <input type="number" id="setTurns" min="1" max="6" step="1"></label>
+    <p class="note" id="voiceCredit"></p>
+  </aside>
+
+  <section id="setup" class="card">
+    <p class="lede">基本はAIが一人でしゃべるラジオです。BGMが流れ、AIが効果音を入れます。<br>
+      話しかけると、AIは話すのをやめて返事をし、そのあと台本に戻ります。</p>
+    <p class="warn">🎧 <b>ヘッドホン（イヤホン）推奨</b>：スピーカーだと、AIの声をマイクが拾って「割り込み」と誤判定することがあります。<br>
+      Chrome（パソコン）がいちばん確実です。マイクの許可を聞かれたら「許可」を押してください。</p>
+    <div class="row">
+      <label>台本 <select id="script"></select></label>
+      <label>返事を作るAI <select id="llm"></select></label>
+    </div>
+    <div id="llmNote" class="note"></div>
+    <button id="startBtn" class="primary big">▶ 番組を始める</button>
+    <span id="setupErr" class="err"></span>
+  </section>
+
+  <section id="stage" class="hidden">
+    <div id="now" class="now"><span id="nowText">…</span></div>
+    <div id="nowPlaying" class="note"></div>
+    <div id="log" class="log" aria-live="polite"></div>
+  </section>
+
+  <footer id="bar" class="bar hidden">
+    <div class="row">
+      <button id="talkBtn" class="talk" title="押すとAIが止まって聞き取ります。もう一度押すと送信">🎙 話す</button>
+      <input id="text" maxlength="200" placeholder="文字で話しかける（Enterで送信）">
+      <button id="sendBtn">送信</button>
+    </div>
+    <div class="row small">
+      <span class="meter" title="マイクの音量"><span id="meterFill"></span></span>
+      <span id="micNote" class="note"></span>
+      <button id="backBtn" title="会話を終えて台本に戻る">↩ 台本に戻る</button>
+      <button id="pauseBtn">⏸ 一時停止</button>
+      <label>音量 <input id="vol" type="range" min="0" max="100"></label>
+      <button id="newBtn">■ 最初から</button>
+    </div>
+  </footer>
+</div>
+<script src="/static/mixer.js"></script>
+<script src="/static/play.js"></script>
+</body>
+</html>
