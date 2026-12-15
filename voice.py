@@ -166,6 +166,70 @@ CHIRP_VOICES = {
     "ko": resolve_chirp_voice("ko"),
 }
 
+# Gemini TTS 話し方プリセット（確認日: 2026-12-15）。
+# 公式: speech_metadata.style（本文には混ぜない／読み上げない）
+# https://ai.google.dev/gemini-api/docs/speech-generation
+# 文言は tools/make_algieba_clips.py の STYLE を再利用（2026-12-14 承認）。実在人物の模倣なし。
+# ja: 軽い非ネイティブアクセント注記あり / en・ko: 同じ温かい低めの話し方のみ（アクセント注記なし）。
+_DANDY_CORE = (
+    "A dandy, suave gentleman radio host in his late 40s to 50s on a bright, friendly late-night radio show. "
+    "Deep, low, warm voice with a slightly husky, smoky texture; relaxed, unhurried and confident, with a smile you can hear. "
+    "Bright and inviting, never gloomy, menacing or overly dramatic."
+)
+STYLE_DANDY_JA = (
+    _DANDY_CORE + " "
+    "He is not a native Japanese speaker: he speaks fluent, natural Japanese "
+    "with a light, friendly non-native accent (slightly English-influenced vowels and intonation). "
+    "Keep the accent respectful and natural, never exaggerated or comedic. "
+    "Read the Japanese text exactly as written."
+)
+STYLE_DANDY_OTHER = (
+    _DANDY_CORE + " "
+    "Warm, low, smooth and calm delivery with unhurried grown-up ease. "
+    "Read the text exactly as written."
+)
+# id → メタ。instruction は lang で解決。
+SPEAKING_STYLE_PRESETS = (
+    {
+        "id": "dandy_algieba",
+        "label_ja": "ダンディー（Algieba）★おすすめ",
+        "voice": "Algieba",
+        "recommended": True,
+        "hint_ja": "明るく落ち着いたラジオホスト。低め・温かく・なめらか（Gemini TTS のみ）",
+    },
+    {
+        "id": "none",
+        "label_ja": "スタイルなし",
+        "voice": None,
+        "recommended": False,
+        "hint_ja": "声のプリセットだけ。話し方の指示は付けません",
+    },
+)
+SPEAKING_STYLE_IDS = frozenset(p["id"] for p in SPEAKING_STYLE_PRESETS)
+DEFAULT_GEMINI_STYLE = "dandy_algieba"
+
+
+def resolve_speaking_style(style_id: str | None, lang: str = "ja") -> tuple[str, str]:
+    """(style_id, style_text)。不正・空は none。dandy は言語別テキスト。"""
+    sid = (style_id or "").strip() or "none"
+    if sid not in SPEAKING_STYLE_IDS:
+        sid = "none"
+    if sid == "none":
+        return "none", ""
+    if sid == "dandy_algieba":
+        text = STYLE_DANDY_JA if (lang or "ja") == "ja" else STYLE_DANDY_OTHER
+        return sid, text
+    return "none", ""
+
+
+def style_forces_voice(style_id: str | None) -> str | None:
+    """プリセットが声を固定する場合その名前。"""
+    sid = (style_id or "").strip()
+    for p in SPEAKING_STYLE_PRESETS:
+        if p["id"] == sid and p.get("voice"):
+            return p["voice"]
+    return None
+
 AIVIS_VOICES = {
     "aivis_fumifumi": {"speaker": 606865152, "label": "AivisSpeech fumifumi（ローカル・無料・落ち着いた声）",
                        "params": {"speedScale": 1.0, "intonationScale": 1.15, "tempoDynamicsScale": 1.1, "pitchScale": 0.0}},
@@ -243,10 +307,11 @@ def _post(url, data=None, ctype=None, timeout=30, headers=None):
         return r.read(), {k.lower(): v for k, v in r.headers.items()}
 
 
-def synth(voice, text, *, lang="ja", paid=False, tts_voice=None):
+def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None):
     """(bytes, content-type)。キャッシュがあればそれを返す。
 
     tts_voice: Gemini は prebuilt 名、Chirp はスピーカー名またはフル名。
+    tts_style: Gemini のみ speaking style id（dandy_algieba / none）。Chirp は無視。
     未指定・不正時は env 既定へフォールバック（サーバー側 allowlist 検証）。
     """
     if voice not in VOICES or voice in ("browser", "aida"):
@@ -254,11 +319,17 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None):
     text = clean(text)
     if voice in ("chirp3_hd", "gemini_tts"):
         text = chirp_pronounce(text, lang)
-    gemini_v = resolve_gemini_voice(tts_voice) if voice == "gemini_tts" else ""
-    chirp_v = resolve_chirp_voice(lang, tts_voice) if voice == "chirp3_hd" else ""
-    # Chirp / Gemini TTS だけ言語・声名・有料をキャッシュキーに含める
+    style_id, style_text = ("none", "")
     if voice == "gemini_tts":
-        cache_name = key(text + "|" + lang + "|" + gemini_v + ("|p" if paid else "")) + ".wav"
+        style_id, style_text = resolve_speaking_style(tts_style, lang)
+        forced = style_forces_voice(style_id)
+        gemini_v = resolve_gemini_voice(forced or tts_voice)
+    else:
+        gemini_v = ""
+    chirp_v = resolve_chirp_voice(lang, tts_voice) if voice == "chirp3_hd" else ""
+    # Chirp / Gemini TTS だけ言語・声名・スタイル・有料をキャッシュキーに含める
+    if voice == "gemini_tts":
+        cache_name = key(text + "|" + lang + "|" + gemini_v + "|" + style_id + ("|p" if paid else "")) + ".wav"
     elif voice == "chirp3_hd":
         cache_name = key(text + "|" + lang + "|" + chirp_v + "|p") + ".wav"
     else:
@@ -269,7 +340,7 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None):
     if voice == "algieba":
         raise VoiceUnavailable("not_cached")
     if voice == "gemini_tts":
-        return _synth_gemini_tts(text, f, paid=paid, voice_name=gemini_v)
+        return _synth_gemini_tts(text, f, paid=paid, voice_name=gemini_v, style_text=style_text, style_id=style_id)
     if voice == "chirp3_hd":
         return _synth_chirp(text, f, lang=lang, paid=True, voice_name=chirp_v)
     v = AIVIS_VOICES[voice]
@@ -299,7 +370,12 @@ def _gemini_tts_key(paid: bool) -> str:
     return k
 
 
-def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None):
+def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none"):
+    """Gemini TTS。style は speechMetadata.style に載せ、本文には混ぜない（読み上げ防止）。
+
+    公式: https://ai.google.dev/gemini-api/docs/speech-generation
+    / https://docs.cloud.google.com/gemini/platform/models/text-to-speech （確認日 2026-12-15）
+    """
     import usage as usage_mod
     if not gemini_tts_enabled():
         raise VoiceUnavailable("tts_disabled")
@@ -310,12 +386,17 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None):
     if not ok:
         raise VoiceUnavailable(reason or "daily_cap")
     voice_name = resolve_gemini_voice(voice_name)
+    style_text = (style_text or "").strip()
     with _lock:
         if cache_path.is_file():
             return cache_path.read_bytes(), "audio/wav"
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
+        # 本文は verbatim。スタイルは speechMetadata（読み上げない）
+        part = {"text": text}
+        if style_text:
+            part["speechMetadata"] = {"style": style_text}
         body = {
-            "contents": [{"role": "user", "parts": [{"text": text}]}],
+            "contents": [{"role": "user", "parts": [part]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
                 "speechConfig": {
@@ -475,7 +556,7 @@ def status():
         "label": "Chirp 3 HD（Google Cloud TTS・有料）",
         "available": chirp_ok,
         "hint": (
-            "ja-JP / en-US / ko-KR。GOOGLE_TTS_API_KEY（推奨）またはサービスアカウント。"
+            "ja-JP / en-US / ko-KR。スタイル指示は付けられません（Gemini TTS のみ）。"
             if chirp_ok else "GOOGLE_TTS_API_KEY 未設定・無効"
         ),
         "paid": True,
@@ -492,6 +573,17 @@ def status():
         "gemini_tts_voices": [
             {"name": v["name"], "note": v["note"], "note_ja": v["note_ja"]} for v in GEMINI_TTS_VOICES
         ],
+        "speaking_styles": [
+            {
+                "id": p["id"],
+                "label": p["label_ja"],
+                "voice": p.get("voice"),
+                "recommended": bool(p.get("recommended")),
+                "hint": p.get("hint_ja") or "",
+            }
+            for p in SPEAKING_STYLE_PRESETS
+        ],
+        "default_speaking_style": DEFAULT_GEMINI_STYLE,
         "chirp3_hd": chirp_ok,
         "chirp_voices": {k: resolve_chirp_voice(k) for k in CHIRP_LANG},
         "chirp_speakers": [

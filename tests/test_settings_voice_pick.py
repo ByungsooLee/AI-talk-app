@@ -101,8 +101,9 @@ class TtsVoiceQueryParam(unittest.TestCase):
     def test_api_tts_passes_validated_voice(self):
         seen = {}
 
-        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None):
+        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None, tts_style=None):
             seen["tts_voice"] = tts_voice
+            seen["tts_style"] = tts_style
             seen["voice"] = vox
             return b"RIFF", "audio/wav"
 
