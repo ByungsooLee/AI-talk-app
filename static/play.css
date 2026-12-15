@@ -305,6 +305,18 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color: var(--ink);
 }
+.quota-links {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.quota-links a {
+  color: #6b4a2e;
+  text-decoration: underline;
+  display: inline-block;
+  margin: 2px 8px 2px 0;
+}
 
 /* ----- setup / stage ----- */
 .hero {

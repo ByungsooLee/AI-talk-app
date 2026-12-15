@@ -221,7 +221,8 @@ def snapshot() -> dict:
         return {
             "day": _state["day"],
             "month": _state["month"],
-            "note": "サーバー側はプロセスメモリ。Render 再起動でリセット。端末側 tally と大きい方を画面表示。",
+            "title": "目安（アプリ内集計）",
+            "note": "サーバー側はプロセスメモリ。Render 再起動でリセット。端末側 tally と大きい方を画面表示。無料の既定キャップは未検証のプレースホルダです。公式ダッシュボードの実数を優先してください。",
             "free": {
                 "llm_calls_used": free["llm_calls"],
                 "llm_tokens_used": free["llm_tokens"],
@@ -232,6 +233,8 @@ def snapshot() -> dict:
                 "llm_calls_remaining": free_llm_rem,
                 "tts_requests_remaining": free_tts_rem,
                 "kind": "estimated",
+                "caps_unverified": True,
+                "caps_note": "未検証の目安（env で実限に合わせて変更可）",
             },
             "paid": {
                 "llm_calls_used": paid["llm_calls"],
@@ -252,6 +255,7 @@ def snapshot() -> dict:
                     "jpy_per_llm_call": JPY_PER_PAID_LLM_CALL,
                     "jpy_per_tts_1k_chars": JPY_PER_PAID_TTS_1K_CHARS,
                 },
+                "unit_prices_unverified": True,
             },
             "providers": providers,
             "exhausted_today": list(exhausted.keys()),
@@ -262,5 +266,13 @@ def snapshot() -> dict:
                 "TEATENDER_PAID_DAILY_TTS_CHARS": PAID_DAILY_TTS_CHARS,
                 "TEATENDER_PAID_MONTHLY_BUDGET_JPY": PAID_MONTHLY_BUDGET_JPY,
             },
+            "dashboards": [
+                {"label": "Google AI Studio（Usage / Rate limit / Billing）",
+                 "url": "https://aistudio.google.com"},
+                {"label": "Cloud Text-to-Speech metrics",
+                 "url": "https://console.cloud.google.com/apis/api/texttospeech.googleapis.com/metrics"},
+                {"label": "Cloud Billing reports",
+                 "url": "https://console.cloud.google.com/billing/reports"},
+            ],
             "server_time": _utc_now().isoformat(),
         }

@@ -432,7 +432,7 @@ class Frontend(unittest.TestCase):
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setupLang"', 'id="setupTopic"',
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setAutoMic"',
                   'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setDuration"', 'id="llmFree"',
-                  'id="llmPaid"', 'id="ttsFree"', 'id="ttsPaid"', 'id="setupPaid"', 'id="sessionPaid"',
+                  'id="llmPaid"', 'id="ttsFree"', 'id="ttsPaid"', 'id="setupCostMode"', 'id="sessionPaid"',
                   'id="paidBadge"', 'id="quotaStage"',
                   'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"', 'id="wrapBtn"', 'id="showClock"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
