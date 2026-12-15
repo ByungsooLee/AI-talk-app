@@ -70,7 +70,10 @@ class AppTests(unittest.TestCase):
         code, r = self.req("/api/reply", {"session_id": sid, "text": "スクーター", "speaker": "Bさん"})
         self.assertIn("Aさんが「ジェラート」、Bさんが「スクーター」", r["text"])
         self.assertEqual(r["sent"], "Bさん: スクーター")
-        self.assertEqual(self.req("/api/start", {})[0], 400)
+        # engine 省略・topic なしはフリートーク開始（200）
+        code, ft = self.req("/api/start", {})
+        self.assertEqual(code, 200)
+        self.assertEqual(ft.get("engine"), "freetalk")
         self.assertEqual(self.req("/api/reply", {"session_id": "nope", "text": "x"})[0], 404)
         self.assertEqual(self.req("/api/start", {"topic": "x", "pattern": "bad"})[0], 400)
 

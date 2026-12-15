@@ -24,8 +24,10 @@ uploads/
 # Node
 node_modules/
 
-# その他
-data/
+# その他（話題スナップショットだけ同梱）
+data/*
+!data/
+!data/topics_snapshot.json
 exports/
 *.tmp
 .DS_Store
