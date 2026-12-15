@@ -26,6 +26,7 @@ import usage
 import voice
 from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
 from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min, SPEAKER_LABELS
+from freetalk.prompts import TRY_SAMPLE_GUEST
 from freetalk.session import LANG_LABELS, STT_LANG
 from urllib.parse import parse_qs
 from narrator.json_script import APPROVED, list_json_scripts, load_json_script, script_status
@@ -155,6 +156,7 @@ class AppState:
                 "default_target_min": DEFAULT_TARGET_MIN,
                 "max_calls_default": FT_MAX_CALLS,
                 "speaker_labels": SPEAKER_LABELS,
+                "try_sample_guest": TRY_SAMPLE_GUEST,
                 "default_llm_free": "gemini",
                 "default_llm_paid": "gemini_paid",
                 "default_tts_free": "browser",
@@ -362,9 +364,103 @@ class AppState:
         res.update(mode="freetalk", autoplay_music=False)
         return res
 
+    def _llm_try_once(self, want: str, lang: str, guest: str):
+        """設定の試す用：1ゲスト発話→ホスト1チャンク（セッションに入れない）。"""
+        from freetalk.prompts import SYSTEM_PROMPT, FIXED_OPENING_HINT
+        topic, _src = topics.get_topic("random", randomize=True)
+        client = llm_provider.make_llm_client(want, http=self.llm_http, model=self.gemini_model, live=self.live)
+        entry = {
+            "llm": want, "guest": guest, "text": "", "ok": False, "error": "",
+            "latency_ms": None, "model": None,
+            "paid": want in llm_provider.PAID_LLM_PROVIDERS,
+            "try_cost_note": "未確認",
+        }
+        if want == "openai":
+            entry["try_cost_note"] = "公式 $0.10/$0.50 per 1M tokens（入力/出力）・円換算は未確認"
+        elif want == "mock" or want == "gemini":
+            entry["try_cost_note"] = "0円"
+        elif want not in llm_provider.PAID_LLM_PROVIDERS:
+            entry["try_cost_note"] = "0円（目安）"
+        user = json.dumps({
+            "lang": lang,
+            "phase_hint": "react",
+            "wrap_hint": "none",
+            "opening_hint": FIXED_OPENING_HINT[lang],
+            "reply_pattern": "receive one guest word -> one concrete point -> one question",
+            "host_questions_asked": [],
+            "host_questions_rule": "Do not repeat prior questions.",
+            "topic": topics.llm_reference(topic),
+            "summary": "try card",
+            "recent_turns": [{"role": "listener", "text": guest}],
+            "last_listener": guest,
+            "short_reply": len(guest) <= 6,
+            "calls_used": 0,
+            "calls_max": 3,
+        }, ensure_ascii=False)
+        if want == "mock" or client is None or not getattr(client, "key_present", False):
+            crumb = guest[:12]
+            mocks = {
+                "ja": "%s、ですか。あなたにとっては、何が一番ちがいですか？" % crumb,
+                "en": "%s. What feels most different for you?" % crumb,
+                "ko": "%s요. 당신에게는 뭐가 제일 다른가요?" % crumb,
+            }
+            entry["text"] = mocks.get(lang, guest)
+            entry["ok"] = True
+            entry["model"] = "mock"
+            entry["latency_ms"] = 0
+            entry["llm"] = "mock" if want != "mock" else want
+            if want != "mock" and (client is None or not getattr(client, "key_present", False)):
+                entry["error"] = "no_key"
+            return entry
+        try:
+            res = client.generate(SYSTEM_PROMPT, user, max_tokens=280, json_mode=True)
+            raw = res.get("text") or ""
+            try:
+                j = json.loads(raw.strip())
+                text = str(j.get("text") or raw)
+            except ValueError:
+                text = raw
+            entry["text"] = text[:500]
+            entry["ok"] = True
+            entry["latency_ms"] = res.get("latency_ms")
+            entry["model"] = res.get("model")
+            tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
+            try:
+                usage.record_llm(want in llm_provider.PAID_LLM_PROVIDERS, want, tokens)
+            except Exception:
+                pass
+        except llm_provider.LLMUnavailable as e:
+            entry["error"] = e.reason
+            entry["text"] = ""
+        return entry
+
+    def freetalk_llm_try(self, body):
+        """設定カード用：固定ゲスト1本を指定 LLM で試す（会話に入らない）。"""
+        from freetalk.prompts import TRY_SAMPLE_GUEST
+        lang = str(body.get("lang") or "ja")
+        if lang not in LANGS:
+            lang = "ja"
+        want = str(body.get("llm") or body.get("provider") or "mock")
+        if want not in llm_provider.PROVIDERS:
+            want = "mock"
+        if want == "xai" and not self.live:
+            raise ValueError("xAI はこの環境では使えません")
+        if want != "mock" and not llm_provider.llm_key_present(want):
+            raise ValueError("キーが未設定です（%s）" % llm_provider.PROVIDER_LABELS.get(want, want))
+        guest = str(body.get("guest") or TRY_SAMPLE_GUEST.get(lang) or TRY_SAMPLE_GUEST["ja"])[:240]
+        entry = self._llm_try_once(want, lang, guest)
+        return {
+            "ok": bool(entry.get("ok")),
+            "lang": lang,
+            "guest": guest,
+            "note": "試す用。実セッションの会話には入りません。",
+            "result": entry,
+            "usage": usage.snapshot(),
+        }
+
     def freetalk_llm_scenarios(self, body):
         """LLM 比較用：固定ゲスト発話3本を選択 LLM でテキスト生成（TTS なし・課金計測は usage に載る）。"""
-        from freetalk.prompts import SYSTEM_PROMPT, LLM_COMPARE_SCENARIOS, FIXED_OPENING_HINT
+        from freetalk.prompts import LLM_COMPARE_SCENARIOS, TRY_SAMPLE_GUEST
         lang = str(body.get("lang") or "ja")
         if lang not in LANGS:
             lang = "ja"
@@ -374,73 +470,21 @@ class AppState:
         if want == "xai" and not self.live:
             want = "mock"
         if want != "mock" and not llm_provider.llm_key_present(want):
-            # キー無しは無料側へフォールバック表示
             want = "gemini" if llm_provider.llm_key_present("gemini") else "mock"
         scenarios = LLM_COMPARE_SCENARIOS.get(lang) or LLM_COMPARE_SCENARIOS["ja"]
-        topic, _src = topics.get_topic("random", randomize=True)
-        client = llm_provider.make_llm_client(want, http=self.llm_http, model=self.gemini_model, live=self.live)
         results = []
         for sc in scenarios:
-            guest = sc.get("guest") or ""
-            user = json.dumps({
-                "lang": lang,
-                "phase_hint": "react",
-                "wrap_hint": "none",
-                "opening_hint": FIXED_OPENING_HINT[lang],
-                "reply_pattern": "receive one guest word -> one concrete point -> one question",
-                "host_questions_asked": [],
-                "host_questions_rule": "Do not repeat prior questions.",
-                "topic": topics.llm_reference(topic),
-                "summary": "compare scenario",
-                "recent_turns": [{"role": "listener", "text": guest}],
-                "last_listener": guest,
-                "short_reply": len(guest) <= 6,
-                "scenario_id": sc.get("id"),
-                "calls_used": 0,
-                "calls_max": 3,
-            }, ensure_ascii=False)
-            entry = {
-                "id": sc.get("id"), "label": sc.get("label"), "guest": guest,
-                "llm": want, "text": "", "ok": False, "error": "", "latency_ms": None, "model": None,
-            }
-            if want == "mock" or client is None or not getattr(client, "key_present", False):
-                # モック：固定の短い受け取り
-                crumb = guest[:12]
-                mocks = {
-                    "ja": "%s、ですか。あなたにとっては、何が一番ちがいですか？" % crumb,
-                    "en": "%s. What feels most different for you?" % crumb,
-                    "ko": "%s요. 당신에게는 뭐가 제일 다른가요?" % crumb,
-                }
-                entry["text"] = mocks.get(lang, guest)
-                entry["ok"] = True
-                entry["model"] = "mock"
-                entry["latency_ms"] = 0
-            else:
-                try:
-                    res = client.generate(SYSTEM_PROMPT, user, max_tokens=280, json_mode=True)
-                    raw = res.get("text") or ""
-                    try:
-                        j = json.loads(raw.strip())
-                        text = str(j.get("text") or raw)
-                    except ValueError:
-                        text = raw
-                    entry["text"] = text[:500]
-                    entry["ok"] = True
-                    entry["latency_ms"] = res.get("latency_ms")
-                    entry["model"] = res.get("model")
-                    tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
-                    try:
-                        usage.record_llm(want in llm_provider.PAID_LLM_PROVIDERS, want, tokens)
-                    except Exception:
-                        pass
-                except llm_provider.LLMUnavailable as e:
-                    entry["error"] = e.reason
-                    entry["text"] = ""
+            guest = sc.get("guest") or TRY_SAMPLE_GUEST.get(lang) or ""
+            entry = self._llm_try_once(want, lang, guest)
+            entry.update({
+                "id": sc.get("id"), "label": sc.get("label"), "guest": guest, "llm": want,
+            })
             results.append(entry)
         return {
             "ok": True, "lang": lang, "llm": want,
             "note": "計測・比較用（TTSなし）。実セッションの会話には入りません。",
             "scenarios": results,
+            "sample_guest": TRY_SAMPLE_GUEST,
             "usage": usage.snapshot(),
         }
 
@@ -904,6 +948,7 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/wrap": state.freetalk_wrap,
                       "/api/freetalk/paid": state.freetalk_paid,
                       "/api/freetalk/llm_scenarios": state.freetalk_llm_scenarios,
+                      "/api/freetalk/llm_try": state.freetalk_llm_try,
                       "/api/freetalk/lottery_redraw": state.freetalk_lottery_redraw,
                       "/api/usage": state.usage_status}
             fn = routes.get(self.path)

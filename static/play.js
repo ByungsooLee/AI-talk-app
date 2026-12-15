@@ -803,8 +803,13 @@
     });
   }
 
-  async function api(path, body) {
-    const res = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+  async function api(path, body, opts) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body || {}),
+      signal: opts && opts.signal,
+    });
     const j = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(j.error || res.status);
     return j;
@@ -1097,11 +1102,12 @@
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
       if ($("lotteryReveal")) $("lotteryReveal").classList.add("hidden");
+      // セッション開始が成功したら、直後にトーク画面へ（設定パネルも閉じる）
+      showTalkView();
       renderMeasure();
       applyChunkLang(r); applyTiming(r); startClock();
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
-      $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       const modeLabel = S.costMode === "gachi" ? "ガチ" : (S.costMode === "free" ? "無料のみ" : "自動");
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
@@ -1109,7 +1115,6 @@
       Mic.start();
       loop();
       $("setupErr").textContent = "";
-      requestAnimationFrame(syncBarPad);
     } catch (e) { $("setupErr").textContent = "エラー：" + e.message; }
     $("startBtn").disabled = false;
   }
@@ -1121,8 +1126,7 @@
     S.latencyPending = false; S.inFlightUtterance = false;
     if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
     S.utteranceBuf = "";
-    $("setup").classList.remove("hidden"); $("stage").classList.add("hidden"); $("bar").classList.add("hidden");
-    setState("idle"); syncBarPad();
+    showSetupView();
   }
 
   function initSettings(st) {
@@ -1210,11 +1214,6 @@
     }
     fillProviderSelect($("ttsFree"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), cfg("tts_free") || DEF_TTS_FREE);
     fillProviderSelect($("ttsPaid"), voiceOpts.filter((o) => o.paid || o.tier === "paid" || o.tier === "both" || o.value === "chirp3_hd" || o.value === "gemini_tts"), cfg("tts_paid") || DEF_TTS_PAID);
-    // LLM 比較セレクト
-    if ($("llmCompareSelect")) {
-      fillProviderSelect($("llmCompareSelect"), llmOpts.filter((o) => o.value !== "xai"), cfg("llm_paid") || cfg("llm_free") || "mock");
-    }
-
     const save = () => {
       setLS("profile", $("setProfile").value);
       setLS("voice", $("setVoice").value);
@@ -1262,75 +1261,8 @@
     $("speechDebugCopy").onclick = () => navigator.clipboard.writeText(Voice.getSpeechDebug().join("\n")).catch(() => {});
     $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
     if ($("measureDownload")) $("measureDownload").onclick = downloadMeasureJson;
-    if ($("voiceCompareBtn")) {
-      $("voiceCompareBtn").onclick = async () => {
-        Voice.unlock();
-        const logEl = $("voiceCompareLog");
-        const lines = (st.voices && st.voices.compare_lines) || {
-          ja: "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
-          en: "This is teatender. Tell me one short thought of yours.",
-          ko: "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
-        };
-        const lang = $("setLang").value || S.lang || "ja";
-        const text = lines[lang] || lines.ja;
-        const opts = (st.voices && st.voices.options) || [];
-        const order = ["browser", "aida", "gemini_tts", "chirp3_hd"];
-        const playable = order.filter((v) => {
-          const o = opts.find((x) => x.value === v);
-          return o && o.available !== false;
-        });
-        if (logEl) logEl.textContent = "比較開始（" + lang + "）…\n";
-        for (const v of playable) {
-          if (logEl) logEl.textContent += "▶ " + v + " …\n";
-          try {
-            if (v === "browser" || v === "aida") {
-              const prev = $("setVoice").value;
-              $("setVoice").value = v === "aida" && opts.some((o) => o.value === "aida") ? "aida" : "browser";
-              await Voice.speak(text, {});
-              $("setVoice").value = prev;
-            } else {
-              const q = new URLSearchParams({ voice: v, text, lang, paid: "1" });
-              const res = await fetch("/api/tts?" + q.toString());
-              if (!res.ok) {
-                if (logEl) logEl.textContent += "  （失敗 " + res.status + "）\n";
-                continue;
-              }
-              const blob = await res.blob();
-              const url = URL.createObjectURL(blob);
-              await new Promise((resolve) => {
-                const a = new Audio(url);
-                a.onended = () => { URL.revokeObjectURL(url); resolve(); };
-                a.onerror = () => { URL.revokeObjectURL(url); resolve(); };
-                a.play().catch(() => resolve());
-              });
-            }
-            if (logEl) logEl.textContent += "  完了\n";
-          } catch (e) {
-            if (logEl) logEl.textContent += "  エラー: " + e.message + "\n";
-          }
-        }
-        if (logEl) logEl.textContent += "比較おわり\n";
-      };
-    }
-    if ($("llmCompareBtn")) {
-      $("llmCompareBtn").onclick = async () => {
-        const logEl = $("llmCompareLog");
-        const llm = ($("llmCompareSelect") && $("llmCompareSelect").value) || "mock";
-        const lang = $("setLang").value || S.lang || "ja";
-        if (logEl) logEl.textContent = "シナリオ実行中（" + llm + " / " + lang + "）…\n";
-        try {
-          const j = await api("/api/freetalk/llm_scenarios", { llm, lang });
-          const lines = (j.scenarios || []).map((s) =>
-            "【" + (s.label || s.id) + "】\nゲスト: " + s.guest + "\nホスト: " + (s.text || ("（失敗: " + (s.error || "?") + "）"))
-            + (s.latency_ms != null ? "\n計測 " + s.latency_ms + "ms" : "")
-          );
-          if (logEl) logEl.textContent = (j.note ? j.note + "\n\n" : "") + lines.join("\n\n");
-          if (j.usage) renderQuota(j.usage);
-        } catch (e) {
-          if (logEl) logEl.textContent = "エラー: " + e.message;
-        }
-      };
-    }
+    // LLM比較セレクトは廃止（カードUIへ）。残っていれば無視。
+    TryLab.render(st);
     $("vol").value = Math.round(Mixer.vol * 100);
     $("volVal").textContent = $("vol").value;
     $("vol").oninput = () => { Mixer.setVolume(+$("vol").value / 100); $("volVal").textContent = $("vol").value; };
@@ -1346,6 +1278,328 @@
     const o = $("setVoice").selectedOptions[0];
     $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—") + " / " + (S.lang || "");
   }
+
+  function closeSettings() {
+    const el = $("settings");
+    if (!el) return;
+    el.classList.add("hidden");
+    if ($("gear")) $("gear").setAttribute("aria-expanded", "false");
+  }
+  function showTalkView() {
+    // 番組開始時は必ずトーク画面へ。⚙が開いたままだと設定パネルに見え続ける（iPhone で特に）。
+    closeSettings();
+    if (typeof TryLab !== "undefined" && TryLab.stopAll) TryLab.stopAll({ silent: true });
+    if ($("setup")) $("setup").classList.add("hidden");
+    if ($("stage")) $("stage").classList.remove("hidden");
+    if ($("bar")) $("bar").classList.remove("hidden");
+    requestAnimationFrame(syncBarPad);
+  }
+  function showSetupView() {
+    closeSettings();
+    if (typeof TryLab !== "undefined" && TryLab.stopAll) TryLab.stopAll({ silent: true });
+    if ($("setup")) $("setup").classList.remove("hidden");
+    if ($("stage")) $("stage").classList.add("hidden");
+    if ($("bar")) $("bar").classList.add("hidden");
+    setState("idle");
+    syncBarPad();
+  }
+
+  // ---- 設定の「その場で試す」カード ----
+  const TryLab = (() => {
+    let ctrl = null;
+    let audioEl = null;
+    let activeId = null;
+    let gen = 0;
+    const BTN_PLAY = "▶ 試す";
+    const BTN_STOP = "■ 停止";
+
+    function sampleGuest(st) {
+      const lang = ($("tryLabLang") && $("tryLabLang").value) || "ja";
+      const map = (st && st.freetalk && st.freetalk.try_sample_guest)
+        || (st && st.voices && st.voices.compare_lines)
+        || {
+          ja: "ちがうよ。努力してないわけじゃなくて、全力じゃないだけ。",
+          en: "Not that I don't try — I just don't go all-out every time.",
+          ko: "노력 안 하는 게 아니라, 전력은 아닐 뿐이에요.",
+        };
+      return { lang, text: map[lang] || map.ja };
+    }
+    function voiceSample(st) {
+      const lang = ($("tryLabLang") && $("tryLabLang").value) || "ja";
+      const lines = (st && st.voices && st.voices.compare_lines) || {
+        ja: "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
+        en: "This is teatender. Tell me one short thought of yours.",
+        ko: "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
+      };
+      return { lang, text: lines[lang] || lines.ja };
+    }
+    function resetButtons() {
+      document.querySelectorAll(".try-card[data-try-id]").forEach((card) => {
+        const btn = card.querySelector("[data-try-btn]");
+        if (btn && !btn.disabled) btn.textContent = BTN_PLAY;
+      });
+      activeId = null;
+    }
+    function hardStopAudio() {
+      Voice.stop();
+      if (audioEl) {
+        try { audioEl.onended = null; audioEl.onerror = null; audioEl.pause(); audioEl.currentTime = 0; } catch (_) {}
+        try { if (audioEl.src && audioEl.src.startsWith("blob:")) URL.revokeObjectURL(audioEl.src); } catch (_) {}
+        audioEl = null;
+      }
+      if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (_) {}
+    }
+    function stopAll(opts) {
+      gen += 1;
+      if (ctrl) { try { ctrl.abort(); } catch (_) {} ctrl = null; }
+      hardStopAudio();
+      resetButtons();
+      if (!(opts && opts.silent)) log("try_stop_all", {});
+    }
+    function sessionBlocks() {
+      return !!(S.running && !S.ended);
+    }
+    function setCardBusy(id, busy) {
+      const card = document.querySelector('.try-card[data-try-id="' + id + '"]');
+      if (!card) return null;
+      const btn = card.querySelector("[data-try-btn]");
+      if (btn && !card.classList.contains("disabled")) btn.textContent = busy ? BTN_STOP : BTN_PLAY;
+      return card;
+    }
+    async function playBrowser(text, lang, myGen, onFirst) {
+      return new Promise((resolve) => {
+        if (!window.speechSynthesis) {
+          if (onFirst) onFirst();
+          return resolve("done");
+        }
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = STT[lang] || "ja-JP";
+        const pref = LANG_VOICE_PREFIX[lang] || "ja";
+        const vs = (speechSynthesis.getVoices() || []).filter((v) => (v.lang || "").toLowerCase().startsWith(pref));
+        if (vs.length) u.voice = vs[0];
+        u.rate = Math.max(0.7, Math.min(1.3, (+cfg("rate") || 92) / 100));
+        u.pitch = Math.max(0.7, Math.min(1.4, (+cfg("pitch") || 100) / 100));
+        let done = false;
+        const finish = (st) => { if (done) return; done = true; resolve(st); };
+        u.onstart = () => { if (myGen === gen && onFirst) onFirst(); };
+        u.onend = () => finish("done");
+        u.onerror = () => finish("done");
+        try { speechSynthesis.speak(u); } catch (_) { finish("done"); }
+      });
+    }
+    async function playServerVoice(voiceName, text, lang, signal, myGen, onFirst) {
+      const q = new URLSearchParams({
+        voice: voiceName, text, lang,
+        paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
+      });
+      const res = await fetch("/api/tts?" + q.toString(), { signal });
+      if (!res.ok) throw new Error("TTS " + res.status);
+      const blob = await res.blob();
+      if (myGen !== gen) return "cut";
+      const url = URL.createObjectURL(blob);
+      return await new Promise((resolve) => {
+        const a = new Audio(url);
+        audioEl = a;
+        let done = false;
+        const finish = (st) => {
+          if (done) return; done = true;
+          try { URL.revokeObjectURL(url); } catch (_) {}
+          if (audioEl === a) audioEl = null;
+          resolve(st);
+        };
+        a.onplay = () => { if (myGen === gen && onFirst) onFirst(); };
+        a.onended = () => finish("done");
+        a.onerror = () => finish("err");
+        a.play().catch(() => finish("err"));
+      });
+    }
+    async function speakLine(voiceName, text, lang, myGen, onFirst) {
+      if (voiceName === "browser" || voiceName === "aida") {
+        return playBrowser(text, lang, myGen, onFirst);
+      }
+      return playServerVoice(voiceName, text, lang, ctrl && ctrl.signal, myGen, onFirst);
+    }
+    function selectedSpeakVoice() {
+      return ($("setVoice") && $("setVoice").value)
+        || ($("ttsFree") && $("ttsFree").value)
+        || cfg("tts_free") || DEF_TTS_FREE || "browser";
+    }
+    async function runLlmCard(id, llm, st) {
+      if (sessionBlocks()) {
+        add("sys", "番組中は試せません");
+        return;
+      }
+      if (activeId === id) { stopAll(); return; }
+      stopAll({ silent: true });
+      const myGen = gen;
+      ctrl = new AbortController();
+      activeId = id;
+      const card = setCardBusy(id, true);
+      if (!card) return;
+      const replyEl = card.querySelector("[data-try-reply]");
+      const timeEl = card.querySelector("[data-try-timing]");
+      if (replyEl) replyEl.textContent = "生成中…";
+      if (timeEl) timeEl.textContent = "";
+      const { lang, text: guest } = sampleGuest(st);
+      const t0 = Date.now();
+      let firstMs = null;
+      try {
+        const j = await api("/api/freetalk/llm_try", { llm, lang, guest }, { signal: ctrl && ctrl.signal });
+        if (myGen !== gen) return;
+        if (j.usage) renderQuota(j.usage);
+        const r = j.result || {};
+        if (!r.ok) {
+          if (replyEl) replyEl.textContent = "失敗：" + (r.error || "unknown");
+          return;
+        }
+        if (replyEl) replyEl.textContent = r.text || "";
+        const voiceName = selectedSpeakVoice();
+        await speakLine(voiceName, r.text || "", lang, myGen, () => {
+          firstMs = Date.now() - t0;
+          if (timeEl) timeEl.textContent = "最初の音まで " + firstMs + "ms（声: " + voiceName + "）"
+            + (r.latency_ms != null ? " ／ LLM " + r.latency_ms + "ms" : "");
+        });
+        if (myGen === gen && firstMs == null && timeEl) {
+          timeEl.textContent = "LLM " + (r.latency_ms != null ? r.latency_ms + "ms" : "—") + "（音声なし）";
+        }
+      } catch (e) {
+        if (myGen !== gen) return;
+        if (e && e.name === "AbortError") return;
+        if (replyEl) replyEl.textContent = "エラー：" + (e.message || e);
+      } finally {
+        if (myGen === gen) {
+          setCardBusy(id, false);
+          activeId = null;
+          ctrl = null;
+        }
+      }
+    }
+    async function runVoiceCard(id, voiceName, st) {
+      if (sessionBlocks()) {
+        add("sys", "番組中は試せません");
+        return;
+      }
+      if (activeId === id) { stopAll(); return; }
+      stopAll({ silent: true });
+      const myGen = gen;
+      ctrl = new AbortController();
+      activeId = id;
+      const card = setCardBusy(id, true);
+      if (!card) return;
+      const timeEl = card.querySelector("[data-try-timing]");
+      const replyEl = card.querySelector("[data-try-reply]");
+      const { lang, text } = voiceSample(st);
+      if (replyEl) replyEl.textContent = text;
+      if (timeEl) timeEl.textContent = "再生中…";
+      const t0 = Date.now();
+      try {
+        await speakLine(voiceName, text, lang, myGen, () => {
+          if (timeEl) timeEl.textContent = "最初の音まで " + (Date.now() - t0) + "ms";
+        });
+      } catch (e) {
+        if (myGen !== gen) return;
+        if (e && e.name === "AbortError") return;
+        if (timeEl) timeEl.textContent = "エラー：" + (e.message || e);
+      } finally {
+        if (myGen === gen) {
+          setCardBusy(id, false);
+          activeId = null;
+          ctrl = null;
+        }
+      }
+    }
+    function render(st) {
+      const llmHost = $("llmTryCards");
+      const voiceHost = $("voiceTryCards");
+      if (!llmHost || !voiceHost) return;
+      const guest = sampleGuest(st);
+      if ($("tryLabGuestHint")) {
+        $("tryLabGuestHint").textContent = "ゲストの固定文（" + guest.lang + "）：" + guest.text;
+      }
+      if ($("tryLabLang") && !$("tryLabLang").dataset.bound) {
+        $("tryLabLang").dataset.bound = "1";
+        $("tryLabLang").value = cfg("lang") || "ja";
+        $("tryLabLang").addEventListener("change", () => render(S.status || st));
+      }
+      if ($("tryStopAll") && !$("tryStopAll").dataset.bound) {
+        $("tryStopAll").dataset.bound = "1";
+        $("tryStopAll").onclick = () => { Voice.unlock(); stopAll(); };
+      }
+
+      const llmOpts = ((st.llm && st.llm.options) || []).filter((o) => o.value !== "xai");
+      llmHost.innerHTML = "";
+      llmOpts.forEach((o) => {
+        const id = "llm:" + o.value;
+        const card = document.createElement("article");
+        card.className = "try-card" + (o.available === false ? " disabled" : "");
+        card.dataset.tryId = id;
+        const badge = o.paid ? "有料" : "無料";
+        const avail = o.available === false
+          ? ("利用不可：" + (o.note || o.cost || "キー未設定"))
+          : (o.note || o.cost || "利用可");
+        const costLine = o.paid
+          ? ("試し1回の目安：" + (o.value === "openai" ? "公式トークン単価あり・円換算は未確認" : "未確認"))
+          : "試し1回の目安：0円";
+        card.innerHTML =
+          '<div class="try-card-head"><span class="try-card-name"></span><span class="try-badge ' + (o.paid ? "paid" : "free") + '">' + badge + "</span></div>"
+          + '<p class="try-card-meta"></p>'
+          + '<p class="try-card-meta cost"></p>'
+          + '<p class="try-card-reply" data-try-reply></p>'
+          + '<p class="try-card-timing" data-try-timing></p>'
+          + '<div class="try-card-actions"><button type="button" data-try-btn>' + BTN_PLAY + "</button></div>";
+        card.querySelector(".try-card-name").textContent = o.label || o.value;
+        card.querySelector(".try-card-meta").textContent = avail;
+        card.querySelector(".try-card-meta.cost").textContent = costLine;
+        const btn = card.querySelector("[data-try-btn]");
+        if (o.available === false) {
+          btn.disabled = true;
+          btn.textContent = "試せません";
+        } else {
+          btn.onclick = () => { Voice.unlock(); runLlmCard(id, o.value, st); };
+        }
+        llmHost.appendChild(card);
+      });
+
+      const voiceOrder = ["browser", "aida", "gemini_tts", "chirp3_hd"];
+      const voiceOpts = (st.voices && st.voices.options) || [];
+      voiceHost.innerHTML = "";
+      voiceOrder.forEach((val) => {
+        const o = voiceOpts.find((x) => x.value === val);
+        if (!o) return;
+        const id = "voice:" + val;
+        const card = document.createElement("article");
+        card.className = "try-card" + (o.available === false ? " disabled" : "");
+        card.dataset.tryId = id;
+        const paid = !!o.paid || val === "chirp3_hd";
+        const badge = paid ? "有料" : "無料";
+        const avail = o.available === false
+          ? ("利用不可：" + (o.hint || "キー未設定"))
+          : (o.hint || "利用可");
+        const costLine = paid
+          ? ("試し1回の目安：" + (val === "chirp3_hd" ? "未確認" : "未確認"))
+          : "試し1回の目安：0円";
+        card.innerHTML =
+          '<div class="try-card-head"><span class="try-card-name"></span><span class="try-badge ' + (paid ? "paid" : "free") + '">' + badge + "</span></div>"
+          + '<p class="try-card-meta"></p>'
+          + '<p class="try-card-meta cost"></p>'
+          + '<p class="try-card-reply" data-try-reply></p>'
+          + '<p class="try-card-timing" data-try-timing></p>'
+          + '<div class="try-card-actions"><button type="button" data-try-btn>' + BTN_PLAY + "</button></div>";
+        card.querySelector(".try-card-name").textContent = o.label || val;
+        card.querySelector(".try-card-meta").textContent = avail;
+        card.querySelector(".try-card-meta.cost").textContent = costLine;
+        const btn = card.querySelector("[data-try-btn]");
+        if (o.available === false) {
+          btn.disabled = true;
+          btn.textContent = "試せません";
+        } else {
+          btn.onclick = () => { Voice.unlock(); runVoiceCard(id, val, st); };
+        }
+        voiceHost.appendChild(card);
+      });
+    }
+    return { render, stopAll, sessionBlocks };
+  })();
 
   // gear
   $("gear").onclick = () => {
