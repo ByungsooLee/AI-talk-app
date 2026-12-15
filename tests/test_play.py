@@ -227,7 +227,7 @@ class ReplyStyle(unittest.TestCase):
 
     def test_conversation_history_is_sent_to_the_llm(self):
         http = FakeHTTP([{"class": "on_topic", "reply": "一行目の話ですね。"}, {"class": "on_topic", "reply": "続きの話ですね。"}])
-        s = session()
+        s = session(reply_mode="llm")
         s.reactor = lp.Reactor("gemini", lp.GeminiClient(http=http, key_getter=lambda: "k"), max_calls=5, style="conversation")
         step_to(s, 1)
         s.interrupt("一行目、よかった", hold=True)
@@ -238,7 +238,7 @@ class ReplyStyle(unittest.TestCase):
     def test_gemini_failure_falls_back_without_dead_end(self):
         def boom(*a):
             return 429, {}, b"{}"
-        s = session()
+        s = session(reply_mode="llm")
         s.reactor = lp.Reactor("gemini", lp.GeminiClient(http=boom, key_getter=lambda: "k"), max_calls=5, style="conversation")
         step_to(s, 1)
         r = s.interrupt("こんにちは", hold=True)
@@ -262,9 +262,11 @@ class Settings(unittest.TestCase):
         self.assertEqual(r["settings"]["opening_style"], "A")
         self.assertTrue(r["settings"]["say_name"])
         self.assertEqual(r["settings"]["reply_style"], "conversation")
+        self.assertEqual(r["settings"]["reply_mode"], "prepared")
         info = self.state.settings_info()
         self.assertEqual([p["value"] for p in info["scene_profiles"]], ["dandy", "classic", "motif_m1", "motif_m2", "motif_m3"])
         self.assertTrue(info["default_show_unapproved"])
+        self.assertEqual(info["default_reply_mode"], "prepared")
 
     def test_each_scene_profile_switches_the_catalog(self):
         for p in app.SCENE_PROFILES:
@@ -428,11 +430,11 @@ class Frontend(unittest.TestCase):
     def test_play_page_has_the_switches_and_barge_in(self):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setOpening"', 'id="setName"', 'id="setUnapproved"',
-                  'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setAutoMic"',
+                  'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setReply"', 'id="setReplyMode"', 'id="setAutoMic"',
                   'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setTurns"', 'id="script"', 'id="llm"',
                   'id="setShowCues"', 'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
-                  "話しかけ中の音楽", "小さく流す", "止める"):
+                  "話しかけ中の音楽", "小さく流す", "止める", "返事の方式"):
             self.assertIn(k, html)
         self.assertIn("音楽", html)
         self.assertIn("詳細", html)
@@ -442,11 +444,12 @@ class Frontend(unittest.TestCase):
         self.assertNotIn('class="vol"', html)
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        for k in ("echoCancellation: true", "/api/resume", "hold: !last", "cut_line", "webkitSpeechRecognition",
+        for k in ("echoCancellation: true", "/api/resume", "/api/silence", "hold: !last", "cut_line", "webkitSpeechRecognition",
                   "isEcho", "Voice.stop()", "Voice.unlock", "onstart", "splitSentences",
                   "aiSpeakingGate", "voicebarge", "ignored_during_ai", "replay_skip",
                   "userTurnBgm", "beginUserTurn", "talkbgm", "orderEventsForPlayback",
-                  "sfx_play", "SFX_WAIT_CAP_SEC"):
+                  "sfx_play", "SFX_WAIT_CAP_SEC", "speakAida", "voice_src", "reply_mode",
+                  "replymode: \"prepared\"", "preloadAida"):
             self.assertIn(k, js)
         mx = (ROOT / "static" / "mixer.js").read_text(encoding="utf-8")
         for k in ("LISTEN_DUCK_BGM", "beginUserTurn", "endUserTurn", "userTurnMode", 'key === "voice"'):

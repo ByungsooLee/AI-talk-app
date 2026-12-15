@@ -36,7 +36,8 @@ def load_session_log(path):
 
 
 def _run(script, interrupts):
-    s = NarratorSession(script, include_control=False)
+    # 書き出しは台本のモック反応で再現（用意した返事プールはランダムなので使わない）
+    s = NarratorSession(script, include_control=False, reply_mode="llm")
     plan = {}
     for it in interrupts or []:
         plan.setdefault(int(it["at"]), []).append(it["text"])

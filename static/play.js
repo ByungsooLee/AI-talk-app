@@ -63,7 +63,7 @@
   }
 
   // ---------------- 設定（画面右上の ⚙） ----------------
-  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", automic: "1", voicebarge: "0", talkbgm: "duck", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
+  const DEF = { profile: "dandy", voice: "", opening: "A", name: "1", unapproved: "1", reply: "conversation", replymode: "prepared", automic: "1", voicebarge: "0", talkbgm: "duck", sens: "5", window: "6", turns: "3", showcues: "0", speechdbg: "0", ttsv: "", rate: "92", pitch: "85" };
   function talkBgmMode() {
     const v = ($("setTalkBgm") && $("setTalkBgm").value) || cfg("talkbgm") || "duck";
     return v === "mute" ? "mute" : "duck";
@@ -73,7 +73,8 @@
     else Mixer.endUserTurn();
   }
   const cfg = (k) => LS(k, DEF[k]);
-  const VOICE_SHORT = { browser: "ブラウザ", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
+  const VOICE_SHORT = { aida: "阿井田 茂", browser: "端末の声", aivis_fumifumi: "fumifumi", aivis_lux: "Lux", algieba: "Algieba" };
+  const REPLY_MODE_SHORT = { prepared: "用意した返事", llm: "AIが考える" };
   const LLM_SHORT = { mock: "モック", gemini: "Gemini", xai: "xAI" };
   function fillSelect(el, opts, val, shortMap) {
     el.innerHTML = "";
@@ -106,6 +107,10 @@
     if (!$("setVoice").value || !$("setVoice").selectedOptions[0] || $("setVoice").selectedOptions[0].disabled) $("setVoice").value = vo.default;
     fillSelect($("setOpening"), se.opening_styles, cfg("opening"));
     fillSelect($("setReply"), se.reply_styles, cfg("reply"));
+    fillSelect($("setReplyMode"), se.reply_modes || [
+      { value: "prepared", label: "用意した返事", hint: "定型・課金なし" },
+      { value: "llm", label: "AIが考える", hint: "Gemini 無料枠" },
+    ], cfg("replymode") || se.default_reply_mode || "prepared");
     $("setName").checked = cfg("name") === "1"; $("setUnapproved").checked = cfg("unapproved") === "1";
     $("setAutoMic").checked = cfg("automic") === "1";
     $("setVoiceBarge").checked = cfg("voicebarge") === "1";
@@ -124,9 +129,11 @@
     syncHint("setVoice", "setVoiceHint");
     syncHint("setOpening", "setOpeningHint");
     syncHint("setReply", "setReplyHint");
+    syncHint("setReplyMode", "setReplyModeHint");
     const save = () => {
       setLS("profile", $("setProfile").value); setLS("voice", $("setVoice").value); setLS("opening", $("setOpening").value);
-      setLS("reply", $("setReply").value); setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
+      setLS("reply", $("setReply").value); setLS("replymode", $("setReplyMode").value || "prepared");
+      setLS("name", $("setName").checked ? 1 : 0); setLS("unapproved", $("setUnapproved").checked ? 1 : 0);
       setLS("automic", $("setAutoMic").checked ? 1 : 0); setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
       setLS("talkbgm", $("setTalkBgm").value === "mute" ? "mute" : "duck");
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value); setLS("turns", $("setTurns").value);
@@ -138,8 +145,9 @@
       voiceBadge(); applyShowCues(); applySpeechDebug(); syncBrowserVoiceOpts();
       syncHint("setProfile", "setProfileHint"); syncHint("setVoice", "setVoiceHint");
       syncHint("setOpening", "setOpeningHint"); syncHint("setReply", "setReplyHint");
+      syncHint("setReplyMode", "setReplyModeHint");
     };
-    ["setProfile", "setVoice", "setOpening", "setReply", "setName", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
+    ["setProfile", "setVoice", "setOpening", "setReply", "setReplyMode", "setName", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setTurns", "setShowCues", "setSpeechDebug", "setTtsVoice"].forEach((id) => $(id).addEventListener("change", save));
     $("setSens").addEventListener("input", save);
     $("setRate").addEventListener("input", save);
     $("setPitch").addEventListener("input", save);
@@ -162,10 +170,16 @@
     }
   }
   function syncBrowserVoiceOpts() {
-    const browser = ($("setVoice").value || "browser") === "browser";
-    $("browserVoiceOpts").classList.toggle("hidden", !browser);
+    const v = $("setVoice").value || "browser";
+    $("browserVoiceOpts").classList.toggle("hidden", v !== "browser");
   }
-  function voiceBadge() { const o = $("setVoice").selectedOptions[0]; $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—"); }
+  function voiceBadge() {
+    const o = $("setVoice").selectedOptions[0];
+    const rm = $("setReplyMode") && $("setReplyMode").selectedOptions[0];
+    $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—")
+      + (rm ? "　返事: " + (REPLY_MODE_SHORT[rm.value] || rm.textContent) : "");
+  }
+  function replyMode() { return ($("setReplyMode") && $("setReplyMode").value) || cfg("replymode") || "prepared"; }
   $("gear").onclick = () => {
     const open = !$("settings").classList.toggle("hidden");
     $("gear").setAttribute("aria-expanded", open ? "true" : "false");
@@ -175,10 +189,13 @@
   // ---------------- 声 ----------------
   const Voice = (() => {
     let src = null, utter = null, resolveCur = null, gainNode = null, cancelled = false;
+    let aidaEl = null;                 // HTMLAudioElement（阿井田 MP3）
     const utterKeep = [];              // GC 防止（Safari）
     const cache = new Map();
+    const aidaPreload = new Map();     // url -> HTMLAudioElement
     const sayText = (t) => t.replace(/teatender/gi, "ティーテンダー").replace(/（間）/g, "、").replace(/\[[^\]]*\]/g, "").trim();
-    function provider() { return $("setVoice").value || "browser"; }
+    function provider() { return $("setVoice").value || "aida"; }
+    function useAida() { return provider() === "aida"; }
     function fetchBuf(voice, text) {
       const k = voice + "|" + text;
       if (!cache.has(k)) {
@@ -194,9 +211,29 @@
       }
       return cache.get(k);
     }
-    function prefetch(texts) {
-      const v = provider(); if (v === "browser") return;
-      for (const t of texts || []) { const s = sayText(t); if (s) fetchBuf(v === "algieba" ? "algieba" : v, s); }
+    function preloadAida(url) {
+      if (!url || aidaPreload.has(url)) return;
+      try {
+        const a = new Audio();
+        a.preload = "auto";
+        a.src = url;
+        aidaPreload.set(url, a);
+        if (aidaPreload.size > 24) {
+          const first = aidaPreload.keys().next().value;
+          aidaPreload.delete(first);
+        }
+      } catch (_) {}
+    }
+    function prefetch(items) {
+      // items: string[] | {text, audio?}[]
+      const v = provider();
+      for (const it of items || []) {
+        const url = (it && typeof it === "object") ? it.audio : null;
+        const text = (it && typeof it === "object") ? (it.text || "") : it;
+        if (v === "aida" && url) { preloadAida(url); continue; }
+        if (v === "browser" || v === "aida") continue;
+        const s = sayText(text); if (s) fetchBuf(v === "algieba" ? "algieba" : v, s);
+      }
     }
     function fallbackVoice() {
       const vo = S.status && S.status.voices; return vo && vo.aivis ? "aivis_fumifumi" : "browser";
@@ -336,7 +373,17 @@
     function unlock() {
       // ユーザー操作の同期スタック内で呼ぶ。
       // 重要: Chrome では cancel()→speak() すると次の発話が落ちる／無音発話が終わらずキューが詰まる。
-      if (!window.speechSynthesis) return;
+      // 阿井田 MP3 も同じジェスチャで HTMLAudio を解禁する（iPhone Safari）。
+      try {
+        // ジェスチャ内で HTMLAudio を解禁（発話中判定は resolveCur のみを見る）
+        const unlockA = new Audio();
+        unlockA.muted = true;
+        unlockA.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAACJWAAACABAAZGF0YQAAAAA=";
+        const p = unlockA.play();
+        if (p && p.then) p.then(() => { try { unlockA.pause(); } catch (_) {} }).catch(() => {});
+        aidaEl = aidaEl || unlockA;
+      } catch (_) {}
+      if (!window.speechSynthesis) { speechLog("unlock", { safari: isSafariLike(), aida: true }); return; }
       try {
         const syn = speechSynthesis;
         try { syn.getVoices(); } catch (_) {}
@@ -349,7 +396,7 @@
           syn.speak(u);
           try { if (syn.paused) syn.resume(); } catch (_) {}
         }
-        speechLog("unlock", { safari: isSafariLike() });
+        speechLog("unlock", { safari: isSafariLike(), aida: true });
       } catch (e) { speechLog("unlock_error", { e: String(e) }); }
     }
     function ratePitch() {
@@ -511,27 +558,121 @@
         try { s.start(); } catch (_) { if (onCaption) onCaption(); resolve("done"); }
       });
     }
+    function stopAidaEl() {
+      if (!aidaEl) return;
+      try { aidaEl.onended = null; aidaEl.onerror = null; aidaEl.onplay = null; } catch (_) {}
+      try { aidaEl.pause(); aidaEl.currentTime = 0; } catch (_) {}
+    }
+    async function speakAida(url, text, onCaption) {
+      cancelled = false;
+      if (!url) return "done";
+      try {
+        const ctx = Mixer.ensure();
+        if (ctx && ctx.state === "suspended") await ctx.resume();
+      } catch (_) {}
+      return new Promise((resolve) => {
+        if (cancelled) return resolve("cut");
+        let finished = false;
+        const finish = (status) => {
+          if (finished) return;
+          finished = true;
+          resolveCur = null;
+          try { if (aidaEl) { aidaEl.onended = null; aidaEl.onerror = null; aidaEl.onplay = null; } } catch (_) {}
+          resolve(status);
+        };
+        resolveCur = (forced) => {
+          stopAidaEl();
+          finish(forced || "cut");
+        };
+        let a = aidaPreload.get(url);
+        if (!a) {
+          a = new Audio();
+          a.preload = "auto";
+          a.src = url;
+        }
+        aidaEl = a;
+        a.muted = false;
+        a.volume = 1;
+        let started = false;
+        const safety = setTimeout(() => {
+          if (finished) return;
+          if (!started) {
+            speechLog("aida_no_start", { url });
+            stopAidaEl();
+            finish("fallback");
+          } else {
+            speechLog("aida_safety_end", { url });
+            stopAidaEl();
+            finish(cancelled ? "cut" : "done");
+          }
+        }, 60000);
+        a.onplay = () => {
+          if (started) return;
+          started = true;
+          hideSpeechFail();
+          speechLog("aida_onstart", { url });
+          if (onCaption) onCaption();
+        };
+        a.onended = () => {
+          clearTimeout(safety);
+          speechLog("aida_onend");
+          finish(cancelled ? "cut" : "done");
+        };
+        a.onerror = () => {
+          clearTimeout(safety);
+          speechLog("aida_onerror", { url });
+          stopAidaEl();
+          finish("fallback");
+        };
+        const p = a.play();
+        if (p && p.then) {
+          p.then(() => { /* onplay fires */ }).catch((e) => {
+            clearTimeout(safety);
+            speechLog("aida_play_reject", { e: String(e) });
+            stopAidaEl();
+            finish("fallback");
+          });
+        }
+      });
+    }
     async function speak(text, opts) {
       const say = sayText(text); if (!say) return "done";
-      let how = provider();
-      const onCaption = () => {
+      let how = (opts && opts.forceDevice) ? "browser" : provider();
+      const audioUrl = (how === "aida" && opts && opts.audio) ? opts.audio : null;
+      const replyModeNow = replyMode();
+      const onCaption = (voiceSrc) => {
         noteAiSpeech(text);
         $("nowText").textContent = text;
         $("now").classList.remove("cut");
-        log("speak", { text, voice: how });
+        const vs = voiceSrc || (how === "aida" ? "aida" : "device");
+        log("speak", { text, voice: how, voice_src: vs, reply_mode: replyModeNow });
+        speechLog("line", { voice_src: vs, reply_mode: replyModeNow, text: text.slice(0, 40) });
         if (opts && opts.onLog) opts.onLog();
       };
       Mixer.narration("voice", true);
       hideSpeechFail();
       let r = "done";
       try {
-        if (how !== "browser") {
+        // 阿井田: イベントに audio があれば MP3。無ければ端末の声へ。
+        if (how === "aida" && audioUrl) {
+          if (S.cutPending) return "cut";
+          r = await speakAida(audioUrl, say, () => onCaption("aida"));
+          if (r === "fallback") {
+            how = "browser(予備)";
+            r = await speakBrowser(say, () => onCaption("device"));
+          }
+        } else if (how === "aida") {
+          // 声設定は阿井田だがクリップ無し → 端末
+          r = await speakBrowser(say, () => onCaption("device"));
+        } else if (how !== "browser") {
           let buf = await fetchBuf(how === "algieba" ? "algieba" : how, say);
           if (!buf && how === "algieba") { how = fallbackVoice(); buf = how === "browser" ? null : await fetchBuf(how, say); }
           if (S.cutPending) return "cut";
-          if (buf) { r = await speakBuffer(buf, onCaption); }
-          else { how = how === "browser" ? how : "browser(予備)"; r = await speakBrowser(say, onCaption); }
-        } else { r = await speakBrowser(say, onCaption); }
+          if (buf) { r = await speakBuffer(buf, () => onCaption("device")); }
+          else { how = how === "browser" ? how : "browser(予備)"; r = await speakBrowser(say, () => onCaption("device")); }
+        } else {
+          r = await speakBrowser(say, () => onCaption("device"));
+        }
       } finally {
         Mixer.narration("voice", false);
         markAiSpeakEnd();
@@ -542,6 +683,7 @@
       cancelled = true;
       speechLog("stop_cancel");
       if (src) { try { src.stop(); } catch (_) {} src = null; }
+      stopAidaEl();
       // ユーザー割り込み時のみ cancel。通常のチャンク間では使わない
       if (window.speechSynthesis) { try { speechSynthesis.cancel(); } catch (_) {} }
       if (resolveCur) { const r = resolveCur; resolveCur = null; r("cut"); }
@@ -549,19 +691,24 @@
     }
     async function tryListen() {
       const sample = "こんばんは。teatender です。少しだけお付き合いください。";
+      const sampleAudio = "/static/voice/aida/88c287b9dd13f708.mp3";
       cancelled = false;
       hideSpeechFail();
       speechLog("try_listen");
+      if (useAida()) {
+        return speak(sample, { audio: sampleAudio });
+      }
       // 試しに聴く: cancel せず、キューが空いてから発話（Chrome 対策）
       if (window.speechSynthesis) await waitSynthIdle(2000);
       return speakBrowser(sample, () => { $("nowText").textContent = sample; });
     }
+    // resolveCur があるときだけ「発話中」。unlock 用の空 Audio を speaking と誤認しない
     const speaking = () => !!resolveCur;
     return {
       speak, stop, prefetch, speaking, sayText, unlock, refreshTtsVoices, tryListen,
       waitVoices, pickJaVoice, splitSentences, clearSpeechDebug, speechLog,
       getSpeechDebug: () => speechDbg.slice(),
-      safetyMsFor, waitSynthIdle, isSafariLike,
+      safetyMsFor, waitSynthIdle, isSafariLike, preloadAida, useAida,
     };
   })();
 
@@ -811,7 +958,8 @@
     const rawEvs = r.events || [];
     const evs = orderEventsForPlayback(rawEvs);
     if (r.prefetch) Voice.prefetch(r.prefetch);
-    Voice.prefetch(evs.filter((e) => e.kind === "speech").map((e) => e.text));
+    // 次クリップの audio URL も先読み（speech イベント自身 + prefetch）
+    Voice.prefetch(evs.filter((e) => e.kind === "speech").map((e) => ({ text: e.text, audio: e.audio })));
     S.speakingKind = kind; S.curLine = kind === "line" ? r.line : null;
     S.sfxActiveUntil = 0;
     for (let i = 0; i < evs.length; i++) {
@@ -823,8 +971,18 @@
         if (left > 0) await sleep(left);
         const sp = document.createElement("span");
         setState("speaking");
+        // 次の speech を先読み
+        for (let j = i + 1; j < evs.length; j++) {
+          if (evs[j].kind === "speech") { Voice.prefetch([{ text: evs[j].text, audio: evs[j].audio }]); break; }
+        }
         // キャプション／ログは読み上げ開始（onstart）まで出さない
+        // 声=阿井田 のときだけ MP3。AIが考える返事は端末の声（クリップ無し想定）
+        const llmReply = kind === "reply" && replyMode() === "llm";
+        const wantAida = Voice.useAida() && !llmReply;
+        const audio = wantAida ? (ev.audio || null) : null;
         const res = await Voice.speak(ev.text, {
+          audio,
+          forceDevice: llmReply,
           onLog: () => { sp.textContent = ev.text + " "; if (!sp.parentNode) body.appendChild(sp); },
         });
         if (res === "cut") { chip(body, "cut", "✂ ここで割り込み"); return { cut: true, rest: evs.slice(i), r, d, body }; }
@@ -935,7 +1093,19 @@
         add("sys", "（問いかけ：" + r.wait_sec + "秒、話しかけを待ちます）");
         const until = Date.now() + (r.wait_sec + 2) * 1000;
         while (Date.now() < until && !S.pending.length) { await waitFor(until - Date.now()); if (S.state === "listening") await waitFor(3000); }
-        if (!S.pending.length) userTurnBgm(false);
+        if (!S.pending.length) {
+          // 沈黙タイムアウト: 用意した返事モードなら silence_pool
+          if (replyMode() === "prepared") {
+            try {
+              const sil = await api("/api/silence", { session_id: S.sid });
+              if (sil && sil.events && sil.events.length) {
+                log("silence", { text: sil.text, reply_mode: sil.reply_mode });
+                await perform(sil, "reply");
+              }
+            } catch (e) { add("sys", "沈黙の返事エラー：" + e.message); }
+          }
+          userTurnBgm(false);
+        }
       } else await sleep(250);
     }
   }
@@ -948,6 +1118,7 @@
       engine: "narrator", script: $("script").value, llm: $("llm").value,
       scene_profile: $("setProfile").value, opening_style: $("setOpening").value, say_name: $("setName").checked,
       show_unapproved: $("setUnapproved").checked, reply_style: $("setReply").value,
+      reply_mode: replyMode(),
     };
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {

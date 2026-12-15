@@ -40,7 +40,8 @@ with sync_playwright() as p:
     page.on("pageerror", lambda e: print("PAGEERROR", e))
     page.goto(BASE + "/play?pass=" + pw)
     page.evaluate("""() => { localStorage.setItem('ttp_automic','0'); localStorage.setItem('ttp_llm','%s');
-                     localStorage.setItem('ttp_voice','aivis_fumifumi'); localStorage.setItem('ttp_script','future-song-now-01.json');
+                     localStorage.setItem('ttp_voice','aida'); localStorage.setItem('ttp_replymode','prepared');
+                     localStorage.setItem('ttp_script','future-song-now-01.json');
                      localStorage.setItem('ttp_window','4'); }""" % llm)
     page.reload()
     page.wait_for_selector("#script option", state="attached")

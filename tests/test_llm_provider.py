@@ -64,7 +64,7 @@ def err(status, message="x", headers=None):
 
 
 def make_session(http, key=FAKE_KEY, max_calls=None, provider="gemini", live=None):
-    s = NarratorSession(parse_json_script(SAMPLE), backend=LocalFileBackend())
+    s = NarratorSession(parse_json_script(SAMPLE), backend=LocalFileBackend(), reply_mode="llm")
     client = lp.GeminiClient(http=http, key_getter=lambda: key)
     s.reactor = lp.Reactor(provider, client if provider == "gemini" else (lp.XAIClient(live) if live else None), max_calls)
     s.opening()
@@ -253,7 +253,7 @@ class SessionTests(unittest.TestCase):
 
     def test_mock_provider_keeps_old_behaviour_and_never_calls(self):
         http = FakeHTTP(dec("on_topic", "呼ばれない"))
-        s = NarratorSession(parse_json_script(SAMPLE), backend=LocalFileBackend())
+        s = NarratorSession(parse_json_script(SAMPLE), backend=LocalFileBackend(), reply_mode="llm")
         s.reactor = lp.make_reactor("mock", http=http)
         s.opening()
         s.step()
@@ -346,7 +346,7 @@ class AppTests(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if k != lp.GEMINI_KEY_ENV}
         with mock.patch.dict(os.environ, env, clear=True):
             base = self.serve(app.AppState())
-            r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json", "llm": "gemini"})
+            r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json", "llm": "gemini", "reply_mode": "llm"})
             self.assertEqual(r["llm"], "gemini")
             sid = r["session_id"]
             self.post(base, "/api/next", {"session_id": sid})
@@ -361,7 +361,7 @@ class AppTests(unittest.TestCase):
             state = app.AppState(llm="gemini")
             state.llm_http = http
             base = self.serve(state)
-            r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json"})      # 既定がgemini
+            r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json", "reply_mode": "llm"})  # Gemini 返事を検証
             self.assertEqual(r["ai"]["label"], "AI: Gemini")
             self.post(base, "/api/next", {"session_id": r["session_id"]})
             res = self.post(base, "/api/interrupt", {"session_id": r["session_id"], "text": "いい歌ですね"})
@@ -378,7 +378,7 @@ class AppTests(unittest.TestCase):
 
     def test_xai_selected_without_live_falls_back_never_calls(self):
         base = self.serve(app.AppState())
-        r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json", "llm": "xai"})
+        r = self.post(base, "/api/start", {"engine": "narrator", "script": "t.json", "llm": "xai", "reply_mode": "llm"})
         self.post(base, "/api/next", {"session_id": r["session_id"]})
         res = self.post(base, "/api/interrupt", {"session_id": r["session_id"], "text": "いい歌ですね"})
         self.assertEqual(res["ai"]["label"], "AI: 台本のみ（未許可）")
@@ -506,7 +506,7 @@ class DecisionTests(unittest.TestCase):
 
 class HeuristicTests(unittest.TestCase):
     def mock_session(self, script=SAMPLE):
-        s = NarratorSession(parse_json_script(script), backend=LocalFileBackend())
+        s = NarratorSession(parse_json_script(script), backend=LocalFileBackend(), reply_mode="llm")
         s.opening()
         return s
 

@@ -5,7 +5,7 @@
 
 - サーバーは **Python 3（標準ライブラリだけ）**。追加のパッケージは不要です。
 - 既定は**モック**で動きます（有料APIは呼びません）。`GEMINI_API_KEY` があれば、返事に Gemini の無料枠を使います。
-- 声の既定はブラウザの読み上げです。無料の AivisSpeech を入れると、より自然な声で読めます。
+- 声の既定は事前読み上げの **阿井田 茂**（`static/voice/aida/`、課金なし）です。無い文や「端末の声」設定時はブラウザの読み上げにフォールバックします。
 - BGM・効果音はすべて自作の音で、ブラウザの Web Audio でその場で鳴らします。
 
 ## 動かし方
@@ -57,9 +57,20 @@ python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI
 - 再起動のたびにディスク上の `logs/` などは消えます（永続ディスクはありません）。
 - `GEMINI_API_KEY` や合言葉はコミットしないでください（`.env` も同様）。
 
-Render 上ではローカルの AivisSpeech エンジンには届きません。既定の声はブラウザの `speechSynthesis` に自動で切り替わります。
+Render 上でも阿井田の事前 MP3 はそのまま使えます。ローカルの AivisSpeech エンジン（fumifumi / Lux のライブ合成）には届かないので、それらを選んだときは端末の声に落ちます。
 
-## AivisSpeech（任意・無料の声）
+## 阿井田 茂（既定・事前読み上げ）
+台本行・定型の返事・沈黙時の一言を、AivisSpeech で事前合成した MP3 として同梱しています。
+- 置き場：`static/voice/aida/`（`manifest.json` + `<key>.mp3`）
+- **クレジット：** AivisSpeech 阿井田 茂（AivisHub `47e53151-a378-46f3-abee-ce13aa07feb1`, ACML 1.0）
+- キー：`sha1(NFKC正規化＋前後空白除去した発話文)` の先頭16桁
+- マニフェストに無い文は端末の Web Speech にフォールバックします
+
+## 返事の方式（既定：用意した返事）
+- **用意した返事（既定）**：LLM を呼ばず、`reply_pool` / `silence_pool` の定型を再生（課金ゼロ）
+- **AIが考える**：Gemini 無料枠などで返事を生成（読み上げは端末の声）
+
+## AivisSpeech（任意・ライブ合成）
 1. [AivisSpeech](https://aivis-project.com/) をインストールして起動します（エンジンが `http://127.0.0.1:10101` で待ち受けます）。
 2. AivisSpeech の中で、使う声のモデル（fumifumi / Lux。どちらも ACML 1.0 で商用可）を入れておきます。
 3. アプリの「⚙ 設定」→「声」で `AivisSpeech fumifumi` か `AivisSpeech Lux` を選びます。
@@ -70,11 +81,12 @@ Render 上ではローカルの AivisSpeech エンジンには届きません。
 ## 設定パネル（画面右上の「⚙ 設定」）
 まだ決めていない項目は、ここでいつでも切り替えられます。
 - **BGM の選曲**：dandy / classic / M1 / M2 / M3
-- **声**：ブラウザの読み上げ / AivisSpeech fumifumi / AivisSpeech Lux / Algieba（作り置きのみ）
+- **声**：阿井田 茂（既定） / 端末の声 / AivisSpeech fumifumi / Lux / Algieba（作り置きのみ）
+- **返事の方式**：用意した返事（既定） / AIが考える（Gemini無料枠）
 - **オープニングの型**：A 夜 / B 朝 / C 話から入る
 - **冒頭で「teatender」と名乗るか**
 - **確認待ちの台本も出すか**
-- **返事の型**（会話向け / 厳しめ）
+- **返事の型**（AIが考えるとき：会話向け / 厳しめ）
 - マイク自動、割り込みの感度、会話を待つ秒数、往復の上限
 
 画面のボタン：
@@ -124,4 +136,5 @@ tools/              補助スクリプト
 使わないもの：Pixabay・Sonniss・Mixkit・魔王魂・効果音ラボ・DOVA-SYNDROME（アプリでのファイル配布が規約上グレー、または対象外のため）。Spotify などの配信音源は BGM・効果音に使わず、声とも重ねません（[Spotify Developer Policy](https://developer.spotify.com/policy)）。
 
 ### 声
-- AivisSpeech の fumifumi / Lux：ACML 1.0（商用可・クレジット任意）。声のファイルはリポジトリに含めていません。
+- AivisSpeech 阿井田 茂（事前読み上げ・同梱）：ACML 1.0（AivisHub `47e53151-a378-46f3-abee-ce13aa07feb1`）。詳細は `static/voice/aida/README.md`。
+- AivisSpeech の fumifumi / Lux（ライブ合成）：ACML 1.0（商用可・クレジット任意）。声のファイルはリポジトリに含めていません。

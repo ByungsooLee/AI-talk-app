@@ -88,11 +88,12 @@ def describe(ev):
 
 
 class CueEngine:
-    def __init__(self, backend=None, cpm=CPM):
+    def __init__(self, backend=None, cpm=CPM, aida=None):
         self.backend = backend or MockBackend()
         self.cpm = cpm
         self.t = 0.0
         self.events = []
+        self.aida = aida  # narrator.aida_voice.AidaBank | None
 
     def emit(self, kind, dur=0.0, **kw):
         ev = {"t": round(self.t, 2), "kind": kind, "dur": round(dur, 2), "label": "", "text": "", **kw}
@@ -102,7 +103,10 @@ class CueEngine:
         return ev
 
     def speak(self, text, **kw):
-        return self.emit("speech", speech_seconds(text, self.cpm), text=text, **kw)
+        ev = self.emit("speech", speech_seconds(text, self.cpm), text=text, **kw)
+        if self.aida:
+            self.aida.attach(ev)
+        return ev
 
     def deliver(self, items, **where):
         """Item のリストを時間軸に流して、イベント（dict）のリストを返す。"""

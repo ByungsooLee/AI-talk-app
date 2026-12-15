@@ -55,14 +55,19 @@ class NarratorSession:
 
     def __init__(self, script, llm=None, backend=None, profile=None, music=None, cpm=CPM, seed="narrator",
                  include_control=True, pickup_wait=6, sound_library=None, sfx_catalog=None, theme_jingle=False,
-                 intro_lines=None, intro_after_first=None):
+                 intro_lines=None, intro_after_first=None, aida=None, reply_mode="prepared"):
         if isinstance(script, str):
             script = parse(script) if "\n" in script else load_script(script)
         self.script = script
         self.llm = llm or MockLLM()
         if self.llm.is_live:
             raise RuntimeError("語りモードはモック専用です（実APIは呼びません）")
-        self.engine = CueEngine(backend or MockBackend(), cpm)
+        from .aida_voice import get_bank
+        self.aida = aida if aida is not None else get_bank()
+        self.reply_mode = "llm" if reply_mode == "llm" else "prepared"
+        self._recent_reply_keys = []
+        self._recent_silence_keys = []
+        self.engine = CueEngine(backend or MockBackend(), cpm, aida=self.aida if self.aida.available else None)
         self.taste = TasteBuilder(TasteProfile())
         if profile:
             # 旧 API 互換：dict プロファイルを好みに流し込む
@@ -277,10 +282,11 @@ class NarratorSession:
                 cls_key = cls
             info["class_key"] = cls_key
             cls = cls_key
-        # 1b) LLM（gemini / xai）：1回の呼び出しで「判定」と「返事」をもらう。失敗・不正なJSONなら上のキーワード判定のまま
+        # 1b) LLM（gemini / xai）：返事の方式が llm のときだけ。用意した返事モードでは呼ばない（無料枠・課金ゼロ）
         ai, ai_reply = None, None
         ai_sfx, ai_has_sfx = None, False
-        llm_on = self.reactor is not None and self.reactor.provider != "mock" and cls not in ("end", "declined")
+        prepared = self.reply_mode == "prepared" and self.aida and self.aida.available
+        llm_on = (not prepared) and self.reactor is not None and self.reactor.provider != "mock" and cls not in ("end", "declined")
         if llm_on:
             ctx = self._llm_context(text, cur_seg, pos0, at_pickup)
             if held is not None and held["turns"]:
@@ -306,8 +312,16 @@ class NarratorSession:
                                       SAFE_FALLBACK["tangent" if cls == "tangent" else "default"])
         reaction = pr["pick"]["text"]
         self.last_plan = pr["pick"]["plan"]
-        # 2a) LLM の返事を使う。使えなければ台本のみ（中立なあいづち）。台本・戻りの一言は変えない
-        if llm_on:
+        # 2a) 用意した返事 / LLM の返事。台本・戻りの一言は変えない
+        if prepared and cls not in ("end", "declined"):
+            t, key = self.aida.pick_pool(self.aida.reply_pool, self._recent_reply_keys[-3:], radio.stable_rng("aida_reply", seed))
+            if t:
+                reaction = t
+                self._recent_reply_keys.append(key)
+                if len(self._recent_reply_keys) > 12:
+                    self._recent_reply_keys = self._recent_reply_keys[-12:]
+                ai = {"provider": "prepared", "label": "用意した返事", "state": "ok", "reply_source": "pool"}
+        elif llm_on:
             reaction = ai_reply or (reaction if cls == "end" else radio.stable_rng("neutral_ack", seed).choice(NEUTRAL_ACKS))
         # 2b) sound_director：動的 SFX（play_sfx / タグ照合）→ cue_guard でレート制限
         mood = self.taste.profile.mood or _mood_for(cur_seg)
@@ -450,6 +464,36 @@ class NarratorSession:
         if i >= len(lines):
             return []
         return [it.text for it in lines[i].items if it.type == "speech" and it.text][:3]
+
+    def next_speech_prefetch(self):
+        """prefetch 用: [{text, audio?}, ...]。"""
+        out = []
+        for t in self.next_speech_texts():
+            item = {"text": t}
+            if self.engine.aida:
+                url, dur, _k = self.engine.aida.lookup(t)
+                if url:
+                    item["audio"] = url
+                    if dur is not None:
+                        item["audio_dur"] = dur
+            out.append(item)
+        return out
+
+    def silence_line(self):
+        """問いかけ待ちで沈黙したとき。用意した返事モードなら silence_pool の一文を返す。"""
+        self.awaiting_pickup = False
+        if self.reply_mode != "prepared" or not (self.aida and self.aida.available and self.aida.silence_pool):
+            return self._pack("silence", [], "", extra={"silenced": True, "reply_mode": self.reply_mode})
+        t, key = self.aida.pick_pool(
+            self.aida.silence_pool, self._recent_silence_keys[-3:],
+            radio.stable_rng("aida_silence", self.seed, str(self.pos)))
+        if not t:
+            return self._pack("silence", [], "", extra={"silenced": True, "reply_mode": self.reply_mode})
+        self._recent_silence_keys.append(key)
+        if len(self._recent_silence_keys) > 8:
+            self._recent_silence_keys = self._recent_silence_keys[-8:]
+        ev = self.engine.speak(t, who="host", silence=True)
+        return self._pack("silence", [ev], t, extra={"silenced": True, "reply_mode": self.reply_mode})
 
     def resume(self):
         """会話（hold）を終えて、戻りの一言だけを返す。台本の次の行は step() で。"""

@@ -100,13 +100,16 @@ class Script:
 
 
 def derive_topic(title, kind):
+    """区切りの話題名。見出し（ネタN：…）のラベルを優先し、途中で切らない。"""
     if kind == "opening":
         return "オープニング"
     if kind == "closing":
         return "締め"
-    t = re.sub(r"^ネタ\s*\d+\s*[：:]\s*", "", title)
-    m = re.match(r"[^をにがはのでとへもや、。，\s]{2,10}", t)
-    return m.group(0) if m else t[:8]
+    t = re.sub(r"^ネタ\s*\d+\s*[：:]\s*", "", title or "").strip()
+    if not t:
+        return (title or "話題").strip() or "話題"
+    # 旧実装の t[:8] は「今はどんな歌を聞」のように語の途中で切れていた
+    return t
 
 
 def _kind(title):

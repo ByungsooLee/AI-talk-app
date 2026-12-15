@@ -34,6 +34,8 @@ def nonet():
 
 
 def session(path=SAMPLE, **kw):
+    # 割り込み・戻り構造の既存テストは LLM/モック返事前提（用意した返事は test_aida_voice）
+    kw.setdefault("reply_mode", "llm")
     return NarratorSession(load_script(path), **kw)
 
 
@@ -51,7 +53,13 @@ class ParserTests(unittest.TestCase):
 
     def test_segments(self):
         self.assertEqual([s.kind for s in self.sc.segments], ["opening", "riff", "riff", "riff", "closing"])
-        self.assertEqual([s.topic for s in self.sc.segments], ["オープニング", "スヌーズ", "階段", "冷蔵庫", "締め"])
+        self.assertEqual([s.topic for s in self.sc.segments], [
+            "オープニング",
+            "スヌーズという、いちばん優しい嘘",
+            "階段を一段踏み外した、あの0.5秒",
+            "冷蔵庫の奥にいる、賞味期限の先輩",
+            "締め",
+        ])
         self.assertEqual(self.sc.title, "teatender サンプル台本：語りモード「きょう考えてたこと」")
         self.assertEqual(len(self.sc.meta_notes), 1)       # 「本番の仕組みでの担当」は再生しない
         self.assertEqual([l.idx for l in self.sc.lines], list(range(len(self.sc.lines))))

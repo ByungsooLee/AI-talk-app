@@ -171,6 +171,9 @@ class AppState:
         reply_style = str(body.get("reply_style") or "conversation")
         if reply_style not in llm_provider.REPLY_STYLES:
             raise ValueError("返事の型が不正です")
+        reply_mode = str(body.get("reply_mode") or "prepared")
+        if reply_mode not in ("prepared", "llm"):
+            raise ValueError("返事の方式が不正です")
         if re.fullmatch(r"[\w.-]+\.json", name) and (JSON_SCRIPTS_DIR / name).is_file():
             if not show_unapproved and script_status(JSON_SCRIPTS_DIR, name) != APPROVED:
                 raise ValueError("この台本はまだ「使用OK」になっていません")
@@ -183,14 +186,17 @@ class AppState:
         cat = self.catalog_for(profile) if self.sfx_catalog else None
         before, after = intro_for(style, say_name)
         sess = NarratorSession(script, backend=CatalogBackend(cat) if cat else LocalFileBackend(), sfx_catalog=cat,
-                               theme_jingle=bool(cat and cat.theme_jingle), intro_lines=before, intro_after_first=after)
+                               theme_jingle=bool(cat and cat.theme_jingle), intro_lines=before, intro_after_first=after,
+                               reply_mode=reply_mode)
         choice = str(body.get("llm") or self.llm)
         if choice not in llm_provider.PROVIDERS:
             raise ValueError("llm が不正です")
-        sess.reactor = llm_provider.make_reactor(choice, live=self.live, http=self.llm_http, model=self.gemini_model, style=reply_style)
+        # 用意した返事モードでは LLM を使わない（モック reactor で十分）
+        react_provider = "mock" if reply_mode == "prepared" else choice
+        sess.reactor = llm_provider.make_reactor(react_provider, live=self.live, http=self.llm_http, model=self.gemini_model, style=reply_style)
         sess.settings = {"scene_profile": profile if cat is None or cat.scene_profile == profile else cat.scene_profile,
                          "opening_style": style, "say_name": say_name, "reply_style": reply_style,
-                         "show_unapproved": show_unapproved, "llm": choice}
+                         "reply_mode": reply_mode, "show_unapproved": show_unapproved, "llm": choice}
         sid = uuid.uuid4().hex
         sess.session_id = sid
         with self.lock:
@@ -249,8 +255,19 @@ class AppState:
         with self.lock:
             res = sess.step()
             self.write_log(sess)
-            res["prefetch"] = sess.next_speech_texts()
-        res.update(mode="mock", autoplay_music=False)
+            res["prefetch"] = sess.next_speech_prefetch()
+        res.update(mode="mock", autoplay_music=False, reply_mode=sess.reply_mode)
+        return res
+
+    def silence(self, body):
+        """問いかけ待ちで沈黙したとき（用意した返事モードなら silence_pool の一文）。"""
+        sess = self._get(body)
+        if not isinstance(sess, NarratorSession):
+            raise ValueError("語りモードのセッションではありません")
+        with self.lock:
+            res = sess.silence_line()
+            self.write_log(sess)
+        res.update(mode="mock", autoplay_music=False, reply_mode=sess.reply_mode)
         return res
 
     def interrupt(self, body):
@@ -262,8 +279,10 @@ class AppState:
         cut = cut if isinstance(cut, int) and not isinstance(cut, bool) else None
         with self.lock:
             res = sess.interrupt(text, hold=truthy(body.get("hold")), cut_line=cut)
+            if hasattr(sess, "next_speech_prefetch"):
+                res["prefetch"] = sess.next_speech_prefetch()
             self.write_log(sess)
-        res.update(mode="mock", sent=text, autoplay_music=False)
+        res.update(mode="mock", sent=text, autoplay_music=False, reply_mode=sess.reply_mode)
         return res
 
     def resume(self, body):
@@ -273,8 +292,10 @@ class AppState:
             raise ValueError("語りモードのセッションではありません")
         with self.lock:
             res = sess.resume()
+            if hasattr(sess, "next_speech_prefetch"):
+                res["prefetch"] = sess.next_speech_prefetch()
             self.write_log(sess)
-        res.update(mode="mock", autoplay_music=False)
+        res.update(mode="mock", autoplay_music=False, reply_mode=sess.reply_mode)
         return res
 
     def settings_info(self):
@@ -295,6 +316,11 @@ class AppState:
                 {"value": "strict", "label": "厳しめ", "hint": "言い換えだけ・質問なし"},
             ],
             "default_reply_style": "conversation", "default_show_unapproved": True,
+            "reply_modes": [
+                {"value": "prepared", "label": "用意した返事", "hint": "定型のあいづち（事前音声）。AIは呼ばない・課金なし"},
+                {"value": "llm", "label": "AIが考える", "hint": "Gemini 無料枠などで返事を生成（端末の声）"},
+            ],
+            "default_reply_mode": "prepared",
         }
 
     def sound_ack(self, body):
@@ -544,7 +570,7 @@ def make_handler(state, passcode=None):
                 return
             routes = {"/api/start": state.start, "/api/reply": state.reply, "/api/end": state.end,
                       "/api/next": state.next, "/api/interrupt": state.interrupt, "/api/notion/sync": state.notion_sync,
-                      "/api/sound_ack": state.sound_ack, "/api/resume": state.resume}
+                      "/api/sound_ack": state.sound_ack, "/api/resume": state.resume, "/api/silence": state.silence}
             fn = routes.get(self.path)
             if not fn:
                 return self._send(404, {"error": "not found"})

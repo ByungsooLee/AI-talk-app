@@ -18,7 +18,7 @@ from pathlib import Path
 APPROVED = "使用OK"
 MANIFEST = "manifest.json"
 
-from .script import parse
+from .script import derive_topic, parse
 
 CUE_TAG = {"bgm": "BGM", "sfx": "効果音", "se": "効果音"}
 
@@ -83,6 +83,9 @@ def parse_json_script(data):
     body = script.segments[:len(data["segments"])]
     for seg, src in zip(body, data["segments"]):
         seg.seg_id = src["seg_id"]
+        # 話題名はセグメント label を優先（語の途中で切らない）
+        label = _clean(src.get("label") or src.get("seg_id") or seg.title)
+        seg.topic = derive_topic(label, seg.kind)
         seg.return_line = _clean(src.get("return_line"))
         seg.mid_return_line = _clean(src.get("mid_return_line"))
         ask = _clean(src.get("ask"))

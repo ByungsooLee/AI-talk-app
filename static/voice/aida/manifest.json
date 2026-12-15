@@ -1,0 +1,1200 @@
+{
+ "voice": "aivis-aida-shigeru",
+ "style_id": 1310138976,
+ "style_name": "阿井田 茂 / ノーマル",
+ "speed": 0.92,
+ "engine": "AivisSpeech Engine 1.3.1 (local, free)",
+ "audio": "mp3 mono 24kHz 64kbps",
+ "normalize": "NFKC+strip, sha1 hex[:16]",
+ "lines": {
+  "bc51e0c521826b07": {
+   "text": "どうも、こんにちは。teatender の時間です。",
+   "tts_text": "どうも、こんにちは。ティーテンダーの時間です。",
+   "file": "bc51e0c521826b07.mp3",
+   "duration_sec": 3.43,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "d25bc6ae082c6775": {
+   "text": "この番組は、私がひとりで勝手にしゃべります。あなたは聞いてるだけでいい。お茶でも飲みながら、半分くらい聞き流してください。",
+   "tts_text": "この番組は、私がひとりで勝手にしゃべります。あなたは聞いてるだけでいい。お茶でも飲みながら、半分くらい聞き流してください。",
+   "file": "d25bc6ae082c6775.mp3",
+   "duration_sec": 9.02,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "cb28a6c13fe1e84a": {
+   "text": "今日はね、考えてたことが3つあります。全部どうでもいい話です。どうでもいい話ほど、人生には大事だったりするので。",
+   "tts_text": "今日わね、考えてたことが3つあります。全部どうでもいい話です。どうでもいい話ほど、人生には大事だったりするので。",
+   "file": "cb28a6c13fe1e84a.mp3",
+   "duration_sec": 9.31,
+   "source": "sample_narrator",
+   "note": "line",
+   "reading_fix": true
+  },
+  "07ad9c5a711f0ef0": {
+   "text": "毎朝、目覚ましが鳴りますよね。で、私は止める。そしてスヌーズを押す。",
+   "tts_text": "毎朝、目覚ましが鳴りますよね。で、私は止める。そしてスヌーズを押す。",
+   "file": "07ad9c5a711f0ef0.mp3",
+   "duration_sec": 6.05,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "1a8b976da99460c6": {
+   "text": "これ、冷静に考えるとすごいことしてるんです。「あと5分で、私は別人になって、さわやかに起きます」っていう約束を、自分自身と毎朝してる。で、毎朝破る。",
+   "tts_text": "これ、冷静に考えるとすごいことしてるんです。「あと5分で、私は別人になって、さわやかに起きます」っていう約束を、自分自身と毎朝してる。で、毎朝破る。",
+   "file": "1a8b976da99460c6.mp3",
+   "duration_sec": 11.83,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "aa35cdce78246e39": {
+   "text": "3回目くらいになると、もう交渉です。「わかった、わかった。じゃあ顔洗うのやめる。その代わりあと5分」。",
+   "tts_text": "3回目くらいになると、もう交渉です。「わかった、わかった。じゃあ顔洗うのやめる。その代わりあと5分」。",
+   "file": "aa35cdce78246e39.mp3",
+   "duration_sec": 7.75,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "e9549bfafdbd2e0b": {
+   "text": "誰と取引してるんでしょうね。たぶん、ちょっとだけ未来の自分です。いつも損な役回りの人。",
+   "tts_text": "誰と取引してるんでしょうね。たぶん、ちょっとだけ未来の自分です。いつも損な役回りの人。",
+   "file": "e9549bfafdbd2e0b.mp3",
+   "duration_sec": 7.27,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "179c1535d5f7b1e4": {
+   "text": "未来の私へ、いつもごめんなさい。たぶん明日も押します。",
+   "tts_text": "未来の私へ、いつもごめんなさい。たぶん明日も押します。",
+   "file": "179c1535d5f7b1e4.mp3",
+   "duration_sec": 4.56,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "d2e84de4b92018d2": {
+   "text": "これ、何か思い出すことあります？ なければ、次いきますね。",
+   "tts_text": "これ、何か思い出すことあります？ なければ、次いきますね。",
+   "file": "d2e84de4b92018d2.mp3",
+   "duration_sec": 4.63,
+   "source": "sample_narrator",
+   "note": "line (ask/pickup)"
+  },
+  "20e5b899539596c9": {
+   "text": "駅の階段で、「あと一段ある」と思って足を出したら、もう平らだった。ありますよね、あれ。",
+   "tts_text": "駅の階段で、「あと一段ある」と思って足を出したら、もう平らだった。ありますよね、あれ。",
+   "file": "20e5b899539596c9.mp3",
+   "duration_sec": 6.84,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "047f18b879a41d82": {
+   "text": "あの瞬間、体のほうは完全に崖から落ちてるつもりなんです。心臓がドンッてなって、頭の中では、なぜか人生の終わりの音楽が流れる。",
+   "tts_text": "あの瞬間、体のほうは完全に崖から落ちてるつもりなんです。心臓がドンッてなって、頭の中では、なぜか人生の終わりの音楽が流れる。",
+   "file": "047f18b879a41d82.mp3",
+   "duration_sec": 10.44,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "3faaf09099bf8a8a": {
+   "text": "……で、実際は一歩、地面に着いただけ。誰も見てない。でもなぜか、周りをキョロキョロ確認しちゃう。",
+   "tts_text": "……で、実際はいっぽ、地面に着いただけ。誰も見てない。でもなぜか、周りをキョロキョロ確認しちゃう。",
+   "file": "3faaf09099bf8a8a.mp3",
+   "duration_sec": 7.9,
+   "source": "sample_narrator",
+   "note": "line",
+   "reading_fix": true
+  },
+  "4ecf9d391d898895": {
+   "text": "人間って、本当に終わるときより、終わったと思った0.5秒のほうがドラマチックなんですよ。",
+   "tts_text": "人間って、本当に終わるときより、終わったと思った0.5秒のほうがドラマチックなんですよ。",
+   "file": "4ecf9d391d898895.mp3",
+   "duration_sec": 6.77,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "5580b2e33bca6b58": {
+   "text": "あとから一人で、ちょっと笑っちゃうところまでがセットです。",
+   "tts_text": "あとから一人で、ちょっと笑っちゃうところまでがセットです。",
+   "file": "5580b2e33bca6b58.mp3",
+   "duration_sec": 3.94,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "79ce54803a51001b": {
+   "text": "冷蔵庫の奥に、いつ買ったか分からないドレッシングがいませんか。",
+   "tts_text": "冷蔵庫の奥に、いつ買ったか分からないドレッシングがいませんか。",
+   "file": "79ce54803a51001b.mp3",
+   "duration_sec": 4.39,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "31789cc46bb2c3da": {
+   "text": "うちにいます。たぶん、私より先にこの家に住んでた先輩です。",
+   "tts_text": "うちにいます。たぶん、私より先にこの家に住んでた先輩です。",
+   "file": "31789cc46bb2c3da.mp3",
+   "duration_sec": 4.92,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "b70fab5f7a6a328b": {
+   "text": "ラベルを見る勇気がないんですよ。見たら、何かが終わる気がして。",
+   "tts_text": "ラベルを見る勇気がないんですよ。見たら、何かが終わる気がして。",
+   "file": "b70fab5f7a6a328b.mp3",
+   "duration_sec": 4.87,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "65f2f3b2ffcc10a4": {
+   "text": "……でも結局、見る。そしたら、まだ2週間あった。",
+   "tts_text": "……でも結局、見る。そしたら、まだ2週間あった。",
+   "file": "65f2f3b2ffcc10a4.mp3",
+   "duration_sec": 4.37,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "ace04a7909a5dd5c": {
+   "text": "生きてた。先輩、まだ現役でした。",
+   "tts_text": "生きてた。先輩、まだ現役でした。",
+   "file": "ace04a7909a5dd5c.mp3",
+   "duration_sec": 2.9,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "34b013c6a1267081": {
+   "text": "終わりって、だいたい思ってるより先にあるんですよね。ドレッシングも、たぶん私たちも。",
+   "tts_text": "終わりって、だいたい思ってるより先にあるんですよね。ドレッシングも、たぶん私たちも。",
+   "file": "34b013c6a1267081.mp3",
+   "duration_sec": 6.7,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "f6aa51a17377c6da": {
+   "text": "これで何か思い出したら、一言だけ教えてください。なければ、そのまま締めにいきます。",
+   "tts_text": "これで何か思い出したら、一言だけ教えてください。なければ、そのまま締めにいきます。",
+   "file": "f6aa51a17377c6da.mp3",
+   "duration_sec": 6.26,
+   "source": "sample_narrator",
+   "note": "line (ask/pickup)"
+  },
+  "eb3b7cb58fc5fbf1": {
+   "text": "今日は、スヌーズと、階段と、冷蔵庫の先輩の話でした。",
+   "tts_text": "今日は、スヌーズと、階段と、冷蔵庫の先輩の話でした。",
+   "file": "eb3b7cb58fc5fbf1.mp3",
+   "duration_sec": 4.39,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "118866732486d48b": {
+   "text": "3つとも、ちょっとした「終わった…」が、実は全然終わってなかった話です。",
+   "tts_text": "3つとも、ちょっとした「終わった…」が、実は全然終わってなかった話です。",
+   "file": "118866732486d48b.mp3",
+   "duration_sec": 5.71,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "9aa04aa28946c41c": {
+   "text": "明日の朝、スヌーズを押してしまったら、それはそれで。まだ終わってないってことです。",
+   "tts_text": "明日の朝、スヌーズを押してしまったら、それはそれで。まだ終わってないってことです。",
+   "file": "9aa04aa28946c41c.mp3",
+   "duration_sec": 5.74,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "9780d4fc6c9795bf": {
+   "text": "teatender、また次の休憩時間に。",
+   "tts_text": "ティーテンダー、また次の休憩時間に。",
+   "file": "9780d4fc6c9795bf.mp3",
+   "duration_sec": 3.34,
+   "source": "sample_narrator",
+   "note": "line"
+  },
+  "816489552fe49ce9": {
+   "text": "さて、さっきのスヌーズの話に戻ると、",
+   "tts_text": "さて、さっきのスヌーズの話に戻ると、",
+   "file": "816489552fe49ce9.mp3",
+   "duration_sec": 3.34,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "0df93bf1921c6846": {
+   "text": "では、スヌーズの続きです。",
+   "tts_text": "では、スヌーズの続きです。",
+   "file": "0df93bf1921c6846.mp3",
+   "duration_sec": 2.38,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "3818c204a75575a9": {
+   "text": "ちょっと脱線しましたが、スヌーズに戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、スヌーズに戻りますね。",
+   "file": "3818c204a75575a9.mp3",
+   "duration_sec": 3.41,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "f78498d48963f5dd": {
+   "text": "で、スヌーズです。さっきのところから。",
+   "tts_text": "で、スヌーズです。さっきのところから。",
+   "file": "f78498d48963f5dd.mp3",
+   "duration_sec": 3.14,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "f3b35e51a0540438": {
+   "text": "話を戻して、スヌーズの続きにいきます。",
+   "tts_text": "話を戻して、スヌーズの続きにいきます。",
+   "file": "f3b35e51a0540438.mp3",
+   "duration_sec": 3.29,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "0c82b447adc4e6a8": {
+   "text": "さて、次の話にいきましょう。次はスヌーズです。",
+   "tts_text": "さて、次の話にいきましょう。次はスヌーズです。",
+   "file": "0c82b447adc4e6a8.mp3",
+   "duration_sec": 4.01,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "75bb613e6cd5f00e": {
+   "text": "ここで切り替えて、次はスヌーズの話。",
+   "tts_text": "ここで切り替えて、次はスヌーズの話。",
+   "file": "75bb613e6cd5f00e.mp3",
+   "duration_sec": 3.43,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "b55b4be09f472a7b": {
+   "text": "では、スヌーズの話へ。",
+   "tts_text": "では、スヌーズの話へ。",
+   "file": "b55b4be09f472a7b.mp3",
+   "duration_sec": 2.21,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "83b5ef93e4271b19": {
+   "text": "さて、さっきの階段の話に戻ると、",
+   "tts_text": "さて、さっきの階段の話に戻ると、",
+   "file": "83b5ef93e4271b19.mp3",
+   "duration_sec": 3.46,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "faee5170a036dd50": {
+   "text": "では、階段の続きです。",
+   "tts_text": "では、階段の続きです。",
+   "file": "faee5170a036dd50.mp3",
+   "duration_sec": 2.28,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "34ccfc3c45c2dd5a": {
+   "text": "ちょっと脱線しましたが、階段に戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、階段に戻りますね。",
+   "file": "34ccfc3c45c2dd5a.mp3",
+   "duration_sec": 3.55,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "1a54a4fb83fc7692": {
+   "text": "で、階段です。さっきのところから。",
+   "tts_text": "で、階段です。さっきのところから。",
+   "file": "1a54a4fb83fc7692.mp3",
+   "duration_sec": 3.02,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "9aef232aa255b7cd": {
+   "text": "話を戻して、階段の続きにいきます。",
+   "tts_text": "話を戻して、階段の続きにいきます。",
+   "file": "9aef232aa255b7cd.mp3",
+   "duration_sec": 3.29,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "cceb427ee09b60f4": {
+   "text": "さて、次の話にいきましょう。次は階段です。",
+   "tts_text": "さて、次の話にいきましょう。次は階段です。",
+   "file": "cceb427ee09b60f4.mp3",
+   "duration_sec": 4.01,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "d79b593cfe458293": {
+   "text": "ここで切り替えて、次は階段の話。",
+   "tts_text": "ここで切り替えて、次は階段の話。",
+   "file": "d79b593cfe458293.mp3",
+   "duration_sec": 3.41,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "134bc6bae51e01a8": {
+   "text": "では、階段の話へ。",
+   "tts_text": "では、階段の話へ。",
+   "file": "134bc6bae51e01a8.mp3",
+   "duration_sec": 2.09,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "87a6cbde1d52d5fc": {
+   "text": "さて、さっきの冷蔵庫の話に戻ると、",
+   "tts_text": "さて、さっきの冷蔵庫の話に戻ると、",
+   "file": "87a6cbde1d52d5fc.mp3",
+   "duration_sec": 3.6,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "827dbf7d41eb45c3": {
+   "text": "では、冷蔵庫の続きです。",
+   "tts_text": "では、冷蔵庫の続きです。",
+   "file": "827dbf7d41eb45c3.mp3",
+   "duration_sec": 2.42,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "470486b4b85de704": {
+   "text": "ちょっと脱線しましたが、冷蔵庫に戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、冷蔵庫に戻りますね。",
+   "file": "470486b4b85de704.mp3",
+   "duration_sec": 3.7,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "4db957eb604215d6": {
+   "text": "で、冷蔵庫です。さっきのところから。",
+   "tts_text": "で、冷蔵庫です。さっきのところから。",
+   "file": "4db957eb604215d6.mp3",
+   "duration_sec": 3.22,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "f682afd947bdcf0c": {
+   "text": "話を戻して、冷蔵庫の続きにいきます。",
+   "tts_text": "話を戻して、冷蔵庫の続きにいきます。",
+   "file": "f682afd947bdcf0c.mp3",
+   "duration_sec": 3.43,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "29dfe88193ac3dcd": {
+   "text": "さて、次の話にいきましょう。次は冷蔵庫です。",
+   "tts_text": "さて、次の話にいきましょう。次は冷蔵庫です。",
+   "file": "29dfe88193ac3dcd.mp3",
+   "duration_sec": 4.2,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "f57f54f136857b26": {
+   "text": "ここで切り替えて、次は冷蔵庫の話。",
+   "tts_text": "ここで切り替えて、次は冷蔵庫の話。",
+   "file": "f57f54f136857b26.mp3",
+   "duration_sec": 3.43,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "6555b2c3139fe35e": {
+   "text": "では、冷蔵庫の話へ。",
+   "tts_text": "では、冷蔵庫の話へ。",
+   "file": "6555b2c3139fe35e.mp3",
+   "duration_sec": 2.26,
+   "source": "app-fixed",
+   "note": "builtin-return:sample_narrator"
+  },
+  "8e3adbcb3f0bc2d5": {
+   "text": "どうも。今日は、学生のころに聞いていた応援ソングの話です。",
+   "tts_text": "どうも。今日は、学生のころに聞いていた応援ソングの話です。",
+   "file": "8e3adbcb3f0bc2d5.mp3",
+   "duration_sec": 4.85,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "ac283dd4c83e1802": {
+   "text": "「将来に向けて頑張ろう」という内容の歌を、よく聞いていました。",
+   "tts_text": "「将来に向けて頑張ろう」という内容の歌を、よく聞いていました。",
+   "file": "ac283dd4c83e1802.mp3",
+   "duration_sec": 4.61,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "3c70a1927ad99c97": {
+   "text": "最近、それを久しぶりに聞いてみたんです。",
+   "tts_text": "最近、それを久しぶりに聞いてみたんです。",
+   "file": "3c70a1927ad99c97.mp3",
+   "duration_sec": 3.07,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "bfad9fe8c7199892": {
+   "text": "聞きながら、ふと気づきました。",
+   "tts_text": "聞きながら、ふと気づきました。",
+   "file": "bfad9fe8c7199892.mp3",
+   "duration_sec": 2.45,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "a07b2a37615a6ea7": {
+   "text": "あの歌が言っている「将来」って、もう今の自分のことなんじゃないか、と。",
+   "tts_text": "あの歌が言っている「将来」って、もう今の自分のことなんじゃないか、と。",
+   "file": "a07b2a37615a6ea7.mp3",
+   "duration_sec": 5.21,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "b595677be122ca19": {
+   "text": "学生のころによく聞いていた応援ソング、思い出せますか？",
+   "tts_text": "学生のころによく聞いていた応援ソング、思い出せますか？",
+   "file": "b595677be122ca19.mp3",
+   "duration_sec": 4.42,
+   "source": "future-song-now-01",
+   "note": "line (ask/pickup)"
+  },
+  "8ed274b24fe0d5e5": {
+   "text": "学生のころの「将来」は、まだどうなるか分からない先の話でした。",
+   "tts_text": "学生のころの「将来」は、まだどうなるか分からない先の話でした。",
+   "file": "8ed274b24fe0d5e5.mp3",
+   "duration_sec": 4.94,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "7f6df84ba5c05d7f": {
+   "text": "だから、将来に向けて頑張ろう、と歌が背中を押してくれていた。",
+   "tts_text": "だから、将来に向けて頑張ろう、と歌が背中を押してくれていた。",
+   "file": "7f6df84ba5c05d7f.mp3",
+   "duration_sec": 4.97,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "6d3df80d155389af": {
+   "text": "でも今は、あのころ思い描いていた将来に、実際になっています。",
+   "tts_text": "でも今は、あのころ思い描いていた将来に、実際になっています。",
+   "file": "6d3df80d155389af.mp3",
+   "duration_sec": 5.16,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "43b554549add3695": {
+   "text": "歌が呼びかけていた将来は、もう今の自分の毎日なんです。",
+   "tts_text": "歌が呼びかけていた将来は、もう今の自分の毎日なんです。",
+   "file": "43b554549add3695.mp3",
+   "duration_sec": 4.82,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "78c611d094c55e9e": {
+   "text": "それなのに、今も同じ歌を聞いて、同じように頑張ろうと思えるのか。正直、よく分かりません。",
+   "tts_text": "それなのに、今も同じ歌を聞いて、同じように頑張ろうと思えるのか。正直、よく分かりません。",
+   "file": "78c611d094c55e9e.mp3",
+   "duration_sec": 7.01,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "f75f57d096f06d84": {
+   "text": "今の「頑張る」は、学生のころとは中身が変わった気がします。",
+   "tts_text": "今の「頑張る」は、学生のころとは中身が変わった気がします。",
+   "file": "f75f57d096f06d84.mp3",
+   "duration_sec": 4.54,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "458833c462a87191": {
+   "text": "学生のころは、受験や、プロになるための努力でした。",
+   "tts_text": "学生のころは、受験や、プロになるための努力でした。",
+   "file": "458833c462a87191.mp3",
+   "duration_sec": 4.03,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "ffeafb393240c831": {
+   "text": "今は、昇進や、稼ぐことのための頑張りに変わってきています。",
+   "tts_text": "今は、昇進や、稼ぐことのための頑張りに変わってきています。",
+   "file": "ffeafb393240c831.mp3",
+   "duration_sec": 4.49,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "516a6281317a20fb": {
+   "text": "どちらが上、という話ではありません。ただ、同じ「頑張る」でも、向いている先が違う。",
+   "tts_text": "どちらが上、という話ではありません。ただ、同じ「頑張る」でも、向いている先が違う。",
+   "file": "516a6281317a20fb.mp3",
+   "duration_sec": 6.7,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "52b96c8d0cf4a827": {
+   "text": "SNSでも、大人になると頑張っても褒められにくくなる、という声を見かけました。",
+   "tts_text": "SNSでも、大人になると頑張っても褒められにくくなる、という声を見かけました。",
+   "file": "52b96c8d0cf4a827.mp3",
+   "duration_sec": 6.07,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "34e5d6bf86b2edf9": {
+   "text": "だから、昔の応援ソングが、今の自分にそのまま響くのかどうか、気になるんです。",
+   "tts_text": "だから、昔の応援ソングが、今の自分にそのまま響くのかどうか、気になるんです。",
+   "file": "34e5d6bf86b2edf9.mp3",
+   "duration_sec": 6.12,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "9355c5cea5a45d74": {
+   "text": "今のあなたの「頑張る」は、どんなことに向いていますか？",
+   "tts_text": "今のあなたの「頑張る」は、どんなことに向いていますか？",
+   "file": "9355c5cea5a45d74.mp3",
+   "duration_sec": 4.06,
+   "source": "future-song-now-01",
+   "note": "line (ask/pickup)"
+  },
+  "3a2d5acd8edd66eb": {
+   "text": "じゃあ、今の自分は、どんな歌を聞けばいいんだろう。",
+   "tts_text": "じゃあ、今の自分は、どんな歌を聞けばいいんだろう。",
+   "file": "3a2d5acd8edd66eb.mp3",
+   "duration_sec": 3.67,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "5adb649f8fa476d1": {
+   "text": "学生のころの応援ソングは、今の「頑張る」とは、少し向きが違う。",
+   "tts_text": "学生のころの応援ソングは、今の「頑張る」とは、少し向きが違う。",
+   "file": "5adb649f8fa476d1.mp3",
+   "duration_sec": 5.26,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "aa3d1363f3f47369": {
+   "text": "かといって、昇進を応援する歌は、あまり思い浮かびません。",
+   "tts_text": "かといって、昇進を応援する歌は、あまり思い浮かびません。",
+   "file": "aa3d1363f3f47369.mp3",
+   "duration_sec": 4.46,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "df0ee6ec830212c1": {
+   "text": "学生のころは応援ソングが好きではなかったのに、社会人になって、まっすぐな応援ソングが刺さるようになった、という人もいるようです。",
+   "tts_text": "学生のころは応援ソングが好きではなかったのに、社会人になって、まっすぐな応援ソングが刺さるようになった、という人もいるようです。",
+   "file": "df0ee6ec830212c1.mp3",
+   "duration_sec": 9.0,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "0660408f6e37fce9": {
+   "text": "今の自分に合う歌を探してみるのも、悪くなさそうです。",
+   "tts_text": "今の自分に合う歌を探してみるのも、悪くなさそうです。",
+   "file": "0660408f6e37fce9.mp3",
+   "duration_sec": 4.25,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "549f8faf634e4a2a": {
+   "text": "今のあなたに合いそうな歌は、どんな雰囲気だと思いますか？",
+   "tts_text": "今のあなたに合いそうな歌は、どんな雰囲気だと思いますか？",
+   "file": "549f8faf634e4a2a.mp3",
+   "duration_sec": 4.46,
+   "source": "future-song-now-01",
+   "note": "line (ask/pickup)"
+  },
+  "4652eddf9c3a494c": {
+   "text": "最初に、あの歌が言っている「将来」は、もう今の自分のことだと話しました。",
+   "tts_text": "最初に、あの歌が言っている「将来」は、もう今の自分のことだと話しました。",
+   "file": "4652eddf9c3a494c.mp3",
+   "duration_sec": 5.88,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "62da7f058b9b5a74": {
+   "text": "それに気づいてから聞くと、同じ歌でも、少し違って聞こえます。",
+   "tts_text": "それに気づいてから聞くと、同じ歌でも、少し違って聞こえます。",
+   "file": "62da7f058b9b5a74.mp3",
+   "duration_sec": 4.9,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "1e16cf255ee93043": {
+   "text": "今の頑張りに合う歌も、また探してみます。",
+   "tts_text": "今の頑張りに合う歌も、また探してみます。",
+   "file": "1e16cf255ee93043.mp3",
+   "duration_sec": 3.58,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "da00746e3b694433": {
+   "text": "今日はこのへんで。",
+   "tts_text": "今日はこのへんで。",
+   "file": "da00746e3b694433.mp3",
+   "duration_sec": 1.75,
+   "source": "future-song-now-01",
+   "note": "line"
+  },
+  "2d1e8385e7ab97a2": {
+   "text": "では、次は、あの歌が言っていた「将来」の話です。",
+   "tts_text": "では、次は、あの歌が言っていた「将来」の話です。",
+   "file": "2d1e8385e7ab97a2.mp3",
+   "duration_sec": 4.15,
+   "source": "future-song-now-01",
+   "note": "return_line"
+  },
+  "71b55d8dc60ec5c2": {
+   "text": "では、応援ソングの話に戻りますね。",
+   "tts_text": "では、応援ソングの話に戻りますね。",
+   "file": "71b55d8dc60ec5c2.mp3",
+   "duration_sec": 3.26,
+   "source": "future-song-now-01",
+   "note": "mid_return_line"
+  },
+  "ca29c0cabb5fb09b": {
+   "text": "では、次は、「頑張る」の中身の話です。",
+   "tts_text": "では、次は、「頑張る」の中身の話です。",
+   "file": "ca29c0cabb5fb09b.mp3",
+   "duration_sec": 3.41,
+   "source": "future-song-now-01",
+   "note": "return_line"
+  },
+  "4545a412a21bf1b3": {
+   "text": "では、「将来」の話の続きです。",
+   "tts_text": "では、「将来」の話の続きです。",
+   "file": "4545a412a21bf1b3.mp3",
+   "duration_sec": 2.86,
+   "source": "future-song-now-01",
+   "note": "mid_return_line"
+  },
+  "332198f3f83427ae": {
+   "text": "では、次は、今の自分はどんな歌を聞けばいいのか、という話です。",
+   "tts_text": "では、次は、今の自分はどんな歌を聞けばいいのか、という話です。",
+   "file": "332198f3f83427ae.mp3",
+   "duration_sec": 5.28,
+   "source": "future-song-now-01",
+   "note": "return_line"
+  },
+  "e622ffb82acd113c": {
+   "text": "では、「頑張る」の中身の話に戻ります。",
+   "tts_text": "では、「頑張る」の中身の話に戻ります。",
+   "file": "e622ffb82acd113c.mp3",
+   "duration_sec": 3.31,
+   "source": "future-song-now-01",
+   "note": "mid_return_line"
+  },
+  "decbe2f813c55f2d": {
+   "text": "では、そろそろ、まとめに入ります。",
+   "tts_text": "では、そろそろ、まとめに入ります。",
+   "file": "decbe2f813c55f2d.mp3",
+   "duration_sec": 2.71,
+   "source": "future-song-now-01",
+   "note": "return_line"
+  },
+  "c0d3613f679046f0": {
+   "text": "では、今どんな歌を聞けばいいか、という話の続きです。",
+   "tts_text": "では、今どんな歌を聞けばいいか、という話の続きです。",
+   "file": "c0d3613f679046f0.mp3",
+   "duration_sec": 4.32,
+   "source": "future-song-now-01",
+   "note": "mid_return_line"
+  },
+  "9f5624d70dc0ed22": {
+   "text": "さて、さっきの「将来」の話に戻ると、",
+   "tts_text": "さて、さっきの「将来」の話に戻ると、",
+   "file": "9f5624d70dc0ed22.mp3",
+   "duration_sec": 3.48,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "f4a2de528be240f1": {
+   "text": "では、「将来」の続きです。",
+   "tts_text": "では、「将来」の続きです。",
+   "file": "f4a2de528be240f1.mp3",
+   "duration_sec": 2.45,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "07f0ddbd6160387f": {
+   "text": "ちょっと脱線しましたが、「将来」に戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、「将来」に戻りますね。",
+   "file": "07f0ddbd6160387f.mp3",
+   "duration_sec": 3.72,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "1edfa356c652c1db": {
+   "text": "で、「将来」です。さっきのところから。",
+   "tts_text": "で、「将来」です。さっきのところから。",
+   "file": "1edfa356c652c1db.mp3",
+   "duration_sec": 3.17,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "d18b5c77e2cb364f": {
+   "text": "話を戻して、「将来」の続きにいきます。",
+   "tts_text": "話を戻して、「将来」の続きにいきます。",
+   "file": "d18b5c77e2cb364f.mp3",
+   "duration_sec": 3.46,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "cddc634342c333d0": {
+   "text": "さて、次の話にいきましょう。次は「将来」です。",
+   "tts_text": "さて、次の話にいきましょう。次は「将来」です。",
+   "file": "cddc634342c333d0.mp3",
+   "duration_sec": 4.25,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "5c138c7d0ce511d8": {
+   "text": "ここで切り替えて、次は「将来」の話。",
+   "tts_text": "ここで切り替えて、次は「将来」の話。",
+   "file": "5c138c7d0ce511d8.mp3",
+   "duration_sec": 3.46,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "6486c175e355f3f4": {
+   "text": "では、「将来」の話へ。",
+   "tts_text": "では、「将来」の話へ。",
+   "file": "6486c175e355f3f4.mp3",
+   "duration_sec": 2.42,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "6c2fc2ffcfdb7c04": {
+   "text": "さて、さっきの「頑張る」の話に戻ると、",
+   "tts_text": "さて、さっきの「頑張る」の話に戻ると、",
+   "file": "6c2fc2ffcfdb7c04.mp3",
+   "duration_sec": 3.6,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "98b4e005cc085c8b": {
+   "text": "では、「頑張る」の続きです。",
+   "tts_text": "では、「頑張る」の続きです。",
+   "file": "98b4e005cc085c8b.mp3",
+   "duration_sec": 2.47,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "6a4bcb369d436e3a": {
+   "text": "ちょっと脱線しましたが、「頑張る」に戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、「頑張る」に戻りますね。",
+   "file": "6a4bcb369d436e3a.mp3",
+   "duration_sec": 3.58,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "b7df3104deeadf00": {
+   "text": "で、「頑張る」です。さっきのところから。",
+   "tts_text": "で、「頑張る」です。さっきのところから。",
+   "file": "b7df3104deeadf00.mp3",
+   "duration_sec": 3.12,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "e0e0f1679945a097": {
+   "text": "話を戻して、「頑張る」の続きにいきます。",
+   "tts_text": "話を戻して、「頑張る」の続きにいきます。",
+   "file": "e0e0f1679945a097.mp3",
+   "duration_sec": 3.43,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "08e45d2b902559ef": {
+   "text": "さて、次の話にいきましょう。次は「頑張る」です。",
+   "tts_text": "さて、次の話にいきましょう。次は「頑張る」です。",
+   "file": "08e45d2b902559ef.mp3",
+   "duration_sec": 4.32,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "3f1e268f4fc69668": {
+   "text": "ここで切り替えて、次は「頑張る」の話。",
+   "tts_text": "ここで切り替えて、次は「頑張る」の話。",
+   "file": "3f1e268f4fc69668.mp3",
+   "duration_sec": 3.58,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "157ebc160ad7f9dd": {
+   "text": "では、「頑張る」の話へ。",
+   "tts_text": "では、「頑張る」の話へ。",
+   "file": "157ebc160ad7f9dd.mp3",
+   "duration_sec": 2.3,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "70907bc3069ef749": {
+   "text": "さて、さっきの今はどんな歌を聞の話に戻ると、",
+   "tts_text": "さて、さっきの今はどんな歌を聞の話に戻ると、",
+   "file": "70907bc3069ef749.mp3",
+   "duration_sec": 4.3,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "e0415d3725a43119": {
+   "text": "では、今はどんな歌を聞の続きです。",
+   "tts_text": "では、今はどんな歌を聞の続きです。",
+   "file": "e0415d3725a43119.mp3",
+   "duration_sec": 3.31,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "d44cadf0ff73133d": {
+   "text": "ちょっと脱線しましたが、今はどんな歌を聞に戻りますね。",
+   "tts_text": "ちょっと脱線しましたが、今はどんな歌を聞に戻りますね。",
+   "file": "d44cadf0ff73133d.mp3",
+   "duration_sec": 4.37,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "6ac483c13646ae72": {
+   "text": "で、今はどんな歌を聞です。さっきのところから。",
+   "tts_text": "で、今はどんな歌を聞です。さっきのところから。",
+   "file": "6ac483c13646ae72.mp3",
+   "duration_sec": 4.08,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "5c630744e5e9c01d": {
+   "text": "話を戻して、今はどんな歌を聞の続きにいきます。",
+   "tts_text": "話を戻して、今はどんな歌を聞の続きにいきます。",
+   "file": "5c630744e5e9c01d.mp3",
+   "duration_sec": 4.22,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "c086d320d4eda604": {
+   "text": "さて、次の話にいきましょう。次は今はどんな歌を聞です。",
+   "tts_text": "さて、次の話にいきましょう。次は今はどんな歌を聞です。",
+   "file": "c086d320d4eda604.mp3",
+   "duration_sec": 5.02,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "39637ddf6fc005ef": {
+   "text": "ここで切り替えて、次は今はどんな歌を聞の話。",
+   "tts_text": "ここで切り替えて、次は今はどんな歌を聞の話。",
+   "file": "39637ddf6fc005ef.mp3",
+   "duration_sec": 4.13,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "b9a57035905547ed": {
+   "text": "では、今はどんな歌を聞の話へ。",
+   "tts_text": "では、今はどんな歌を聞の話へ。",
+   "file": "b9a57035905547ed.mp3",
+   "duration_sec": 3.12,
+   "source": "app-fixed",
+   "note": "builtin-return:future-song-now-01"
+  },
+  "9d4c3cb74354fb11": {
+   "text": "こんばんは。",
+   "tts_text": "こんばんは。",
+   "file": "9d4c3cb74354fb11.mp3",
+   "duration_sec": 1.32,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "21df81a313ab49e9": {
+   "text": "teatender です。",
+   "tts_text": "ティーテンダーです。",
+   "file": "21df81a313ab49e9.mp3",
+   "duration_sec": 1.58,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "62b65b7ab406f137": {
+   "text": "夜の時間に、少しだけお付き合いください。",
+   "tts_text": "夜の時間に、少しだけお付き合いください。",
+   "file": "62b65b7ab406f137.mp3",
+   "duration_sec": 3.26,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "573dca1d435c6b68": {
+   "text": "基本は私が話します。気が向いたら、いつでも話しかけてください。",
+   "tts_text": "基本は私が話します。気が向いたら、いつでも話しかけてください。",
+   "file": "573dca1d435c6b68.mp3",
+   "duration_sec": 5.06,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "e0db4dbed72ca34d": {
+   "text": "おはようございます。",
+   "tts_text": "おはようございます。",
+   "file": "e0db4dbed72ca34d.mp3",
+   "duration_sec": 1.54,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "4eaa09582dd0ed47": {
+   "text": "朝の支度をしながら、気軽に聞いてください。",
+   "tts_text": "朝の支度をしながら、気軽に聞いてください。",
+   "file": "4eaa09582dd0ed47.mp3",
+   "duration_sec": 3.46,
+   "source": "app-fixed",
+   "note": "intro_for"
+  },
+  "bde955d47f4ba53f": {
+   "text": "では、続きです。",
+   "tts_text": "では、続きです。",
+   "file": "bde955d47f4ba53f.mp3",
+   "duration_sec": 1.9,
+   "source": "app-fixed",
+   "note": "NEUTRAL_MID_RETURNS"
+  },
+  "5e09c3dc1aaeeab0": {
+   "text": "それでは、続けますね。",
+   "tts_text": "それでは、続けますね。",
+   "file": "5e09c3dc1aaeeab0.mp3",
+   "duration_sec": 2.18,
+   "source": "app-fixed",
+   "note": "NEUTRAL_MID_RETURNS"
+  },
+  "e92ff0491b7e8daa": {
+   "text": "話を戻しますね。",
+   "tts_text": "話を戻しますね。",
+   "file": "e92ff0491b7e8daa.mp3",
+   "duration_sec": 1.82,
+   "source": "app-fixed",
+   "note": "NEUTRAL_MID_RETURNS"
+  },
+  "af0e896a43e95952": {
+   "text": "はい、聞こえています。",
+   "tts_text": "はい、聞こえています。",
+   "file": "af0e896a43e95952.mp3",
+   "duration_sec": 2.04,
+   "source": "app-fixed",
+   "note": "NEUTRAL_ACKS"
+  },
+  "cb63b6778a15b32e": {
+   "text": "はい、受け取りました。",
+   "tts_text": "はい、受け取りました。",
+   "file": "cb63b6778a15b32e.mp3",
+   "duration_sec": 2.11,
+   "source": "app-fixed",
+   "note": "NEUTRAL_ACKS"
+  },
+  "f30261390919da0c": {
+   "text": "ありがとうございます、聞こえています。",
+   "tts_text": "ありがとうございます、聞こえています。",
+   "file": "f30261390919da0c.mp3",
+   "duration_sec": 2.66,
+   "source": "app-fixed",
+   "note": "NEUTRAL_ACKS"
+  },
+  "803c77fe957b819b": {
+   "text": "はい、聞こえてます。",
+   "tts_text": "はい、聞こえてます。",
+   "file": "803c77fe957b819b.mp3",
+   "duration_sec": 1.92,
+   "source": "app-fixed",
+   "note": "SAFE_FALLBACK"
+  },
+  "3c6043d8638bcfa3": {
+   "text": "その話は、あとで拾いますね。",
+   "tts_text": "その話は、あとで拾いますね。",
+   "file": "3c6043d8638bcfa3.mp3",
+   "duration_sec": 2.71,
+   "source": "app-fixed",
+   "note": "SAFE_FALLBACK"
+  },
+  "89128684372b0f11": {
+   "text": "受け取りました。",
+   "tts_text": "受け取りました。",
+   "file": "89128684372b0f11.mp3",
+   "duration_sec": 1.39,
+   "source": "app-fixed",
+   "note": "SAFE_FALLBACK"
+  },
+  "ad973dfa4781c195": {
+   "text": "では、続けますね。",
+   "tts_text": "では、続けますね。",
+   "file": "ad973dfa4781c195.mp3",
+   "duration_sec": 2.06,
+   "source": "app-fixed",
+   "note": "fallback bridge"
+  },
+  "5fbd72da69f6b9a3": {
+   "text": "ということで、続けますね。",
+   "tts_text": "ということで、続けますね。",
+   "file": "5fbd72da69f6b9a3.mp3",
+   "duration_sec": 2.09,
+   "source": "app-fixed",
+   "note": "builtin-return"
+  },
+  "1eb2674b0764f675": {
+   "text": "さて、続きに戻ります。",
+   "tts_text": "さて、続きに戻ります。",
+   "file": "1eb2674b0764f675.mp3",
+   "duration_sec": 2.35,
+   "source": "app-fixed",
+   "note": "builtin-return"
+  },
+  "e3253f166b3bfaee": {
+   "text": "では、台本の続きにいきます。",
+   "tts_text": "では、台本の続きにいきます。",
+   "file": "e3253f166b3bfaee.mp3",
+   "duration_sec": 2.69,
+   "source": "app-fixed",
+   "note": "builtin-return"
+  },
+  "1105a78c1294e4f0": {
+   "text": "では、締めに入りますね。",
+   "tts_text": "では、締めに入りますね。",
+   "file": "1105a78c1294e4f0.mp3",
+   "duration_sec": 2.26,
+   "source": "app-fixed",
+   "note": "builtin-return"
+  },
+  "5bbafcfd52e78ae4": {
+   "text": "さて、そろそろ締めです。",
+   "tts_text": "さて、そろそろ締めです。",
+   "file": "5bbafcfd52e78ae4.mp3",
+   "duration_sec": 2.4,
+   "source": "app-fixed",
+   "note": "builtin-return"
+  },
+  "88c287b9dd13f708": {
+   "text": "こんばんは。teatender です。少しだけお付き合いください。",
+   "tts_text": "こんばんは。ティーテンダーです。少しだけお付き合いください。",
+   "file": "88c287b9dd13f708.mp3",
+   "duration_sec": 4.13,
+   "source": "app-fixed",
+   "note": "play.js 試しに聴く sample"
+  },
+  "c694ad1fcedd64e5": {
+   "text": "へえ、そうなんですね。",
+   "tts_text": "へえ、そうなんですね。",
+   "file": "c694ad1fcedd64e5.mp3",
+   "duration_sec": 1.92,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "d92566ab85632eb5": {
+   "text": "なるほど。",
+   "tts_text": "なるほど。",
+   "file": "d92566ab85632eb5.mp3",
+   "duration_sec": 1.42,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "e154871ce63a4274": {
+   "text": "それ、わかる気がします。",
+   "tts_text": "それ、わかる気がします。",
+   "file": "e154871ce63a4274.mp3",
+   "duration_sec": 1.99,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "29162a7b71700366": {
+   "text": "ありがとうございます。",
+   "tts_text": "ありがとうございます。",
+   "file": "29162a7b71700366.mp3",
+   "duration_sec": 1.56,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "d7710fa01f918ba1": {
+   "text": "そうだったんですね。",
+   "tts_text": "そうだったんですね。",
+   "file": "d7710fa01f918ba1.mp3",
+   "duration_sec": 1.66,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "41bd69addb17ef65": {
+   "text": "うんうん、聞いてますよ。",
+   "tts_text": "うんうん、聞いてますよ。",
+   "file": "41bd69addb17ef65.mp3",
+   "duration_sec": 2.06,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "96fcf99c3205132d": {
+   "text": "なるほど、そういうことなんですね。",
+   "tts_text": "なるほど、そういうことなんですね。",
+   "file": "96fcf99c3205132d.mp3",
+   "duration_sec": 2.95,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "86e3b3a7f0e42bcf": {
+   "text": "教えてくれて、ありがとうございます。",
+   "tts_text": "教えてくれて、ありがとうございます。",
+   "file": "86e3b3a7f0e42bcf.mp3",
+   "duration_sec": 2.66,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "d481beec6650155b": {
+   "text": "そう感じたんですね。",
+   "tts_text": "そう感じたんですね。",
+   "file": "d481beec6650155b.mp3",
+   "duration_sec": 1.85,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "c8a773ad83b62efe": {
+   "text": "へえ、それは知らなかったです。",
+   "tts_text": "へえ、それは知らなかったです。",
+   "file": "c8a773ad83b62efe.mp3",
+   "duration_sec": 2.47,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "1f9170f2a2dc1067": {
+   "text": "はい、ちゃんと届いてますよ。",
+   "tts_text": "はい、ちゃんと届いてますよ。",
+   "file": "1f9170f2a2dc1067.mp3",
+   "duration_sec": 2.38,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "7fe32ff870d3cf19": {
+   "text": "話してくれて、うれしいです。",
+   "tts_text": "話してくれて、うれしいです。",
+   "file": "7fe32ff870d3cf19.mp3",
+   "duration_sec": 2.35,
+   "source": "reply-pool",
+   "note": ""
+  },
+  "066c4fbc0dc59cd7": {
+   "text": "ゆっくりで大丈夫ですよ。",
+   "tts_text": "ゆっくりで大丈夫ですよ。",
+   "file": "066c4fbc0dc59cd7.mp3",
+   "duration_sec": 2.18,
+   "source": "silence-pool",
+   "note": ""
+  },
+  "82f3f0620189e743": {
+   "text": "思いついたら、いつでもどうぞ。",
+   "tts_text": "思いついたら、いつでもどうぞ。",
+   "file": "82f3f0620189e743.mp3",
+   "duration_sec": 2.62,
+   "source": "silence-pool",
+   "note": ""
+  },
+  "fbc1c318107d4e9e": {
+   "text": "では、このまま続けますね。",
+   "tts_text": "では、このまま続けますね。",
+   "file": "fbc1c318107d4e9e.mp3",
+   "duration_sec": 2.54,
+   "source": "silence-pool",
+   "note": ""
+  }
+ },
+ "reply_pool": [
+  "c694ad1fcedd64e5",
+  "d92566ab85632eb5",
+  "e154871ce63a4274",
+  "29162a7b71700366",
+  "d7710fa01f918ba1",
+  "41bd69addb17ef65",
+  "96fcf99c3205132d",
+  "86e3b3a7f0e42bcf",
+  "d481beec6650155b",
+  "c8a773ad83b62efe",
+  "1f9170f2a2dc1067",
+  "7fe32ff870d3cf19"
+ ],
+ "silence_pool": [
+  "066c4fbc0dc59cd7",
+  "82f3f0620189e743",
+  "fbc1c318107d4e9e"
+ ]
+}

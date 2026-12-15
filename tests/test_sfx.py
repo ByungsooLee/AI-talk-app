@@ -61,7 +61,9 @@ class FakeHTTP:
 
 def make_session(http=None, catalog=True, theme="default"):   # 既定は1テーマ固定（従来の動き）。シーン選曲のテストは theme=None
     cat = SfxCatalog.load(theme=theme) if catalog else None
-    s = NarratorSession(parse_json_script(SCRIPT), backend=CatalogBackend(cat) if cat else None, sfx_catalog=cat)
+    # AI効果音のテストは reply_mode=llm（用意した返事モードでは Gemini を呼ばない）
+    s = NarratorSession(parse_json_script(SCRIPT), backend=CatalogBackend(cat) if cat else None, sfx_catalog=cat,
+                        reply_mode="llm" if http is not None else "prepared")
     if http is not None:
         s.reactor = lp.Reactor("gemini", lp.GeminiClient(http=http, key_getter=lambda: "AIzaFAKE"), 4)
     s.session_id = "a" * 32

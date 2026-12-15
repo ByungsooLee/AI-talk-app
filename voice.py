@@ -109,9 +109,22 @@ def synth(voice, text):
 def status():
     ok = aivis_ok()
     n = algieba_clips()
-    opts = [{"value": "aivis_fumifumi", "label": AIVIS_VOICES["aivis_fumifumi"]["label"], "available": ok},
-            {"value": "aivis_lux", "label": AIVIS_VOICES["aivis_lux"]["label"], "available": ok},
-            {"value": "browser", "label": "ブラウザの読み上げ（無料・端末の声）", "available": True},
-            {"value": "algieba", "label": f"Algieba（作り置き {n} 本だけ・無い行は予備の声）", "available": True}]
-    return {"options": opts, "default": "aivis_fumifumi" if ok else "browser", "aivis": ok, "algieba_clips": n,
-            "credit": "音声: AivisSpeech（fumifumi / Lux, ACML 1.0）" if ok else ""}
+    try:
+        from narrator.aida_voice import get_bank
+        aida = get_bank()
+        aida_ok = aida.available
+        aida_credit = aida.credit if aida_ok else ""
+    except Exception:
+        aida_ok, aida_credit = False, ""
+    opts = []
+    if aida_ok:
+        opts.append({"value": "aida", "label": "阿井田 茂（事前読み上げ・無料）", "available": True,
+                     "hint": "AivisSpeech 阿井田 茂。台本の文にクリップが無いときは端末の声"})
+    opts.append({"value": "browser", "label": "端末の声（ブラウザ読み上げ・無料）", "available": True,
+                 "hint": "Web Speech API。機種の日本語ボイスを使います"})
+    opts.append({"value": "aivis_fumifumi", "label": AIVIS_VOICES["aivis_fumifumi"]["label"], "available": ok})
+    opts.append({"value": "aivis_lux", "label": AIVIS_VOICES["aivis_lux"]["label"], "available": ok})
+    opts.append({"value": "algieba", "label": f"Algieba（作り置き {n} 本だけ・無い行は予備の声）", "available": True})
+    default = "aida" if aida_ok else ("aivis_fumifumi" if ok else "browser")
+    credit = aida_credit or ("音声: AivisSpeech（fumifumi / Lux, ACML 1.0）" if ok else "")
+    return {"options": opts, "default": default, "aivis": ok, "algieba_clips": n, "aida": aida_ok, "credit": credit}
