@@ -8,7 +8,9 @@
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "8", speechdbg: "0", rate: "92", pitch: "100",
+    duration: "10",
   };
+  const WRAP_LABEL = { ja: "締める", en: "Wrap up", ko: "마무리" };
   const cfg = (k) => LS(k, DEF[k]);
   const STT = { ja: "ja-JP", en: "en-US", ko: "ko-KR" };
   const LANG_VOICE_PREFIX = { ja: "ja", en: "en", ko: "ko" };
@@ -18,7 +20,38 @@
     pending: [], cutPending: false, events: [], loopId: 0, queued: [],
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
+    startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
   };
+
+  function fmtClock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return String(m).padStart(2, "0") + ":" + String(r).padStart(2, "0");
+  }
+  function syncClock() {
+    const el = $("showClock");
+    if (!el) return;
+    let elapsed = S.elapsedSec || 0;
+    if (S.running && S.startedAt) elapsed = Math.max(elapsed, (Date.now() - S.startedAt) / 1000);
+    if (S.targetSec > 0) el.textContent = fmtClock(elapsed) + " / " + fmtClock(S.targetSec);
+    else el.textContent = fmtClock(elapsed);
+  }
+  function startClock() {
+    stopClock();
+    syncClock();
+    S.clockTimer = setInterval(syncClock, 1000);
+  }
+  function stopClock() {
+    if (S.clockTimer) clearInterval(S.clockTimer);
+    S.clockTimer = 0;
+  }
+  function applyTiming(r) {
+    if (!r) return;
+    if (r.target_sec != null) S.targetSec = +r.target_sec || 0;
+    if (r.elapsed_sec != null) S.elapsedSec = +r.elapsed_sec || 0;
+    syncClock();
+  }
 
   function log(type, data) {
     const e = Object.assign({ type, t: Date.now() }, data || {});
@@ -454,13 +487,14 @@
 
   async function performChunk(r) {
     applyChunkLang(r);
+    applyTiming(r);
     const d = add("host");
     const body = document.createElement("span");
     d.appendChild(body);
     S.chunkIndex = r.chunk_index || S.chunkIndex;
     S.calls = r.calls || S.calls;
     setAI(r.ai);
-    log("ai", { provider: r.ai && r.ai.provider, state: r.ai && r.ai.state, reason: r.ai && r.ai.reason, calls: r.calls });
+    log("ai", { provider: r.ai && r.ai.provider, state: r.ai && r.ai.state, reason: r.ai && r.ai.reason, calls: r.calls, wrap: r.wrap_mode });
     for (const ev of r.events || []) {
       if (S.cutPending) return { cut: true };
       if (ev.kind === "jingle") {
@@ -512,9 +546,14 @@
         setState("thinking"); userTurnBgm(true);
         S.cutPending = false;
         let r;
-        try { r = await api("/api/freetalk/chunk", { session_id: S.sid, text, lang: S.lang }); }
+        try {
+          r = await api("/api/freetalk/chunk", {
+            session_id: S.sid, text, lang: S.lang, wrap_up: S.wrapPending || undefined,
+          });
+          S.wrapPending = false;
+        }
         catch (e) { add("sys", "通信エラー：" + e.message); await sleep(1500); continue; }
-        log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, topic_id: r.topic && r.topic.id });
+        log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
         userTurnBgm(false);
         const p = await performChunk(r);
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
@@ -543,10 +582,15 @@
       let r = (S.queued && S.queued.shift()) || null;
       if (!r) {
         setState("thinking");
-        try { r = await api("/api/freetalk/chunk", { session_id: S.sid, lang: S.lang }); }
+        try {
+          r = await api("/api/freetalk/chunk", {
+            session_id: S.sid, lang: S.lang, wrap_up: S.wrapPending || undefined,
+          });
+          S.wrapPending = false;
+        }
         catch (e) { add("sys", "通信エラー：" + e.message); await sleep(2000); continue; }
       }
-      log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, topic_id: r.topic && r.topic.id });
+      log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
       api("/api/freetalk/prefetch", { session_id: S.sid }).catch(() => {});
       const p = await performChunk(r);
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
@@ -582,15 +626,19 @@
     S.topicId = topicId;
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
+      const targetMin = +($("setDuration") && $("setDuration").value);
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId, llm: $("llm").value || "mock",
+        target_min: Number.isFinite(targetMin) ? targetMin : 10,
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
+      S.wrapPending = false; S.startedAt = Date.now();
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
-      applyChunkLang(r);
-      setAI(r.ai); log("start", { settings: r.settings, topic: r.topic });
+      applyChunkLang(r); applyTiming(r); startClock();
+      setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec });
       $("setup").classList.add("hidden"); $("stage").classList.remove("hidden"); $("bar").classList.remove("hidden");
+      $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang);
       S.queued = [r];
       Mic.start();
@@ -603,6 +651,7 @@
 
   function reset() {
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
+    stopClock(); S.wrapPending = false;
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…";
     $("setup").classList.remove("hidden"); $("stage").classList.add("hidden"); $("bar").classList.add("hidden");
     setState("idle"); syncBarPad();
@@ -614,6 +663,14 @@
     fillSelect($("setVoice"), st.voices.options, cfg("voice") || st.voices.default || "browser");
     fillSelect($("setLang"), st.langs || [], cfg("lang") || st.default_lang || "ja");
     fillSelect($("setupLang"), st.langs || [], cfg("lang") || "ja");
+    const ft = st.freetalk || {};
+    const langKey = cfg("lang") || "ja";
+    const durOpts = (ft.target_options || []).map((o) => ({
+      value: String(o.value),
+      label: (o.label && (o.label[langKey] || o.label.ja || o.label.en)) || String(o.value),
+    }));
+    fillSelect($("setDuration"), durOpts, cfg("duration") || String(ft.default_target_min != null ? ft.default_target_min : 10));
+    $("wrapBtn").textContent = WRAP_LABEL[langKey] || WRAP_LABEL.ja;
     $("setAutoMic").checked = cfg("automic") === "1";
     $("setVoiceBarge").checked = cfg("voicebarge") === "1";
     $("setTalkBgm").value = cfg("talkbgm") === "mute" ? "mute" : "duck";
@@ -649,6 +706,7 @@
       setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
       setLS("talkbgm", $("setTalkBgm").value === "mute" ? "mute" : "duck");
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value);
+      setLS("duration", $("setDuration").value);
       setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
       setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
       setLS("ttsv_" + ($("setLang").value || "ja"), $("setTtsVoice").value);
@@ -657,13 +715,16 @@
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
       S.lang = $("setLang").value || S.lang;
       $("setupLang").value = S.lang;
+      $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       Voice.refreshTtsVoices();
       syncBrowserVoiceOpts(); voiceBadge(); applySpeechDebug();
     };
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch"]
       .forEach((id) => $(id).addEventListener("change", save));
     $("setupLang").addEventListener("change", () => {
-      $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value; Voice.refreshTtsVoices();
+      $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value;
+      $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
+      Voice.refreshTtsVoices();
     });
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
     $("speechDebugCopy").onclick = () => navigator.clipboard.writeText(Voice.getSpeechDebug().join("\n")).catch(() => {});
@@ -718,6 +779,16 @@
   $("sendBtn").onclick = () => { const t = $("text").value.trim(); if (!t) return; $("text").value = ""; onUserText(t, "text"); };
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("sendBtn").click(); } });
   $("backBtn").onclick = () => { S.pending = []; S.cutPending = false; userTurnBgm(false); setState("speaking"); wake(); };
+  $("wrapBtn").onclick = async () => {
+    if (!S.running || S.ended) return;
+    S.wrapPending = true;
+    add("sys", (WRAP_LABEL[S.lang] || "締める") + "…");
+    try { await api("/api/freetalk/wrap", { session_id: S.sid }); } catch (_) {}
+    S.cutPending = false;
+    userTurnBgm(false);
+    setState("speaking");
+    wake();
+  };
   $("pauseBtn").onclick = () => {
     S.paused = !S.paused; $("pauseBtn").textContent = S.paused ? "▶ 再開" : "⏸ 一時停止";
     if (S.paused) { if (Voice.speaking()) { S.cutPending = true; Voice.stop(); } userTurnBgm(true); setState("paused"); }

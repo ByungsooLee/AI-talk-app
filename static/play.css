@@ -242,6 +242,14 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 .details[open] summary::before { content: "▾ "; }
 .details-body { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; }
 .meta-line { margin: 0; font-size: 13px; color: var(--muted); word-break: break-word; }
+.show-clock {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  opacity: 0.85;
+}
 
 /* ----- setup / stage ----- */
 .hero {

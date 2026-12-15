@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 import app  # noqa: E402
 import topics  # noqa: E402
 from freetalk import FreeTalkSession, SYSTEM_PROMPT  # noqa: E402
-from freetalk.session import detect_lang, FIXED_CLOSING  # noqa: E402
+from freetalk.session import detect_lang  # noqa: E402
 import voice  # noqa: E402
 import llm_provider  # noqa: E402
 
@@ -97,12 +97,50 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
         self.assertEqual(r["lang"], "en")
 
-    def test_cap_uses_fixed_closing(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=1)
+    def test_cap_uses_safety_closing(self):
+        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=1, target_min=0)
         s.start()  # uses 1 call
         r = s.next_chunk()
         self.assertTrue(r.get("done"))
-        self.assertEqual(r["text"], FIXED_CLOSING["ja"])
+        self.assertIn("ありがとう", r["text"])
+
+    def test_soft_wrap_after_target_and_firm_after_grace(self):
+        class Clock:
+            def __init__(self): self.t = 100.0
+            def __call__(self): return self.t
+        clock = Clock()
+        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
+        r = s.start()
+        self.assertEqual(r["wrap_mode"], "none")
+        self.assertEqual(r["target_sec"], 600)
+        clock.t = 100 + 601
+        r = s.next_chunk(silence=True)
+        self.assertEqual(r["wrap_mode"], "soft")
+        self.assertEqual(r["phase"], "closing")
+        self.assertTrue(r.get("done"))
+        # new session for firm path after react
+        clock.t = 0
+        s2 = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
+        s2.start()
+        clock.t = 601
+        r = s2.next_chunk("電車の話が好きです")
+        self.assertEqual(r["phase"], "react")
+        self.assertEqual(r["wrap_mode"], "soft")
+        clock.t = 601 + 180
+        r = s2.next_chunk(silence=True)
+        self.assertEqual(r["wrap_mode"], "firm")
+        self.assertEqual(r["phase"], "closing")
+        self.assertIn("電車", r["text"])
+
+    def test_request_wrap_button(self):
+        s = FreeTalkSession(self.topic, lang="en", llm="mock", max_calls=48, target_min=0)
+        s.start()
+        info = s.request_wrap()
+        self.assertTrue(info["ok"])
+        r = s.next_chunk(silence=True)
+        self.assertEqual(r["wrap_mode"], "soft")
+        self.assertEqual(r["phase"], "closing")
+        self.assertIn("Thanks", r["text"])
 
     def test_prefetch_then_take(self):
         s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=20)
@@ -137,6 +175,12 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("Never read the topic title verbatim", SYSTEM_PROMPT)
         self.assertIn("ティーテンダー", SYSTEM_PROMPT)
         self.assertIn("[ja opening]", SYSTEM_PROMPT)
+        self.assertIn("wrap_hint", SYSTEM_PROMPT)
+        self.assertIn("guest_crumb", SYSTEM_PROMPT)
+
+    def test_default_max_calls_allows_ten_minute_show(self):
+        from freetalk import DEFAULT_MAX_CALLS
+        self.assertGreaterEqual(DEFAULT_MAX_CALLS, 40)
 
     def test_mock_opening_is_structured_and_plain(self):
         topic = topics.load_snapshot()["topics"][0]
@@ -188,6 +232,16 @@ class FreeTalkApiTests(unittest.TestCase):
         self.assertGreaterEqual(st["topics"]["count"], 2)
         self.assertEqual(st["voices"]["default"], "browser")
         self.assertFalse(st["voices"]["gemini_tts"])
+        self.assertEqual(st["freetalk"]["default_target_min"], 10)
+        self.assertGreaterEqual(st["freetalk"]["max_calls_default"], 40)
+
+    def test_wrap_endpoint(self):
+        r = self._post("/api/start", {"engine": "freetalk", "lang": "ja", "topic_id": "random", "llm": "mock", "target_min": 10})
+        sid = r["session_id"]
+        w = self._post("/api/freetalk/wrap", {"session_id": sid})
+        self.assertTrue(w.get("ok"))
+        c = self._post("/api/freetalk/chunk", {"session_id": sid, "silence": True})
+        self.assertEqual(c["phase"], "closing")
 
     def test_start_and_chunk_ja(self):
         r = self._post("/api/start", {"engine": "freetalk", "lang": "ja", "topic_id": "random", "llm": "mock"})

@@ -1,3 +1,6 @@
 """フリートーク（台本なし・話題参照のラジオホスト）。"""
-from .session import FreeTalkSession, LANGS, FIXED_CLOSING  # noqa: F401
+from .session import (  # noqa: F401
+    FreeTalkSession, LANGS, FIXED_CLOSING,
+    DEFAULT_MAX_CALLS, DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min,
+)
 from .prompts import SYSTEM_PROMPT  # noqa: F401
