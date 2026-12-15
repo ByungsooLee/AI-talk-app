@@ -460,11 +460,29 @@
     S.chunkIndex = r.chunk_index || S.chunkIndex;
     S.calls = r.calls || S.calls;
     setAI(r.ai);
+    log("ai", { provider: r.ai && r.ai.provider, state: r.ai && r.ai.state, reason: r.ai && r.ai.reason, calls: r.calls });
     for (const ev of r.events || []) {
       if (S.cutPending) return { cut: true };
+      if (ev.kind === "jingle") {
+        setState("speaking");
+        $("nowText").textContent = "…";
+        try {
+          if (ev.bgm_url) await Mixer.startBgm(ev.bgm_url, 0.65, "intro_bgm");
+        } catch (_) {}
+        const waitMs = Math.max(1800, Math.round((+ev.wait_sec || 2.4) * 1000));
+        let played = 0;
+        try {
+          const sfx = await Mixer.playSfx(ev.url || "/static/sfx/self/jingle_short.wav", 0.9, "jingle_intro",
+            { fadeAfterSec: Math.min(2.6, (+ev.wait_sec || 2.4) + 0.2) });
+          played = (sfx && sfx.duration) ? sfx.duration * 1000 : 0;
+        } catch (_) {}
+        await sleep(Math.max(waitMs, Math.min(2800, played || waitMs)));
+        log("jingle", { wait_ms: waitMs, played_ms: Math.round(played) });
+        continue;
+      }
       if (ev.kind === "speech") {
         setState("speaking");
-        const wantAida = ($("setVoice").value === "aida") && S.lang === "ja";
+        const wantAida = ($("setVoice").value === "aida" || !!ev.audio) && S.lang === "ja";
         const res = await Voice.speak(ev.text, {
           audio: wantAida ? ev.audio : null,
           onLog: () => { body.textContent = (body.textContent || "") + ev.text + " "; },
@@ -659,13 +677,24 @@
       const e = document.createElement("option");
       e.value = o.value; e.textContent = o.label; llm.appendChild(e);
     });
-    llm.value = LS("llm", st.llm.default === "xai" ? "mock" : st.llm.default);
+    const gem = (st.llm.options || []).find((x) => x.value === "gemini");
+    const preferred = (gem && gem.key_present) ? "gemini" : (st.llm.default === "xai" ? "mock" : (st.llm.default || "mock"));
+    let saved = null;
+    try { saved = localStorage.getItem("ttp_llm"); } catch (_) {}
+    // 古い既定 mock が残っていても、サーバーが gemini 既定かつキーありなら gemini に寄せる（ユーザーが⚙で mock を選んだら ttp_llm_user=1）
+    if (saved === "mock" && preferred === "gemini" && LS("llm_user", "") !== "1") {
+      saved = "gemini";
+      setLS("llm", "gemini");
+    }
+    if (saved && [...llm.options].some((o) => o.value === saved)) llm.value = saved;
+    else llm.value = preferred;
     const note = () => {
       const o = (st.llm.options || []).find((x) => x.value === llm.value);
       $("llmNote").textContent = o ? (o.cost || "") + (o.note ? "　" + o.note : "") : "";
       setLS("llm", llm.value);
     };
-    llm.onchange = note; note();
+    llm.onchange = () => { setLS("llm_user", "1"); note(); };
+    note();
   }
   function syncBrowserVoiceOpts() {
     const v = $("setVoice").value || "browser";

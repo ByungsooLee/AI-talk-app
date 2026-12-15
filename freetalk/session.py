@@ -10,7 +10,10 @@ from typing import Any
 import llm_provider
 import reply_guard
 import topics
-from .prompts import SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT
+from .prompts import (
+    SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT,
+    AIDA_GREETING_JA, JINGLE_URL, JINGLE_WAIT_SEC,
+)
 
 LANGS = ("ja", "en", "ko")
 LANG_LABELS = {"ja": "日本語", "en": "English", "ko": "한국어"}
@@ -220,12 +223,20 @@ class FreeTalkSession:
                         "summary_update": self.summary}
         text = self._clean_speech(str(j.get("text") or ""))
         phase = j.get("phase") if j.get("phase") in PHASES else fallback_phase
-        invite = bool(j.get("invite")) if "invite" in j else phase == "invite"
+        invite = bool(j.get("invite")) if "invite" in j else phase in ("invite", "opening")
+        if phase == "opening":
+            invite = True
         summary = str(j.get("summary_update") or self.summary)[:240]
         lang = j.get("lang") if j.get("lang") in LANGS else self.lang
         if lang != self.lang:
             # model asked to switch
             self.lang = lang
+        # 題名のネスト引用を避ける（フォールバック整形）
+        title = str(self.topic.get("title") or "").strip()
+        if title and title in text:
+            plain = self._theme_plain()
+            text = text.replace(f"「「{title}」", plain).replace(f"「{title}」", plain).replace(title, plain)
+            text = self._clean_speech(text)
         return {"text": text, "phase": phase, "invite": invite, "summary_update": summary}
 
     def _clean_speech(self, text: str) -> str:
@@ -237,43 +248,88 @@ class FreeTalkSession:
         t = re.sub(r"[\U0001F300-\U0001FAFF]", "", t)
         return t[:800]
 
-    def _mock_chunk(self, phase: str) -> dict:
-        title = self.topic.get("title") or "today's topic"
+    def _theme_plain(self) -> str:
+        """題名をそのまま読まず、summary / viewpoints から平易な一文を取る。"""
+        summary = str(self.topic.get("summary") or "").strip()
+        if summary:
+            for sep in ("。", "．", ".", "！", "？", "!", "?"):
+                if sep in summary:
+                    summary = summary.split(sep, 1)[0].strip()
+                    break
+            summary = summary.replace("「", "").replace("」", "").replace('"', "").strip()
+            if summary:
+                return summary[:120]
         views = self.topic.get("viewpoints") or []
-        v0 = views[0] if views else title
-        v1 = views[1] if len(views) > 1 else ""
+        if views:
+            v = str(views[0]).replace("「", "").replace("」", "").strip()
+            if v:
+                return v[:120]
+        title = str(self.topic.get("title") or "").replace("「", "").replace("」", "").strip()
+        return title[:80] or "きょうの小さな話題"
+
+    def _mock_chunk(self, phase: str) -> dict:
+        theme = self._theme_plain()
+        views = self.topic.get("viewpoints") or []
+        v0 = (str(views[0]).replace("「", "").replace("」", "")[:100] if views else theme)
+        v1 = (str(views[1]).replace("「", "").replace("」", "")[:100] if len(views) > 1 else "")
         lang = self.lang
         if lang == "en":
             lines = {
-                "opening": f"Imagine a quiet evening on the train home. Something about 「{title}」 crosses your mind. I want to sit with that feeling for a bit.",
-                "develop": f"One way to see it: {v0[:120]} " + (f"Another angle: {v1[:120]}" if v1 else "Others hold the feeling gently without naming it."),
-                "invite": f"I'm curious what you think. When you hear ideas around 「{title}」, what comes up for you?",
-                "react": "Thanks for saying that. I'll hold your point beside another view, without forcing them to match.",
-                "drift": "There's a nearby thought too — how the same feeling can arrive years later, softer but clearer.",
+                "opening": (
+                    f"Hi there. This is teatender. I'm an AI host, and this is a radio show where I talk and we exchange opinions. "
+                    f"Today's theme is about this: {theme}. I think it's interesting because everyday feelings can change over time. "
+                    f"I'll talk for a bit, and sometimes I'll ask what you think. Speak up anytime. "
+                    f"So — has today been a pretty okay day so far?"
+                ),
+                "develop": (
+                    f"One ordinary way to see it: {v0}. "
+                    + (f"Another person might say: {v1}." if v1 else "Someone else might feel differently, and that's fine.")
+                ),
+                "invite": "What do you think? Even a short yes or no is fine.",
+                "react": "Thanks for saying that. I'll keep your point next to another view, without forcing them to match.",
+                "drift": "There's a nearby thought too — the same feeling can show up years later, a bit clearer.",
                 "closing": FIXED_CLOSING["en"],
             }
         elif lang == "ko":
             lines = {
-                "opening": f"퇴근길 전철처럼 조용한 저녁을 떠올려 봐요. 「{title}」 같은 생각이 스칠 때 말이죠. 그 기분을 잠깐 같이 머물러 보고 싶어요.",
-                "develop": f"이렇게 보는 사람도 있어요. {v0[:100]} " + (f"다른 쪽에서는 {v1[:100]}" if v1 else "그냥 조용히 간직하는 사람도 있고요."),
-                "invite": f"당신은 어때요? 「{title}」 이야기를 들으면 어떤 장면이 떠오르나요?",
-                "react": "말해 줘서 고마워요. 당신 말을 다른 시선 옆에 살짝 두어 볼게요. 억지로 맞추지는 않을게요.",
-                "drift": "비슷한 결로, 몇 년 지나 같은 기분이 더 선명해질 때도 있죠.",
+                "opening": (
+                    f"안녕하세요. 티텐더예요. AI인 제가 말하고, 당신과 의견을 나누는 라디오입니다. "
+                    f"오늘의 주제는 이거예요. {theme}. 시간이 지나면 느낌이 달라지는 게 재미있죠. "
+                    f"제가 이야기하고, 가끔 당신 생각도 물어볼게요. 말하고 싶을 땐 언제든 괜찮아요. "
+                    f"오늘은, 그럭저럭 괜찮은 하루였나요?"
+                ),
+                "develop": (
+                    f"이렇게 보는 사람도 있어요. {v0}. "
+                    + (f"다른 쪽에서는 {v1}." if v1 else "다르게 느끼는 사람도 있고요.")
+                ),
+                "invite": "당신은 어때요? 짧게 괜찮아요.",
+                "react": "말해 줘서 고마워요. 당신 말을 다른 시선 옆에 두어 볼게요. 억지로 맞추지는 않을게요.",
+                "drift": "비슷한 이야기로, 몇 년 지나 같은 기분이 더 분명해질 때도 있죠.",
                 "closing": FIXED_CLOSING["ko"],
             }
         else:
             lines = {
-                "opening": f"帰り道の電車みたいな、静かな夜を思い浮かべてみてください。「{title}」のことが、ふと頭をよぎる。その感じを、少しだけ一緒に置いてみたいんです。",
-                "develop": f"こう考える人もいれば、{(v1[:80] + '、と考える人もいる') if v1 else 'そっと胸にしまっておく人もいます'}。参考までに、こんな見方もあります。{v0[:100]}",
-                "invite": f"あなたはどうですか。「{title}」の話を聞いて、どんな場面が浮かびますか？",
-                "react": "言ってくれて、ありがとう。いまの言葉を、別の見方の隣にそっと置いてみますね。無理に同じにはしません。",
-                "drift": "近いところでいうと、何年かあとに同じ気持ちが、前よりはっきり戻ってくることもある、という話にも触れられます。",
+                "opening": (
+                    f"{AIDA_GREETING_JA}"
+                    f"AIの私が話して、あなたと意見を交換するラジオ、ティーテンダーです。"
+                    f"きょうのテーマは、こういう話です。{theme}。"
+                    f"時間がたって感じ方が変わるのが、おもしろいんです。"
+                    f"私が話して、ときどきあなたの考えを聞きます。話したいときはいつでもどうぞ。"
+                    f"きょうは、わりといい一日でしたか？"
+                ),
+                "develop": (
+                    f"たとえば、こんなふうに考える人もいます。{v0}。"
+                    + (f"別の人は、{v1}、と思うかもしれません。" if v1 else "別の感じ方をする人もいて、それで大丈夫です。")
+                ),
+                "invite": "あなたはどう思いますか？　短い一言でも大丈夫です。",
+                "react": "言ってくれて、ありがとう。いまの話を、別の見方の隣に置いてみますね。無理に同じにはしません。",
+                "drift": "近い話だと、何年かあとに同じ気持ちが、前よりはっきり戻ってくることもある、という話もあります。",
                 "closing": FIXED_CLOSING["ja"],
             }
         text = lines.get(phase) or lines["develop"]
-        invite = phase == "invite"
+        invite = phase in ("invite", "opening")
         return {"text": text, "phase": phase, "invite": invite,
-                "summary_update": f"{phase}: {title}"[:200]}
+                "summary_update": f"{phase}: {theme}"[:200]}
 
     def _suggest_phase(self, near: bool) -> str:
         if near:
@@ -302,21 +358,46 @@ class FreeTalkSession:
                                 summary_update=summary_update or self.summary, commit=True)
         return pack
 
-    def _build_pack(self, text, *, phase, invite, ai, summary_update, commit: bool) -> dict:
-        events = [{"kind": "speech", "text": text, "lang": self.lang}]
-        # attach aida audio for exact fixed lines in Japanese
+    def _attach_aida(self, ev: dict) -> dict:
         try:
             from narrator.aida_voice import get_bank
             bank = get_bank()
             if self.lang == "ja" and bank.available:
-                url, dur, key = bank.lookup(text)
+                url, dur, key = bank.lookup(ev.get("text") or "")
                 if url:
-                    events[0]["audio"] = url
-                    events[0]["audio_key"] = key
+                    ev["audio"] = url
+                    ev["audio_key"] = key
                     if dur is not None:
-                        events[0]["audio_dur"] = dur
+                        ev["audio_dur"] = dur
         except Exception:
             pass
+        return ev
+
+    def _speech_events(self, text: str, *, phase: str) -> list:
+        """冒頭はジングル＋（JA）定型挨拶クリップ＋本文。声とSFXは重ねない前提でクライアントが順に再生。"""
+        events = []
+        show_intro = phase == "opening" and self.chunk_index == 0
+        if show_intro:
+            events.append({"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
+                           "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav"})
+        body = (text or "").strip()
+        if show_intro and self.lang == "ja":
+            greet = AIDA_GREETING_JA
+            if body.startswith(greet):
+                rest = body[len(greet):].strip()
+            else:
+                rest = body
+            events.append(self._attach_aida({"kind": "speech", "text": greet, "lang": self.lang}))
+            if rest:
+                events.append(self._attach_aida({"kind": "speech", "text": rest, "lang": self.lang}))
+            return events
+        events.append(self._attach_aida({"kind": "speech", "text": body, "lang": self.lang}))
+        return events
+
+    def _build_pack(self, text, *, phase, invite, ai, summary_update, commit: bool) -> dict:
+        if phase == "opening":
+            invite = True
+        events = self._speech_events(text, phase=phase)
         pack = {
             "kind": "chunk",
             "text": text,

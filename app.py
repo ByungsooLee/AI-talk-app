@@ -106,7 +106,7 @@ class AppState:
     def __init__(self, live=None, llm=None, gemini_model=None):
         self.live = live
         # 返事を作る AI の既定。mock が既定（xAI は既定にしない）。セッションごとに画面から選べる
-        self.llm = llm if llm in llm_provider.PROVIDERS else "mock"
+        self.llm = llm if llm in llm_provider.PROVIDERS else llm_provider.resolve_default_llm()
         self.gemini_model = gemini_model
         self.llm_http = None            # テスト用：Gemini の HTTP を差し替える
         self._syncer = None
@@ -689,8 +689,8 @@ def main(argv=None):
                     help="待ち受けポート（既定: 環境変数 PORT または 8765）")
     ap.add_argument("--open", action="store_true", help="起動後にブラウザを開く")
     radio.add_live_args(ap)
-    ap.add_argument("--llm", choices=llm_provider.PROVIDERS, default=os.environ.get("TEATENDER_LLM", "mock"),
-                    help="語りモードの返事を作るAI（既定 mock。gemini は無料枠・GEMINI_API_KEY が必要、xai は --live も必要）")
+    ap.add_argument("--llm", choices=llm_provider.PROVIDERS, default=llm_provider.resolve_default_llm(),
+                    help="返事／フリートークのAI（既定: GEMINI_API_KEY があれば gemini、なければ mock。xai は --live も必要）")
     ap.add_argument("--gemini-model", default=None,
                     help=f"Gemini のモデルID（既定 TEATENDER_GEMINI_MODEL または {llm_provider.DEFAULT_GEMINI_MODEL}）")
     args = ap.parse_args(argv)
