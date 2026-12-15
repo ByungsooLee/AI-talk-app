@@ -11,6 +11,11 @@
     duration: "10",
   };
   const WRAP_LABEL = { ja: "締める", en: "Wrap up", ko: "마무리" };
+  const SPEAKER_FALLBACK = {
+    ja: { host: "ティーテンダー", guest: "あなた" },
+    en: { host: "Host", guest: "You" },
+    ko: { host: "진행자", guest: "나" },
+  };
   const cfg = (k) => LS(k, DEF[k]);
   const STT = { ja: "ja-JP", en: "en-US", ko: "ko-KR" };
   const LANG_VOICE_PREFIX = { ja: "ja", en: "en", ko: "ko" };
@@ -64,9 +69,32 @@
     $("stateBadge").textContent = map[st] || st;
     $("stateBadge").className = "status " + st;
   }
+  function speakerLabel(who) {
+    const lang = S.lang || "ja";
+    const fromStatus = S.status && S.status.freetalk && S.status.freetalk.speaker_labels;
+    const pack = (fromStatus && fromStatus[lang]) || SPEAKER_FALLBACK[lang] || SPEAKER_FALLBACK.ja;
+    if (who === "host") return pack.host || SPEAKER_FALLBACK.ja.host;
+    if (who === "user" || who === "guest" || who === "me") return pack.guest || SPEAKER_FALLBACK.ja.guest;
+    return "";
+  }
   function add(who, text) {
     const d = document.createElement("div");
-    d.className = "bubble " + who;
+    const role = who === "user" ? "me" : who; // host | me | sys
+    d.className = "msg " + role;
+    d.setAttribute("data-who", role);
+    if (role === "host" || role === "me") {
+      const tag = document.createElement("span");
+      tag.className = "msg-who";
+      tag.textContent = speakerLabel(who);
+      d.appendChild(tag);
+      const body = document.createElement("div");
+      body.className = "msg-body";
+      if (text) body.textContent = text;
+      d.appendChild(body);
+      $("log").appendChild(d);
+      $("log").scrollTop = $("log").scrollHeight;
+      return body; // callers append into speech body
+    }
     if (text) d.textContent = text;
     $("log").appendChild(d);
     $("log").scrollTop = $("log").scrollHeight;

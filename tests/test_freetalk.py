@@ -168,21 +168,31 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertEqual(detect_lang("안녕하세요"), "ko")
 
     def test_system_prompt_mentions_rules(self):
-        self.assertIn("No real people", SYSTEM_PROMPT)
+        self.assertNotIn("No real people, songs, artists, brands, or works named", SYSTEM_PROMPT)
+        self.assertIn("REAL NAMES / SONGS / WORKS (guest-led)", SYSTEM_PROMPT)
+        self.assertIn("The guest leads", SYSTEM_PROMPT)
+        self.assertIn("Never invent quotes", SYSTEM_PROMPT)
+        self.assertIn("NEVER META-NARRATE", SYSTEM_PROMPT)
+        self.assertIn("AFTER YOU ASK — STOP", SYSTEM_PROMPT)
+        self.assertIn("SHORT GUEST REPLIES", SYSTEM_PROMPT)
+        self.assertIn("REPLY PATTERN", SYSTEM_PROMPT)
         self.assertIn("neta", SYSTEM_PROMPT)
         self.assertIn("invite", SYSTEM_PROMPT)
         self.assertIn("PLAIN WORDS", SYSTEM_PROMPT)
         self.assertIn("Never read the topic title verbatim", SYSTEM_PROMPT)
         self.assertIn("ティーテンダー", SYSTEM_PROMPT)
-        self.assertIn("[ja opening]", SYSTEM_PROMPT)
+        self.assertIn("[ja opening GOOD]", SYSTEM_PROMPT)
+        self.assertIn("[ja insight GOOD", SYSTEM_PROMPT)
+        self.assertIn("[ja guest-named song GOOD]", SYSTEM_PROMPT)
         self.assertIn("wrap_hint", SYSTEM_PROMPT)
         self.assertIn("guest_crumb", SYSTEM_PROMPT)
+        self.assertIn("すごく分かります", SYSTEM_PROMPT)  # banned filler named in prompt
 
     def test_default_max_calls_allows_ten_minute_show(self):
         from freetalk import DEFAULT_MAX_CALLS
         self.assertGreaterEqual(DEFAULT_MAX_CALLS, 40)
 
-    def test_mock_opening_is_structured_and_plain(self):
+    def test_mock_opening_is_two_beats_and_plain(self):
         topic = topics.load_snapshot()["topics"][0]
         s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=10)
         r = s.start()
@@ -194,13 +204,37 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertNotIn(f"「{title}」", text)
         self.assertNotIn("思い浮かべてみてください", text)
         self.assertNotIn("一緒に置いてみたい", text)
+        self.assertNotIn("学生のころに毎日聴いていたアルバム", text)
         self.assertIn("ティーテンダー", text)
         self.assertIn("意見を交換", text)
-        self.assertIn("話したいときはいつでもどうぞ", text)
+        self.assertIn("AIの私", text)
+        self.assertIn("ありますか", text)
         kinds = [e["kind"] for e in r["events"]]
         self.assertIn("jingle", kinds)
         self.assertGreaterEqual(kinds.count("speech"), 1)
         self.assertEqual(r["ai"]["provider"], "mock")
+
+    def test_mock_react_short_reply_and_named_song(self):
+        topic = topics.load_snapshot()["topics"][0]
+        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20)
+        s.start()
+        r = s.next_chunk("ある")
+        self.assertEqual(r["phase"], "react")
+        self.assertTrue(r["invite"])
+        self.assertIn("ある", r["text"])
+        self.assertNotIn("答えてもらいました", r["text"])
+        self.assertNotIn("すごく分かります", r["text"])
+        s2 = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20)
+        s2.start()
+        r2 = s2.next_chunk("『帰り道』って曲、受験のころよく聴いてた")
+        self.assertIn("帰り道", r2["text"])
+        self.assertNotIn("発売", r2["text"])
+
+    def test_speaker_labels_exported(self):
+        from freetalk import SPEAKER_LABELS
+        self.assertEqual(SPEAKER_LABELS["ja"]["host"], "ティーテンダー")
+        self.assertEqual(SPEAKER_LABELS["en"]["guest"], "You")
+        self.assertEqual(SPEAKER_LABELS["ko"]["host"], "진행자")
 
 
 class FreeTalkApiTests(unittest.TestCase):
@@ -234,6 +268,8 @@ class FreeTalkApiTests(unittest.TestCase):
         self.assertFalse(st["voices"]["gemini_tts"])
         self.assertEqual(st["freetalk"]["default_target_min"], 10)
         self.assertGreaterEqual(st["freetalk"]["max_calls_default"], 40)
+        self.assertEqual(st["freetalk"]["speaker_labels"]["ja"]["host"], "ティーテンダー")
+        self.assertEqual(st["freetalk"]["speaker_labels"]["en"]["guest"], "You")
 
     def test_wrap_endpoint(self):
         r = self._post("/api/start", {"engine": "freetalk", "lang": "ja", "topic_id": "random", "llm": "mock", "target_min": 10})

@@ -24,7 +24,7 @@ import llm_provider
 import topics
 import voice
 from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
-from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min
+from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min, SPEAKER_LABELS
 from freetalk.session import LANG_LABELS, STT_LANG
 from urllib.parse import parse_qs
 from narrator.json_script import APPROVED, list_json_scripts, load_json_script, script_status
@@ -153,6 +153,7 @@ class AppState:
             "freetalk": {
                 "default_target_min": DEFAULT_TARGET_MIN,
                 "max_calls_default": FT_MAX_CALLS,
+                "speaker_labels": SPEAKER_LABELS,
                 "target_options": [
                     {"value": 0, "label": {"ja": "なし", "en": "Off", "ko": "없음"}},
                     {"value": 5, "label": {"ja": "5分", "en": "5 min", "ko": "5분"}},
