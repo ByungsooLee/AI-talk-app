@@ -27,6 +27,18 @@ COOLDOWN_SEC = 30
 MAX_REPLY_CHARS = 80
 PROVIDERS = ("mock", "gemini", "xai")
 
+
+def resolve_default_llm(env=None):
+    """TEATENDER_LLM があればそれ。なければ GEMINI_API_KEY があるとき gemini、なければ mock。"""
+    e = env if env is not None else os.environ
+    raw = (e.get("TEATENDER_LLM") or "").strip().lower()
+    if raw in PROVIDERS:
+        return raw
+    if (e.get(GEMINI_KEY_ENV) or "").strip():
+        return "gemini"
+    return "mock"
+
+
 PROVIDER_LABELS = {"mock": "モック", "gemini": "Gemini（無料枠）", "xai": "xAI（有料・要OK）"}
 BADGE_NAMES = {"mock": "モック", "gemini": "Gemini", "xai": "xAI"}
 COST_NOTES = {"mock": "APIなし（0円）", "gemini": "無料枠（0円）"}

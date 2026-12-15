@@ -16,6 +16,14 @@ import topics  # noqa: E402
 from freetalk import FreeTalkSession, SYSTEM_PROMPT  # noqa: E402
 from freetalk.session import detect_lang, FIXED_CLOSING  # noqa: E402
 import voice  # noqa: E402
+import llm_provider  # noqa: E402
+
+
+class DefaultLlmTests(unittest.TestCase):
+    def test_resolve_default_llm_prefers_gemini_when_key(self):
+        self.assertEqual(llm_provider.resolve_default_llm({"GEMINI_API_KEY": "k"}), "gemini")
+        self.assertEqual(llm_provider.resolve_default_llm({"GEMINI_API_KEY": "", "TEATENDER_LLM": ""}), "mock")
+        self.assertEqual(llm_provider.resolve_default_llm({"GEMINI_API_KEY": "k", "TEATENDER_LLM": "mock"}), "mock")
 
 
 class TopicsLoaderTests(unittest.TestCase):
@@ -75,7 +83,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         r = s.start()
         self.assertEqual(r["mode"], "freetalk")
         self.assertTrue(r["events"])
-        self.assertEqual(r["events"][0]["kind"], "speech")
+        self.assertTrue(any(e["kind"] == "speech" for e in r["events"]))
         n = 0
         while not r.get("done") and n < 20:
             r = s.next_chunk(silence=True)
@@ -125,6 +133,30 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("No real people", SYSTEM_PROMPT)
         self.assertIn("neta", SYSTEM_PROMPT)
         self.assertIn("invite", SYSTEM_PROMPT)
+        self.assertIn("PLAIN WORDS", SYSTEM_PROMPT)
+        self.assertIn("Never read the topic title verbatim", SYSTEM_PROMPT)
+        self.assertIn("ティーテンダー", SYSTEM_PROMPT)
+        self.assertIn("[ja opening]", SYSTEM_PROMPT)
+
+    def test_mock_opening_is_structured_and_plain(self):
+        topic = topics.load_snapshot()["topics"][0]
+        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=10)
+        r = s.start()
+        self.assertEqual(r["phase"], "opening")
+        self.assertTrue(r["invite"])
+        text = r["text"]
+        title = topic["title"]
+        self.assertNotIn(f"「「{title}」", text)
+        self.assertNotIn(f"「{title}」", text)
+        self.assertNotIn("思い浮かべてみてください", text)
+        self.assertNotIn("一緒に置いてみたい", text)
+        self.assertIn("ティーテンダー", text)
+        self.assertIn("意見を交換", text)
+        self.assertIn("話したいときはいつでもどうぞ", text)
+        kinds = [e["kind"] for e in r["events"]]
+        self.assertIn("jingle", kinds)
+        self.assertGreaterEqual(kinds.count("speech"), 1)
+        self.assertEqual(r["ai"]["provider"], "mock")
 
 
 class FreeTalkApiTests(unittest.TestCase):
