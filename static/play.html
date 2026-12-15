@@ -20,148 +20,177 @@
       <p class="hint">変えたら「番組を始める」からやり直すと確実です</p>
     </div>
 
-    <section class="set-group" aria-labelledby="g-lang">
-      <h3 id="g-lang">言語</h3>
-      <label class="field">話す言語
-        <select id="setLang"></select>
-      </label>
-      <p class="hint">STT / TTS もこの言語に合わせます。途中でも変えられます。</p>
-    </section>
-
-    <section class="set-group" aria-labelledby="g-music">
-      <h3 id="g-music">音楽</h3>
-      <label class="field">BGMの選曲
-        <select id="setProfile"></select>
-      </label>
-      <p class="hint" id="setProfileHint"></p>
-      <label class="field">話しかけ中の音楽
-        <select id="setTalkBgm">
-          <option value="duck">小さく流す</option>
-          <option value="mute">止める</option>
-        </select>
-      </label>
-      <label class="field range">音量
-        <span class="range-row"><input id="vol" type="range" min="0" max="100"> <span id="volVal"></span></span>
-      </label>
-    </section>
-
-    <section class="set-group" aria-labelledby="g-voice">
-      <h3 id="g-voice">声</h3>
-      <label class="field">読み上げの声
-        <select id="setVoice"></select>
-      </label>
-      <p class="hint" id="setVoiceHint"></p>
-      <p class="note" id="voiceCredit"></p>
-      <div id="browserVoiceOpts" class="browser-voice">
-        <label class="field">端末の声（言語ごと）
-          <select id="setTtsVoice"></select>
+    <details class="set-block" id="secBasic" open>
+      <summary>基本</summary>
+      <div class="set-body">
+        <label class="field">話す言語
+          <select id="setLang"></select>
         </label>
-        <p class="hint">高品質（Premium / Enhanced / Natural / Google）を自動で優先します。iPhone は「設定」→「アクセシビリティ」→「読み上げコンテンツ」→「声」から追加できます。</p>
+        <p class="hint">STT / TTS も合わせます</p>
+        <label class="field">出発の話題
+          <select id="setupTopic"></select>
+        </label>
+        <p class="hint" id="topicSourceNote"></p>
         <div class="notion-row">
-          <button type="button" id="ttsTry">試しに聴く</button>
+          <button type="button" id="notionSync">話題を再読み込み</button>
+          <span id="notionNote" class="note"></span>
         </div>
-        <label class="field range">速さ
-          <span class="range-row"><input type="range" id="setRate" min="70" max="120" step="1"> <span id="rateVal"></span></span>
+        <label class="field">だいたいの長さ
+          <select id="setDuration"></select>
         </label>
-        <label class="field range">高さ
-          <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
-        </label>
-      </div>
-    </section>
-
-    <section class="set-group" aria-labelledby="g-mic">
-      <h3 id="g-mic">マイク</h3>
-      <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る</label>
-      <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み</label>
-      <p class="hint">イヤホン使用時のみおすすめ。オフのときはボタンか字幕タップで割り込み。</p>
-      <label class="field range">割り込みの感度
-        <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
-      </label>
-      <label class="field">意見を待つ秒数
-        <input type="number" id="setWindow" min="2" max="20" step="1">
-      </label>
-    </section>
-
-    <section class="set-group" aria-labelledby="g-lottery">
-      <h3 id="g-lottery">冒頭くじ</h3>
-      <label class="chk"><input type="checkbox" id="setLottery" checked> 冒頭くじを使う</label>
-      <label class="field">雑談の長さ
-        <select id="setLotteryChat">
-          <option value="30">30秒</option>
-          <option value="60" selected>1分</option>
-          <option value="120">2分</option>
-        </select>
-      </label>
-      <label class="field">話題ボックス
-        <select id="setLotterySource">
-          <option value="builtin" selected>内蔵（話したいことボックス）</option>
-          <option value="notion" disabled>Notion話題DB（後日）</option>
-        </select>
-      </label>
-      <p class="hint">紹介のあと短く雑談し、ガラガラ／ジャーンで話題を引きます。</p>
-    </section>
-
-    <section class="set-group" aria-labelledby="g-ai">
-      <h3 id="g-ai">ホストAI</h3>
-      <label class="field">だいたいの長さ
-        <select id="setDuration"></select>
-      </label>
-      <p class="hint">目標時間を過ぎたら、自然なところで短く締めます（強制カットしません）。</p>
-      <label class="field">AI効果音
-        <select id="setAiSfx">
-          <option value="off">オフ</option>
-          <option value="soft" selected>控えめ</option>
-          <option value="normal">普通</option>
-        </select>
-      </label>
-      <p class="hint">ゲストのうれしい知らせなどに、隙間だけで短い音。声の裏では鳴らしません。</p>
-      <label class="field">LLM（無料時）
-        <select id="llmFree"></select>
-      </label>
-      <label class="field">LLM（ガチ／有料時）
-        <select id="llmPaid"></select>
-      </label>
-      <p id="llmNote" class="note"></p>
-      <label class="field">声（無料時）
-        <select id="ttsFree"></select>
-      </label>
-      <label class="field">声（ガチ／有料時）
-        <select id="ttsPaid"></select>
-      </label>
-      <p class="hint">有料キーが無い項目は選べません。既定は無料＝Gemini＋端末の声、ガチ＝Gemini有料＋Chirp 3 HD。OpenAI GPT-6 Luna もキーがあれば選択可。</p>
-      <div class="try-lab" id="tryLab">
-        <h4 class="compare-title">その場で試す</h4>
-        <p class="hint">カードごとに同じ固定文でモデルや声を試せます。番組中は使えません。</p>
-        <label class="field">試す言語
-          <select id="tryLabLang">
-            <option value="ja">日本語</option>
-            <option value="en">English</option>
-            <option value="ko">한국어</option>
+        <p class="hint">過ぎたら自然に短く締めます</p>
+        <label class="field">料金モード
+          <select id="setCostMode">
+            <option value="free">無料のみ</option>
+            <option value="auto" selected>自動（無料→足りなければ有料）</option>
+            <option value="gachi">ガチ（最初から有料）</option>
           </select>
         </label>
-        <p class="hint" id="tryLabGuestHint">ゲストの固定文：—</p>
-        <div class="notion-row try-lab-actions">
-          <button type="button" id="tryStopAll" class="stop">全部止める</button>
-        </div>
-        <h5 class="try-sub">会話モデル</h5>
-        <div id="llmTryCards" class="try-cards" aria-live="polite"></div>
-        <h5 class="try-sub">声</h5>
-        <div id="voiceTryCards" class="try-cards" aria-live="polite"></div>
+        <p class="hint">月の有料予算の目安は1,500円</p>
       </div>
-      <div class="notion-row">
-        <button type="button" id="notionSync">話題を再読み込み</button>
-        <span id="notionNote" class="note"></span>
-      </div>
-      <details class="quota-box" id="quotaSettings">
-        <summary>AI残枠・目安（アプリ内集計）</summary>
-        <pre id="quotaSettingsBody" class="quota-body" aria-live="polite">—</pre>
-        <p class="quota-links" id="quotaSettingsLinks"></p>
-      </details>
-    </section>
+    </details>
 
-    <details class="set-group details" id="advanced">
+    <details class="set-block" id="secLlm" open>
+      <summary>会話AI</summary>
+      <div class="set-body">
+        <label class="field">会話モデル（無料） <span class="mini-badge free">無料</span>
+          <select id="llmFree"></select>
+        </label>
+        <label class="field">会話モデル（有料／ガチ） <span class="mini-badge paid">有料</span>
+          <select id="llmPaid"></select>
+        </label>
+        <p id="llmNote" class="note"></p>
+        <p class="hint">キーが無い項目は選べません</p>
+      </div>
+    </details>
+
+    <details class="set-block" id="secVoice">
+      <summary>声</summary>
+      <div class="set-body">
+        <label class="field">声（無料時） <span class="mini-badge free">無料</span>
+          <select id="setVoice"></select>
+        </label>
+        <label class="field">声（有料／ガチ時） <span class="mini-badge paid">有料</span>
+          <select id="ttsPaid"></select>
+        </label>
+        <!-- 互換: 旧 ttsFree は setVoice に統合。hidden で ID を維持し JS/テストを壊さない -->
+        <select id="ttsFree" class="sr-only" tabindex="-1" aria-hidden="true"></select>
+        <p class="hint" id="setVoiceHint">自動モードは無料／有料で切り替わります</p>
+        <p class="note" id="voiceCredit"></p>
+
+        <div id="browserVoiceOpts" class="browser-voice hidden">
+          <label class="field">端末の声（言語ごと）
+            <select id="setTtsVoice"></select>
+          </label>
+          <p class="hint">Premium / Enhanced などを優先。iPhone は「読み上げコンテンツ」→「声」から追加</p>
+          <div class="notion-row">
+            <button type="button" id="ttsTry">試しに聴く</button>
+          </div>
+          <label class="field range">速さ
+            <span class="range-row"><input type="range" id="setRate" min="70" max="120" step="1"> <span id="rateVal"></span></span>
+          </label>
+          <label class="field range">高さ
+            <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
+          </label>
+        </div>
+
+        <div id="geminiVoiceOpts" class="voice-pick hidden">
+          <h4 class="voice-pick-title">Gemini TTS の声</h4>
+          <p class="hint">言語ごとに保存。未選択時はサーバー既定</p>
+          <div id="geminiVoiceList" class="voice-pick-list" role="list"></div>
+        </div>
+
+        <div id="chirpVoiceOpts" class="voice-pick hidden">
+          <h4 class="voice-pick-title">Chirp 3 HD の声</h4>
+          <p class="hint">ja-JP / en-US / ko-KR。言語ごとに保存</p>
+          <div id="chirpVoiceList" class="voice-pick-list" role="list"></div>
+        </div>
+      </div>
+    </details>
+
+    <details class="set-block" id="secFx">
+      <summary>演出</summary>
+      <div class="set-body">
+        <label class="field">BGMの選曲
+          <select id="setProfile"></select>
+        </label>
+        <p class="hint" id="setProfileHint"></p>
+        <label class="field">話しかけ中の音楽
+          <select id="setTalkBgm">
+            <option value="duck">小さく流す</option>
+            <option value="mute">止める</option>
+          </select>
+        </label>
+        <label class="field range">音量
+          <span class="range-row"><input id="vol" type="range" min="0" max="100"> <span id="volVal"></span></span>
+        </label>
+        <label class="field">AI効果音
+          <select id="setAiSfx">
+            <option value="off">オフ</option>
+            <option value="soft" selected>控えめ</option>
+            <option value="normal">普通</option>
+          </select>
+        </label>
+        <p class="hint">声の裏では鳴らしません</p>
+        <label class="chk"><input type="checkbox" id="setLottery" checked> 冒頭くじを使う</label>
+        <label class="field">雑談の長さ
+          <select id="setLotteryChat">
+            <option value="30">30秒</option>
+            <option value="60" selected>1分</option>
+            <option value="120">2分</option>
+          </select>
+        </label>
+        <label class="field">話題ボックス
+          <select id="setLotterySource">
+            <option value="builtin" selected>内蔵（話したいことボックス）</option>
+            <option value="notion" disabled>Notion話題DB（後日）</option>
+          </select>
+        </label>
+      </div>
+    </details>
+
+    <details class="set-block" id="secTry">
+      <summary>試す</summary>
+      <div class="set-body">
+        <div class="try-lab" id="tryLab">
+          <h4 class="compare-title">その場で試す</h4>
+          <p class="hint">同じ固定文でモデルや声を試せます。番組中は使えません</p>
+          <label class="field">試す言語
+            <select id="tryLabLang">
+              <option value="ja">日本語</option>
+              <option value="en">English</option>
+              <option value="ko">한국어</option>
+            </select>
+          </label>
+          <p class="hint" id="tryLabGuestHint">ゲストの固定文：—</p>
+          <div class="notion-row try-lab-actions">
+            <button type="button" id="tryStopAll" class="stop">全部止める</button>
+          </div>
+          <h5 class="try-sub">会話モデル</h5>
+          <div id="llmTryCards" class="try-cards" aria-live="polite"></div>
+          <h5 class="try-sub">声</h5>
+          <div id="voiceTryCards" class="try-cards" aria-live="polite"></div>
+        </div>
+      </div>
+    </details>
+
+    <details class="set-block details" id="advanced">
       <summary>詳細</summary>
-      <div class="details-body">
+      <div class="set-body details-body">
+        <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る</label>
+        <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み</label>
+        <p class="hint">イヤホン使用時のみおすすめ</p>
+        <label class="field range">割り込みの感度
+          <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
+        </label>
+        <label class="field">意見を待つ秒数
+          <input type="number" id="setWindow" min="2" max="20" step="1">
+        </label>
+        <details class="quota-box" id="quotaSettings">
+          <summary>AI残枠・目安（アプリ内集計）</summary>
+          <pre id="quotaSettingsBody" class="quota-body" aria-live="polite">—</pre>
+          <p class="quota-links" id="quotaSettingsLinks"></p>
+        </details>
         <label class="chk"><input type="checkbox" id="setSpeechDebug"> デバッグログを表示</label>
         <div id="speechDebugBox" class="speech-debug hidden">
           <pre id="speechDebugLog" class="speech-debug-log" aria-live="polite"></pre>
@@ -177,13 +206,10 @@
   </aside>
 
   <section id="setup" class="hero">
-    <p class="lede">世界の誰かと意見を交わすラジオ。話題だけ決めて、あとはホストがライブで話します。</p>
+    <p class="lede">世界の誰かと意見を交わすラジオ。話題は⚙で選べます。</p>
     <p class="warn">🎧 <b>ヘッドホン推奨</b>。スピーカーだとAIの声をマイクが拾うことがあります。</p>
     <label class="field">言語
       <select id="setupLang"></select>
-    </label>
-    <label class="field">出発の話題
-      <select id="setupTopic"></select>
     </label>
     <label class="field">料金モード
       <select id="setupCostMode">
@@ -192,8 +218,7 @@
         <option value="gachi">ガチ（最初から有料）</option>
       </select>
     </label>
-    <p class="hint">既定は「自動」。無料が足りないときだけ部品ごとに有料へ。月の有料予算は目安1,500円。</p>
-    <p class="hint" id="topicSourceNote"></p>
+    <p class="hint">話題・声・演出は⚙へ。既定の料金は「自動」</p>
     <button type="button" id="startBtn" class="primary big">▶ フリートークを始める</button>
     <p id="setupErr" class="err" role="alert"></p>
   </section>

@@ -438,9 +438,11 @@ class Frontend(unittest.TestCase):
                   'id="paidBadge"', 'id="quotaStage"',
                   'id="vol"', 'id="setTtsVoice"', 'id="ttsTry"', 'id="wrapBtn"', 'id="showClock"',
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
-                  "話しかけ中の音楽", "小さく流す", "止める", "フリートーク", "締める", "全部止める"):
+                  "話しかけ中の音楽", "小さく流す", "止める", "フリートーク", "締める", "全部止める",
+                  'id="geminiVoiceList"', 'id="chirpVoiceList"', 'id="setCostMode"',
+                  "基本", "会話AI", "演出", "試す"):
             self.assertIn(k, html)
-        self.assertIn("音楽", html)
+        self.assertEqual(html.count('id="setVoice"'), 1)
         self.assertIn("詳細", html)
         self.assertIn("読み上げコンテンツ", html)
         self.assertNotIn('id="script"', html)  # /play はフリートークのみ

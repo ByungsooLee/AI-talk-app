@@ -5,11 +5,19 @@
   const LS = (k, d) => { try { const v = localStorage.getItem("ttp_" + k); return v == null ? d : v; } catch (_) { return d; } };
   const setLS = (k, v) => { try { localStorage.setItem("ttp_" + k, String(v)); } catch (_) {} };
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // 旧キー移行: voice → tts_free、setup の cost_mode は共通
+  (function migrateLs() {
+    try {
+      if (localStorage.getItem("ttp_tts_free") == null && localStorage.getItem("ttp_voice") != null) {
+        localStorage.setItem("ttp_tts_free", localStorage.getItem("ttp_voice"));
+      }
+    } catch (_) {}
+  })();
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "8", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
-    ai_sfx: "soft",
+    ai_sfx: "soft", tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
   };
   const AI_SFX_GAP_MS = 2500; // ゲスト確定後この時間を過ぎたら AI 効果音は捨てる
   const WRAP_LABEL = { ja: "締める", en: "Wrap up", ko: "마무리" };
@@ -94,10 +102,12 @@
       note.textContent = S.paidNotice || "";
       note.classList.toggle("hidden", !S.paidNotice);
     }
-    const active = S.tts || (S.paid ? (cfg("tts_paid") || DEF_TTS_PAID) : (cfg("tts_free") || DEF_TTS_FREE));
+    const active = S.tts || (S.paid ? (cfg("tts_paid") || DEF_TTS_PAID) : (cfg("tts_free") || cfg("voice") || DEF_TTS_FREE));
     if ($("setVoice") && [...$("setVoice").options].some((o) => o.value === active)) {
       $("setVoice").value = active;
     }
+    if ($("ttsFree") && $("setVoice")) $("ttsFree").value = $("setVoice").value;
+    syncVoiceEngineOpts();
     syncBrowserVoiceOpts();
     voiceBadge();
   }
@@ -375,7 +385,20 @@
     const speechDbg = [];
     const sayText = (t) => String(t || "").replace(/teatender/gi, "ティーテンダー").trim();
     function provider() {
-      return S.tts || $("setVoice").value || (S.paid ? (cfg("tts_paid") || DEF_TTS_PAID) : (cfg("tts_free") || DEF_TTS_FREE)) || "browser";
+      return S.tts
+        || (S.paid ? (($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || DEF_TTS_PAID)
+                   : (($("setVoice") && $("setVoice").value) || cfg("tts_free") || cfg("voice") || DEF_TTS_FREE))
+        || "browser";
+    }
+    function ttsVoiceParam(voiceName) {
+      const lang = S.lang || "ja";
+      if (voiceName === "gemini_tts") {
+        return LS("gemini_voice_" + lang, "") || "";
+      }
+      if (voiceName === "chirp3_hd") {
+        return LS("chirp_voice_" + lang, "") || "";
+      }
+      return "";
     }
     function speechLog(msg, data) {
       const line = "[" + new Date().toISOString().slice(11, 23) + "] " + msg + (data ? " " + JSON.stringify(data) : "");
@@ -497,6 +520,8 @@
           lang: S.lang || "ja",
           paid: S.paid ? "1" : "0",
         });
+        const tv = ttsVoiceParam(voiceName);
+        if (tv) q.set("tts_voice", tv);
         const res = await fetch("/api/tts?" + q.toString());
         if (!res.ok) {
           let reason = "tts_error";
@@ -1069,11 +1094,13 @@
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
       const targetMin = +($("setDuration") && $("setDuration").value);
-      const costMode = ($("setupCostMode") && $("setupCostMode").value) || cfg("cost_mode") || "auto";
+      const costMode = ($("setupCostMode") && $("setupCostMode").value)
+        || ($("setCostMode") && $("setCostMode").value)
+        || cfg("cost_mode") || "auto";
       setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
       const llmPaid = ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid") || DEF_LLM_PAID;
-      const ttsFree = ($("ttsFree") && $("ttsFree").value) || cfg("tts_free") || DEF_TTS_FREE;
+      const ttsFree = ($("setVoice") && $("setVoice").value) || ($("ttsFree") && $("ttsFree").value) || cfg("tts_free") || cfg("voice") || DEF_TTS_FREE;
       const ttsPaid = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || DEF_TTS_PAID;
       const startPaid = costMode === "gachi";
       const lotteryOn = $("setLottery") ? !!$("setLottery").checked : cfg("lottery") !== "0";
@@ -1132,7 +1159,8 @@
   function initSettings(st) {
     S.status = st;
     fillSelect($("setProfile"), st.settings.scene_profiles, cfg("profile"));
-    fillSelect($("setVoice"), st.voices.options, cfg("tts_free") || cfg("voice") || st.voices.default || "browser");
+    const freeVoiceCur = cfg("tts_free") || cfg("voice") || st.voices.default || "browser";
+    fillSelect($("setVoice"), st.voices.options, freeVoiceCur);
     fillSelect($("setLang"), st.langs || [], cfg("lang") || st.default_lang || "ja");
     fillSelect($("setupLang"), st.langs || [], cfg("lang") || "ja");
     const ft = st.freetalk || {};
@@ -1152,10 +1180,10 @@
     $("setRate").value = cfg("rate"); $("rateVal").textContent = (+cfg("rate") / 100).toFixed(2);
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (+cfg("pitch") / 100).toFixed(2);
     $("voiceCredit").textContent = (st.voices && st.voices.credit) || "";
-    if ($("setupCostMode")) {
-      const cm = cfg("cost_mode") || "auto";
-      $("setupCostMode").value = ["free", "auto", "gachi"].includes(cm) ? cm : "auto";
-    }
+    const cm = cfg("cost_mode") || "auto";
+    const cmOk = ["free", "auto", "gachi"].includes(cm) ? cm : "auto";
+    if ($("setupCostMode")) $("setupCostMode").value = cmOk;
+    if ($("setCostMode")) $("setCostMode").value = cmOk;
     if ($("setLottery")) $("setLottery").checked = cfg("lottery") !== "0";
     if ($("setLotteryChat")) {
       const lc = cfg("lottery_chat") || "60";
@@ -1169,21 +1197,25 @@
     applySpeechDebug();
     S.lang = $("setLang").value || "ja";
     Voice.refreshTtsVoices();
-    syncBrowserVoiceOpts();
+    syncVoiceEngineOpts();
     voiceBadge();
     renderQuota(st.usage);
 
     const topics = (st.topics && st.topics.items) || [];
     const tsel = $("setupTopic");
-    tsel.innerHTML = "";
-    const rnd = document.createElement("option"); rnd.value = "random"; rnd.textContent = "おまかせ（ランダム）"; tsel.appendChild(rnd);
-    for (const t of topics) {
-      const o = document.createElement("option");
-      o.value = t.id; o.textContent = t.title;
-      tsel.appendChild(o);
+    if (tsel) {
+      tsel.innerHTML = "";
+      const rnd = document.createElement("option"); rnd.value = "random"; rnd.textContent = "おまかせ（ランダム）"; tsel.appendChild(rnd);
+      for (const t of topics) {
+        const o = document.createElement("option");
+        o.value = t.id; o.textContent = t.title;
+        tsel.appendChild(o);
+      }
     }
-    $("topicSourceNote").textContent = "話題ソース: " + ((st.topics && st.topics.source) || "—")
-      + (st.topics && st.topics.error ? "（Notionエラー→スナップショット）" : "");
+    if ($("topicSourceNote")) {
+      $("topicSourceNote").textContent = "話題ソース: " + ((st.topics && st.topics.source) || "—")
+        + (st.topics && st.topics.error ? "（Notionエラー→スナップショット）" : "");
+    }
 
     function fillProviderSelect(sel, options, cur, { paidOnly, freeOnly } = {}) {
       if (!sel) return;
@@ -1208,15 +1240,19 @@
     const voiceOpts = (st.voices && st.voices.options) || [];
     fillProviderSelect($("llmFree"), llmOpts.filter((o) => o.value !== "xai" && !o.paid), cfg("llm_free") || st.llm.default_free || DEF_LLM_FREE, { freeOnly: true });
     fillProviderSelect($("llmPaid"), llmOpts.filter((o) => o.value !== "xai" && (o.paid || o.value === "gemini_paid" || o.value === "groq" || o.value === "openai")), cfg("llm_paid") || st.llm.default_paid || DEF_LLM_PAID, { paidOnly: true });
-    // 無料LLMに mock/gemini が空なら全非有料を入れる
     if ($("llmFree") && !$("llmFree").options.length) {
       fillProviderSelect($("llmFree"), llmOpts.filter((o) => !o.paid), cfg("llm_free") || "mock");
     }
-    fillProviderSelect($("ttsFree"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), cfg("tts_free") || DEF_TTS_FREE);
+    // setVoice = 無料時の声（唯一の無料セレクト）。ttsFree は互換用ミラー。
+    fillProviderSelect($("setVoice"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), freeVoiceCur);
+    fillProviderSelect($("ttsFree"), voiceOpts.filter((o) => !o.paid || o.tier === "both" || o.tier === "free"), freeVoiceCur);
     fillProviderSelect($("ttsPaid"), voiceOpts.filter((o) => o.paid || o.tier === "paid" || o.tier === "both" || o.value === "chirp3_hd" || o.value === "gemini_tts"), cfg("tts_paid") || DEF_TTS_PAID);
+    VoicePick.render(st);
     const save = () => {
       setLS("profile", $("setProfile").value);
       setLS("voice", $("setVoice").value);
+      setLS("tts_free", $("setVoice").value);
+      if ($("ttsFree")) $("ttsFree").value = $("setVoice").value;
       setLS("lang", $("setLang").value);
       setLS("automic", $("setAutoMic").checked ? 1 : 0);
       setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
@@ -1228,9 +1264,15 @@
       setLS("ttsv_" + ($("setLang").value || "ja"), $("setTtsVoice").value);
       if ($("llmFree")) setLS("llm_free", $("llmFree").value);
       if ($("llmPaid")) setLS("llm_paid", $("llmPaid").value);
-      if ($("ttsFree")) setLS("tts_free", $("ttsFree").value);
       if ($("ttsPaid")) setLS("tts_paid", $("ttsPaid").value);
-      if ($("setupCostMode")) setLS("cost_mode", $("setupCostMode").value || "auto");
+      const costEl = $("setCostMode") || $("setupCostMode");
+      if (costEl) {
+        setLS("cost_mode", costEl.value || "auto");
+        if ($("setupCostMode") && $("setCostMode")) {
+          if (costEl === $("setCostMode")) $("setupCostMode").value = costEl.value;
+          else $("setCostMode").value = costEl.value;
+        }
+      }
       if ($("setLottery")) setLS("lottery", $("setLottery").checked ? 1 : 0);
       if ($("setLotteryChat")) setLS("lottery_chat", $("setLotteryChat").value || "60");
       if ($("setLotterySource")) setLS("lottery_source", "builtin");
@@ -1242,26 +1284,36 @@
       $("setupLang").value = S.lang;
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       Voice.refreshTtsVoices();
-      syncBrowserVoiceOpts(); voiceBadge(); applySpeechDebug();
+      syncVoiceEngineOpts(); voiceBadge(); applySpeechDebug();
+      VoicePick.render(S.status || st);
       const oFree = llmOpts.find((x) => x.value === ($("llmFree") && $("llmFree").value));
       const oPaid = llmOpts.find((x) => x.value === ($("llmPaid") && $("llmPaid").value));
-      $("llmNote").textContent = [
-        oFree ? ("無料: " + (oFree.cost || "") + (oFree.note ? " " + oFree.note : "")) : "",
-        oPaid ? ("ガチ: " + (oPaid.cost || "") + (oPaid.note ? " " + oPaid.note : "")) : "",
-      ].filter(Boolean).join(" ／ ");
+      if ($("llmNote")) {
+        $("llmNote").textContent = [
+          oFree ? ("無料: " + (oFree.cost || "") + (oFree.note ? " " + oFree.note : "")) : "",
+          oPaid ? ("ガチ: " + (oPaid.cost || "") + (oPaid.note ? " " + oPaid.note : "")) : "",
+        ].filter(Boolean).join(" ／ ");
+      }
     };
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setupTopic"]
       .forEach((id) => { const el = $(id); if (el) el.addEventListener("change", save); });
     $("setupLang").addEventListener("change", () => {
       $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value;
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       Voice.refreshTtsVoices();
+      syncVoiceEngineOpts();
+      VoicePick.render(S.status || st);
     });
+    if ($("setupCostMode") && $("setCostMode")) {
+      $("setupCostMode").addEventListener("change", () => {
+        $("setCostMode").value = $("setupCostMode").value;
+        setLS("cost_mode", $("setupCostMode").value);
+      });
+    }
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
     $("speechDebugCopy").onclick = () => navigator.clipboard.writeText(Voice.getSpeechDebug().join("\n")).catch(() => {});
     $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
     if ($("measureDownload")) $("measureDownload").onclick = downloadMeasureJson;
-    // LLM比較セレクトは廃止（カードUIへ）。残っていれば無視。
     TryLab.render(st);
     $("vol").value = Math.round(Mixer.vol * 100);
     $("volVal").textContent = $("vol").value;
@@ -1270,13 +1322,24 @@
     refreshQuota();
     renderMeasure();
   }
-  function syncBrowserVoiceOpts() {
-    const v = $("setVoice").value || "browser";
-    $("browserVoiceOpts").classList.toggle("hidden", v !== "browser" && v !== "aida");
+  function activeVoiceEngines() {
+    const freeV = ($("setVoice") && $("setVoice").value) || cfg("tts_free") || "browser";
+    const paidV = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || "chirp3_hd";
+    return { freeV, paidV, anyGemini: freeV === "gemini_tts" || paidV === "gemini_tts", anyChirp: freeV === "chirp3_hd" || paidV === "chirp3_hd", anyBrowser: freeV === "browser" || freeV === "aida" || paidV === "browser" || paidV === "aida" };
   }
+  function syncVoiceEngineOpts() {
+    const eng = activeVoiceEngines();
+    if ($("browserVoiceOpts")) $("browserVoiceOpts").classList.toggle("hidden", !eng.anyBrowser);
+    if ($("geminiVoiceOpts")) $("geminiVoiceOpts").classList.toggle("hidden", !eng.anyGemini);
+    if ($("chirpVoiceOpts")) $("chirpVoiceOpts").classList.toggle("hidden", !eng.anyChirp);
+  }
+  function syncBrowserVoiceOpts() { syncVoiceEngineOpts(); }
   function voiceBadge() {
-    const o = $("setVoice").selectedOptions[0];
-    $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : "—") + " / " + (S.lang || "");
+    const eng = activeVoiceEngines();
+    const name = S.paid ? eng.paidV : eng.freeV;
+    const sel = S.paid ? $("ttsPaid") : $("setVoice");
+    const o = sel && sel.selectedOptions && sel.selectedOptions[0];
+    $("voiceBadge").textContent = "声: " + (o ? o.textContent.replace(/（.*$/, "") : name) + " / " + (S.lang || "");
   }
 
   function closeSettings() {
@@ -1289,6 +1352,7 @@
     // 番組開始時は必ずトーク画面へ。⚙が開いたままだと設定パネルに見え続ける（iPhone で特に）。
     closeSettings();
     if (typeof TryLab !== "undefined" && TryLab.stopAll) TryLab.stopAll({ silent: true });
+    else if (typeof VoicePick !== "undefined" && VoicePick.stopAll) VoicePick.stopAll();
     if ($("setup")) $("setup").classList.add("hidden");
     if ($("stage")) $("stage").classList.remove("hidden");
     if ($("bar")) $("bar").classList.remove("hidden");
@@ -1297,12 +1361,148 @@
   function showSetupView() {
     closeSettings();
     if (typeof TryLab !== "undefined" && TryLab.stopAll) TryLab.stopAll({ silent: true });
+    else if (typeof VoicePick !== "undefined" && VoicePick.stopAll) VoicePick.stopAll();
     if ($("setup")) $("setup").classList.remove("hidden");
     if ($("stage")) $("stage").classList.add("hidden");
     if ($("bar")) $("bar").classList.add("hidden");
     setState("idle");
     syncBarPad();
   }
+
+  // ---- Gemini / Chirp 個別声ピッカー（声セクション） ----
+  const VoicePick = (() => {
+    const BTN_PLAY = "▶ 試す";
+    const BTN_STOP = "■ 停止";
+    let gen = 0, ctrl = null, audioEl = null, activeId = null;
+
+    function hardStop() {
+      if (audioEl) {
+        try { audioEl.pause(); audioEl.currentTime = 0; } catch (_) {}
+        audioEl = null;
+      }
+      if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (_) {}
+    }
+    function stopAll() {
+      gen += 1;
+      if (ctrl) { try { ctrl.abort(); } catch (_) {} ctrl = null; }
+      hardStop();
+      document.querySelectorAll("[data-vpick-btn]").forEach((b) => {
+        if (!b.disabled) b.textContent = BTN_PLAY;
+      });
+      activeId = null;
+    }
+    function sampleLine(st, lang) {
+      const lines = (st && st.voices && st.voices.compare_lines) || {};
+      return lines[lang] || lines.ja || "きょうはティーテンダーの時間です。";
+    }
+    function selected(kind, lang) {
+      return LS(kind + "_voice_" + lang, "") || "";
+    }
+    function choose(kind, lang, name) {
+      setLS(kind + "_voice_" + lang, name || "");
+      render(S.status);
+    }
+    async function preview(kind, name, st) {
+      if (S.running && !S.ended) {
+        add("sys", "番組中は試せません");
+        return;
+      }
+      const id = kind + ":" + name;
+      if (activeId === id) { stopAll(); return; }
+      stopAll();
+      if (typeof TryLab !== "undefined" && TryLab.stopAll) {
+        TryLab.stopAll({ silent: true, skipVoicePick: true });
+      }
+      const myGen = gen;
+      ctrl = new AbortController();
+      activeId = id;
+      const btn = document.querySelector('[data-vpick-id="' + id + '"] [data-vpick-btn]');
+      if (btn) btn.textContent = BTN_STOP;
+      const lang = S.lang || ($("setLang") && $("setLang").value) || "ja";
+      const text = sampleLine(st, lang);
+      const voiceName = kind === "gemini" ? "gemini_tts" : "chirp3_hd";
+      try {
+        const q = new URLSearchParams({
+          voice: voiceName, text, lang,
+          paid: voiceName === "chirp3_hd" ? "1" : "0",
+          tts_voice: name,
+        });
+        const res = await fetch("/api/tts?" + q.toString(), { signal: ctrl.signal });
+        if (!res.ok) throw new Error("TTS " + res.status);
+        if (myGen !== gen) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        await new Promise((resolve) => {
+          const a = new Audio(url);
+          audioEl = a;
+          let done = false;
+          const finish = () => {
+            if (done) return; done = true;
+            try { URL.revokeObjectURL(url); } catch (_) {}
+            if (audioEl === a) audioEl = null;
+            resolve();
+          };
+          a.onended = finish;
+          a.onerror = finish;
+          a.play().catch(finish);
+        });
+      } catch (e) {
+        if (e && e.name === "AbortError") return;
+        add("sys", "声の試聴エラー：" + (e.message || e));
+      } finally {
+        if (myGen === gen) {
+          if (btn) btn.textContent = BTN_PLAY;
+          activeId = null;
+          ctrl = null;
+        }
+      }
+    }
+    function fillList(host, kind, items, st) {
+      if (!host) return;
+      const lang = S.lang || ($("setLang") && $("setLang").value) || "ja";
+      const cur = selected(kind, lang);
+      const defName = kind === "gemini"
+        ? ((st.voices && st.voices.gemini_tts_voice) || "Algieba")
+        : (((st.voices && st.voices.chirp_voices) || {})[lang] || "").split("-").pop();
+      host.innerHTML = "";
+      (items || []).forEach((v) => {
+        const name = v.name;
+        const id = kind + ":" + name;
+        const row = document.createElement("div");
+        row.className = "voice-pick-row" + ((cur ? cur === name : name === defName) ? " selected" : "");
+        row.dataset.vpickId = id;
+        row.setAttribute("role", "listitem");
+        const note = v.note_ja || v.note || "";
+        row.innerHTML =
+          '<button type="button" class="voice-pick-name" data-vpick-choose></button>'
+          + '<span class="voice-pick-note"></span>'
+          + '<button type="button" data-vpick-btn>' + BTN_PLAY + "</button>";
+        row.querySelector("[data-vpick-choose]").textContent = name;
+        row.querySelector(".voice-pick-note").textContent = note;
+        row.querySelector("[data-vpick-choose]").onclick = () => choose(kind, lang, name);
+        const opt = ((st.voices && st.voices.options) || []).find((o) => o.value === (kind === "gemini" ? "gemini_tts" : "chirp3_hd"));
+        const btn = row.querySelector("[data-vpick-btn]");
+        if (opt && opt.available === false) {
+          btn.disabled = true;
+          btn.textContent = "試せません";
+        } else {
+          btn.onclick = () => {
+            Voice.unlock();
+            if (cur !== name) choose(kind, lang, name);
+            preview(kind, name, st);
+          };
+        }
+        host.appendChild(row);
+      });
+    }
+    function render(st) {
+      if (!st || !st.voices) return;
+      fillList($("geminiVoiceList"), "gemini", st.voices.gemini_tts_voices, st);
+      fillList($("chirpVoiceList"), "chirp", st.voices.chirp_speakers, st);
+      syncVoiceEngineOpts();
+    }
+    return { render, stopAll };
+  })();
 
   // ---- 設定の「その場で試す」カード ----
   const TryLab = (() => {
@@ -1354,6 +1554,9 @@
       if (ctrl) { try { ctrl.abort(); } catch (_) {} ctrl = null; }
       hardStopAudio();
       resetButtons();
+      if (!(opts && opts.skipVoicePick) && typeof VoicePick !== "undefined" && VoicePick.stopAll) {
+        VoicePick.stopAll();
+      }
       if (!(opts && opts.silent)) log("try_stop_all", {});
     }
     function sessionBlocks() {
@@ -1392,6 +1595,9 @@
         voice: voiceName, text, lang,
         paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
       });
+      const tvKey = voiceName === "gemini_tts" ? ("gemini_voice_" + lang) : (voiceName === "chirp3_hd" ? ("chirp_voice_" + lang) : "");
+      const tv = tvKey ? (LS(tvKey, "") || "") : "";
+      if (tv) q.set("tts_voice", tv);
       const res = await fetch("/api/tts?" + q.toString(), { signal });
       if (!res.ok) throw new Error("TTS " + res.status);
       const blob = await res.blob();
@@ -1422,7 +1628,7 @@
     function selectedSpeakVoice() {
       return ($("setVoice") && $("setVoice").value)
         || ($("ttsFree") && $("ttsFree").value)
-        || cfg("tts_free") || DEF_TTS_FREE || "browser";
+        || cfg("tts_free") || cfg("voice") || DEF_TTS_FREE || "browser";
     }
     async function runLlmCard(id, llm, st) {
       if (sessionBlocks()) {
@@ -1657,7 +1863,7 @@
           cost_mode: costMode,
           llm_free: ($("llmFree") && $("llmFree").value) || cfg("llm_free"),
           llm_paid: ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid"),
-          tts_free: ($("ttsFree") && $("ttsFree").value) || cfg("tts_free"),
+          tts_free: ($("setVoice") && $("setVoice").value) || ($("ttsFree") && $("ttsFree").value) || cfg("tts_free"),
           tts_paid: ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid"),
         });
         S.costMode = info.cost_mode || costMode;
@@ -1666,6 +1872,7 @@
         S.paidNotice = info.paid_notice || "";
         setLS("cost_mode", S.costMode);
         if ($("setupCostMode")) $("setupCostMode").value = S.costMode;
+        if ($("setCostMode")) $("setCostMode").value = S.costMode;
         syncPaidUi();
         if (info.usage) renderQuota(info.usage);
         (info.switch_notices || []).forEach((m) => add("sys", m));
