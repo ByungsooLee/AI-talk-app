@@ -30,7 +30,7 @@
 python3 app.py --port 8768 --llm mock      # 完全モック（ネット接続なし）
 python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI_API_KEY が必要。無い・上限のときは自動でモック）
 ```
-終了は Ctrl+C。`http://127.0.0.1:8768/` は旧 v1 の画面、`/play` が試す版の画面です。
+終了は Ctrl+C。`http://127.0.0.1:8768/` は `/play`（フリートーク）へリダイレクトします。旧台本画面は `/legacy` です。
 
 ### 環境変数
 変数名の一覧は `.env.example` にあります。**キーやトークンの値はコミットしないでください。** キーはすべてサーバー（Render）側だけに置き、ブラウザには出しません。
@@ -58,7 +58,7 @@ python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI
 4. Environment で次を入力します（値はダッシュボードだけに置き、**リポジトリには絶対に書かない**）：
    - `GEMINI_API_KEY` … 返事用の Gemini 無料枠キー
    - `TEATENDER_PASSCODE` … 自分だけが知る合言葉（必須。未設定だと外部向け HOST では起動しません）
-5. デプロイ後、`https://<サービス名>.onrender.com/play` を開き、合言葉を入れて使います。
+5. デプロイ後、`https://<サービス名>.onrender.com/`（または `/play`）を開き、合言葉を入れて使います。
 
 注意：
 - 無料枠は約15分アイドルするとスリープし、次のアクセスで **約1分** 起き上がります。
@@ -112,7 +112,7 @@ python3 -m unittest discover -s tests
 
 ## フォルダ構成（主なもの）
 ```
-app.py              サーバー（HTTP + API）。/play が試す版の画面
+app.py              サーバー（HTTP + API）。/ → /play、旧台本 UI は /legacy
 llm_provider.py     返事のAI（mock / gemini）
 voice.py            読み上げの声（ブラウザ / AivisSpeech / Algieba の作り置き）
 notion_import.py    Notion 台本DBからの取り込み（読み取り専用）
