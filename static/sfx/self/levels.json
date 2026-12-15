@@ -292,5 +292,35 @@
       -4
     ],
     "melody_non_chord_tones_on_strong_beats": []
+  },
+  "sfx_yay": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
+  },
+  "sfx_topic_change": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
+  },
+  "sfx_wow": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
+  },
+  "sfx_applause": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
+  },
+  "lottery_rattle": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
+  },
+  "lottery_tada": {
+    "peak_db": -6.0,
+    "rms_db": -18.0,
+    "note": "AI効果音/くじ自作"
   }
 }

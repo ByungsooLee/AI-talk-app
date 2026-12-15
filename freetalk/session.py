@@ -13,8 +13,10 @@ import topics
 from .prompts import (
     SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT,
     AIDA_GREETING_JA, JINGLE_URL, JINGLE_WAIT_SEC, CLOSING_SFX_URL,
-    LLM_COMPARE_SCENARIOS,
+    LOTTERY_RATTLE_URL, LOTTERY_TADA_URL, LLM_COMPARE_SCENARIOS,
 )
+from . import ai_sfx as ai_sfx_mod
+from . import lottery_topics
 
 LANGS = ("ja", "en", "ko")
 LANG_LABELS = {"ja": "日本語", "en": "English", "ko": "한국어"}
@@ -113,7 +115,8 @@ class FreeTalkSession:
     def __init__(self, topic: dict, lang: str = "ja", llm: str = "mock",
                  http=None, model=None, max_calls=None, clock=time.monotonic,
                  target_min=None, paid=False, llm_free=None, llm_paid=None,
-                 tts_free=None, tts_paid=None, cost_mode=None):
+                 tts_free=None, tts_paid=None, cost_mode=None,
+                 lottery=None, lottery_chat_sec=None, ai_sfx_mode=None):
         self.topic = topic
         self.lang = lang if lang in LANGS else "ja"
         self.clock = clock
@@ -141,6 +144,19 @@ class FreeTalkSession:
         self.paid_notice = ""
         self._pending_notices: list[str] = []
         self._last_listener_fingerprint = ""  # 同一発話の二重 LLM 防止
+        # 冒頭おみくじ
+        self.lottery_enabled = True if lottery is None else bool(lottery)
+        try:
+            self.lottery_chat_sec = int(lottery_chat_sec if lottery_chat_sec is not None else 60)
+        except (TypeError, ValueError):
+            self.lottery_chat_sec = 60
+        if self.lottery_chat_sec not in (30, 60, 120):
+            self.lottery_chat_sec = 60
+        self.lottery_stage = "off" if not self.lottery_enabled else "warmup"  # warmup|drawn|off
+        self.lottery_drawn_ids: set[str] = set()
+        # AI 効果音ゲート
+        self.ai_sfx = ai_sfx_mod.AiSfxGate(mode=ai_sfx_mode or "soft", clock=clock)
+        self._last_ai_sfx_decision: dict | None = None
         # 無料／有料プリセット（会話を保ったまま切替可）
         self.llm_free = self._norm_llm(llm_free or llm or "gemini", free=True)
         self.llm_paid = self._norm_llm(llm_paid or "gemini_paid", free=False)
@@ -572,9 +588,100 @@ class FreeTalkSession:
                     return True
         return False
 
+    def _lottery_ready(self) -> bool:
+        if not self.lottery_enabled or self.lottery_stage != "warmup":
+            return False
+        if self.elapsed_sec() < self.lottery_chat_sec:
+            return False
+        return any(t.get("role") == "listener" for t in self.turns)
+
+    def _lottery_draw_pack(self, *, redraw: bool = False) -> dict:
+        topic = lottery_topics.draw(self.lang, exclude_ids=self.lottery_drawn_ids)
+        self.lottery_drawn_ids.add(topic["id"])
+        self.topic = topic
+        self.lottery_stage = "drawn"
+        self.prefetched = None
+        announce = lottery_topics.announce_draw_line(self.lang)
+        if redraw:
+            if self.lang == "en":
+                announce = "Let's draw again from the Want-to-Talk box."
+            elif self.lang == "ko":
+                announce = "다시 한 번, 말하고 싶은 것 상자에서 뽑아볼게요."
+            else:
+                announce = "もう一度、話したいことボックスから引いてみますね。"
+        read = lottery_topics.read_topic_line(self.lang, topic["title"])
+        text = announce + " " + read
+        ai = dict(self.last_ai or {}, state="lottery", provider=self._llm_name)
+        # 計測用：くじ自体は LLM なし
+        events = [
+            self._attach_aida({"kind": "speech", "text": announce, "lang": self.lang}),
+            {"kind": "sfx", "url": LOTTERY_RATTLE_URL, "role": "lottery_rattle",
+             "sfx_id": "lottery_rattle", "wait_after_speech": True},
+            {"kind": "sfx", "url": LOTTERY_TADA_URL, "role": "lottery_tada",
+             "sfx_id": "lottery_tada"},
+            {"kind": "lottery_reveal", "title": topic["title"], "topic_id": topic["id"],
+             "lang": self.lang},
+            self._attach_aida({"kind": "speech", "text": read, "lang": self.lang}),
+        ]
+        pack = {
+            "kind": "chunk",
+            "text": text,
+            "events": events,
+            "phase": "develop",
+            "invite": True,
+            "awaiting_listener": True,
+            "wait_sec": 8,
+            "lang": self.lang,
+            "stt_lang": STT_LANG[self.lang],
+            "chunk_index": self.chunk_index + 1,
+            "calls": self.calls,
+            "max_calls": self.max_calls,
+            "topic": {"id": topic.get("id"), "title": topic.get("title")},
+            "ai": ai,
+            "done": False,
+            "summary": f"lottery:{topic.get('title')}"[:200],
+            "mode": "freetalk",
+            "lottery": {
+                "drawn": True, "redraw": redraw, "title": topic["title"],
+                "topic_id": topic["id"], "stage": self.lottery_stage,
+            },
+            "host_questions_asked": list(self.host_questions),
+            "ai_sfx": None,
+            **self._timing_fields(),
+        }
+        return self._commit_pack(pack)
+
+    def redraw_lottery(self) -> dict:
+        """もう一回引く（発話中でないことはクライアント側で保証）。"""
+        if self.done:
+            return self._pack_done()
+        if not self.lottery_enabled:
+            raise ValueError("おみくじはオフです")
+        return self._lottery_draw_pack(redraw=True)
+
     # ---- public ----
     def start(self) -> dict:
         self.started_at = self.clock()
+        if self.lottery_enabled:
+            intro = lottery_topics.intro_lines(self.lang)
+            # くじ前は話題を深掘りしない（プレースホルダ）
+            if not (self.topic and self.topic.get("source") == "builtin_lottery"):
+                self.topic = {
+                    "id": "warmup",
+                    "title": {"ja": "雑談", "en": "Small talk", "ko": "잡담"}.get(self.lang, "雑談"),
+                    "summary": "",
+                    "viewpoints": [], "questions": [], "tags": ["warmup"], "neta": [],
+                    "source": "warmup",
+                }
+            ai = {"provider": self._llm_name, "state": "lottery_intro", "calls": 0,
+                  "max_calls": self.max_calls, "paid": self._llm_is_paid}
+            self.last_ai = ai
+            pack = self._build_pack(
+                intro["text"], phase="opening", invite=True, ai=ai,
+                summary_update="lottery_intro", commit=True,
+            )
+            pack["lottery"] = {"stage": "warmup", "chat_sec": self.lottery_chat_sec, "enabled": True}
+            return pack
         return self.next_chunk(force_phase="opening")
 
     def next_chunk(self, listener: str | None = None, *, silence: bool = False,
@@ -640,14 +747,22 @@ class FreeTalkSession:
         if self.prefetched and not listener and not force_phase and wm == "none" and not self.wrap_requested:
             return self.take_prefetch()
 
+        # おみくじ：雑談時間を過ぎたら抽選（締め誘導中は後回し）
+        if self._lottery_ready() and wm != "firm" and force_phase != "closing":
+            return self._lottery_draw_pack()
+
         phase = force_phase or self._suggest_phase(wm)
         # firm かつ react でないときだけ phase を closing に寄せる
         if wm == "firm" and phase != "react" and not just_heard:
             phase = "closing"
         chunk, ai = self._generate(phase=phase, wrap_mode=wm)
-        return self._emit_host(chunk["text"], phase=chunk.get("phase") or phase,
-                               invite=bool(chunk.get("invite")), from_llm=ai.get("state") == "ok",
-                               reason=ai.get("reason") or "", summary_update=chunk.get("summary_update") or "")
+        return self._emit_host(
+            chunk["text"], phase=chunk.get("phase") or phase,
+            invite=bool(chunk.get("invite")), from_llm=ai.get("state") == "ok",
+            reason=ai.get("reason") or "", summary_update=chunk.get("summary_update") or "",
+            sfx=chunk.get("sfx"), sfx_reason=chunk.get("sfx_reason"),
+            from_guest=just_heard,
+        )
 
     def prepare_prefetch(self) -> dict | None:
         """副作用少なめの先読み：生成して self.prefetched に積む。"""
@@ -722,6 +837,9 @@ class FreeTalkSession:
             "receive_phrase": self._receive_phrase(last_listener),
             "calls_used": self.calls,
             "calls_max": self.max_calls,
+            "lottery_stage": self.lottery_stage,
+            "sfx_allowlist": list(ai_sfx_mod.ALLOWLIST),
+            "sfx_hint": "Return sfx=none unless a clear match. App may still skip playback.",
         }, ensure_ascii=False)
         try:
             if self.calls >= self.max_calls:
@@ -820,11 +938,16 @@ class FreeTalkSession:
             self.lang = lang
         # 題名のネスト引用を避ける（フォールバック整形）
         title = str(self.topic.get("title") or "").strip()
-        if title and title in text:
+        if title and title in text and self.lottery_stage != "drawn":
             plain = self._theme_plain()
             text = text.replace(f"「「{title}」", plain).replace(f"「{title}」", plain).replace(title, plain)
             text = self._clean_speech(text)
-        return {"text": text, "phase": phase, "invite": invite, "summary_update": summary}
+        sfx = ai_sfx_mod.normalize_tag(j.get("sfx"))
+        sfx_reason = str(j.get("sfx_reason") or "").strip()[:120]
+        return {
+            "text": text, "phase": phase, "invite": invite, "summary_update": summary,
+            "sfx": sfx, "sfx_reason": sfx_reason,
+        }
 
     def _clean_speech(self, text: str) -> str:
         t = re.sub(r"[\r\n]+", " ", text or "")
@@ -994,7 +1117,8 @@ class FreeTalkSession:
         if phase == "closing":
             invite = False
         return {"text": text, "phase": phase, "invite": invite,
-                "summary_update": f"{phase}: {theme}"[:200]}
+                "summary_update": f"{phase}: {theme}"[:200],
+                "sfx": "none", "sfx_reason": "mock"}
 
     def _suggest_phase(self, wrap_mode: str = "none") -> str:
         if wrap_mode == "firm":
@@ -1018,12 +1142,16 @@ class FreeTalkSession:
         return "しばらく日本語で話しますね。"
 
     # ---- pack / emit ----
-    def _emit_host(self, text, *, phase, invite, from_llm, reason="", summary_update="") -> dict:
+    def _emit_host(self, text, *, phase, invite, from_llm, reason="", summary_update="",
+                   sfx=None, sfx_reason="", from_guest: bool = False) -> dict:
         ai = dict(self.last_ai)
         if reason and ai.get("state") != "ok":
             ai["reason"] = reason
-        pack = self._build_pack(text, phase=phase, invite=invite, ai=ai,
-                                summary_update=summary_update or self.summary, commit=True)
+        pack = self._build_pack(
+            text, phase=phase, invite=invite, ai=ai,
+            summary_update=summary_update or self.summary, commit=True,
+            sfx=sfx, sfx_reason=sfx_reason, from_guest=from_guest,
+        )
         return pack
 
     def _attach_aida(self, ev: dict) -> dict:
@@ -1041,38 +1169,62 @@ class FreeTalkSession:
             pass
         return ev
 
-    def _speech_events(self, text: str, *, phase: str) -> list:
+    def _speech_events(self, text: str, *, phase: str, ai_sfx_ev: dict | None = None) -> list:
         """冒頭はジングル＋（JA）定型挨拶クリップ＋本文。締めはチャイム（アプリ制御）。
-        声とSFXは重ねない前提でクライアントが順に再生／ゲートする。"""
+        AI効果音はゲスト発話後〜TTS前の隙間用に speech の前へ。"""
         events = []
         show_intro = phase == "opening" and self.chunk_index == 0
         if show_intro:
             events.append({"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
                            "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav", "role": "opening"})
+        if ai_sfx_ev and ai_sfx_ev.get("played") and ai_sfx_ev.get("url"):
+            events.append({
+                "kind": "ai_sfx",
+                "tag": ai_sfx_ev.get("tag"),
+                "url": ai_sfx_ev.get("url"),
+                "reason": ai_sfx_ev.get("reason"),
+                "play_window": "pre_tts",
+                "sfx_id": "sfx_" + str(ai_sfx_ev.get("tag") or ""),
+            })
         body = (text or "").strip()
-        if show_intro and self.lang == "ja":
+        if show_intro and self.lang == "ja" and body.startswith(AIDA_GREETING_JA):
             greet = AIDA_GREETING_JA
-            if body.startswith(greet):
-                rest = body[len(greet):].strip()
-            else:
-                rest = body
+            rest = body[len(greet):].strip()
             events.append(self._attach_aida({"kind": "speech", "text": greet, "lang": self.lang}))
             if rest:
                 events.append(self._attach_aida({"kind": "speech", "text": rest, "lang": self.lang}))
         else:
             events.append(self._attach_aida({"kind": "speech", "text": body, "lang": self.lang}))
         if phase == "closing":
-            # ホスト発話のあとに鳴らす。クライアントは AI/ゲスト発話中ならキュー or スキップ。
             events.append({"kind": "sfx", "url": CLOSING_SFX_URL, "role": "closing",
                            "sfx_id": "chime_close", "wait_after_speech": True})
         return events
 
-    def _build_pack(self, text, *, phase, invite, ai, summary_update, commit: bool) -> dict:
+    def _build_pack(self, text, *, phase, invite, ai, summary_update, commit: bool,
+                    sfx=None, sfx_reason="", from_guest: bool = False) -> dict:
         if phase == "opening":
             invite = True
-        # 計測用：既出質問との重なりは「今の文を覚える前」に判定
         repeated = self._question_repeated(text or "")
-        events = self._speech_events(text, phase=phase)
+        # AI 効果音：ゲスト発話への反応時のみ候補。再生はクライアントが隙間で判定。
+        decision = None
+        if from_guest and phase != "opening" and phase != "closing":
+            decision = self.ai_sfx.decide(
+                sfx, sfx_reason,
+                guest_text=self._last_listener(),
+                host_text=text or "",
+                show_elapsed_sec=self.elapsed_sec(),
+            )
+            self._last_ai_sfx_decision = decision
+        elif sfx and sfx != "none":
+            decision = self.ai_sfx.decide(
+                sfx, sfx_reason,
+                guest_text=self._last_listener(),
+                host_text=text or "",
+                show_elapsed_sec=self.elapsed_sec(),
+                force_skip="not_after_guest",
+            )
+            self._last_ai_sfx_decision = decision
+        events = self._speech_events(text, phase=phase, ai_sfx_ev=decision if (decision and decision.get("played")) else None)
         pack = {
             "kind": "chunk",
             "text": text,
@@ -1092,6 +1244,13 @@ class FreeTalkSession:
             "summary": summary_update,
             "mode": "freetalk",
             "host_questions_asked": list(self.host_questions),
+            "ai_sfx": decision,
+            "ai_sfx_log": list(self.ai_sfx.log[-20:]),
+            "lottery": {
+                "enabled": self.lottery_enabled,
+                "stage": self.lottery_stage,
+                "chat_sec": self.lottery_chat_sec,
+            },
             "measurement": {
                 "label": "計測",
                 "llm_ms": (ai or {}).get("latency_ms"),
@@ -1099,6 +1258,7 @@ class FreeTalkSession:
                 "llm_provider": (ai or {}).get("provider"),
                 "question_repeated_previous": repeated,
                 "reply_text": text,
+                "ai_sfx": decision,
             },
             **self._timing_fields(),
         }

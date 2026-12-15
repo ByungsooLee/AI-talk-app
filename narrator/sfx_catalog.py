@@ -20,7 +20,7 @@ from .cues import LocalFileBackend, describe
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_CATALOG = ROOT / "static" / "sfx" / "catalog.json"
 URL_PREFIX = "/static/sfx/"
-USES = ("気づき", "場面転換", "反応", "ジングル", "締め", "間")
+USES = ("気づき", "場面転換", "反応", "ジングル", "締め", "間", "AI効果音", "おみくじ")
 KINDS = ("sfx", "bgm")
 # アプリへの組み込みを明確に許すライセンスだけ（第三者素材）。自作は source="self"
 APP_OK_LICENSES = ("CC0", "CC BY 4.0", "Public Domain")
