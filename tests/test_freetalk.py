@@ -78,8 +78,13 @@ class FreeTalkSessionTests(unittest.TestCase):
     def setUp(self):
         self.topic = topics.load_snapshot()["topics"][0]
 
+    def _sess(self, **kw):
+        # 既存テストは通常オープニング想定。冒頭くじは別スイートで検証。
+        kw.setdefault("lottery", False)
+        return FreeTalkSession(self.topic, **kw)
+
     def test_mock_show_progresses_and_closes(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=6)
+        s = self._sess(lang="ja", llm="mock", max_calls=6)
         r = s.start()
         self.assertEqual(r["mode"], "freetalk")
         self.assertTrue(r["events"])
@@ -91,14 +96,14 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertTrue(r.get("done") or s.calls >= s.max_calls)
 
     def test_listener_feeds_react(self):
-        s = FreeTalkSession(self.topic, lang="en", llm="mock", max_calls=10)
+        s = self._sess(lang="en", llm="mock", max_calls=10)
         s.start()
         r = s.next_chunk("I think about the future a lot")
         self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
         self.assertEqual(r["lang"], "en")
 
     def test_cap_uses_safety_closing(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=1, target_min=0)
+        s = self._sess(lang="ja", llm="mock", max_calls=1, target_min=0)
         s.start()  # uses 1 call
         r = s.next_chunk()
         self.assertTrue(r.get("done"))
@@ -109,7 +114,7 @@ class FreeTalkSessionTests(unittest.TestCase):
             def __init__(self): self.t = 100.0
             def __call__(self): return self.t
         clock = Clock()
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
+        s = self._sess(lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
         r = s.start()
         self.assertEqual(r["wrap_mode"], "none")
         self.assertEqual(r["target_sec"], 600)
@@ -120,7 +125,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertTrue(r.get("done"))
         # new session for firm path after react
         clock.t = 0
-        s2 = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
+        s2 = self._sess(lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
         s2.start()
         clock.t = 601
         r = s2.next_chunk("電車の話が好きです")
@@ -133,7 +138,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("電車", r["text"])
 
     def test_request_wrap_button(self):
-        s = FreeTalkSession(self.topic, lang="en", llm="mock", max_calls=48, target_min=0)
+        s = self._sess(lang="en", llm="mock", max_calls=48, target_min=0)
         s.start()
         info = s.request_wrap()
         self.assertTrue(info["ok"])
@@ -143,7 +148,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("Thanks", r["text"])
 
     def test_prefetch_then_take(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=20)
+        s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         info = s.prepare_prefetch()
         self.assertTrue(info and info.get("ok"))
@@ -152,7 +157,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertTrue(pack["text"])
 
     def test_listener_invalidates_prefetch(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", max_calls=20)
+        s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         self.assertTrue(s.prepare_prefetch())
         stale = s.prefetched
@@ -194,7 +199,7 @@ class FreeTalkSessionTests(unittest.TestCase):
 
     def test_mock_opening_is_two_beats_and_plain(self):
         topic = topics.load_snapshot()["topics"][0]
-        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=10)
+        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=10, lottery=False)
         r = s.start()
         self.assertEqual(r["phase"], "opening")
         self.assertTrue(r["invite"])
@@ -216,7 +221,7 @@ class FreeTalkSessionTests(unittest.TestCase):
 
     def test_mock_react_short_reply_and_named_song(self):
         topic = topics.load_snapshot()["topics"][0]
-        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20)
+        s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20, lottery=False)
         s.start()
         r = s.next_chunk("ある")
         self.assertEqual(r["phase"], "react")
@@ -224,7 +229,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("ある", r["text"])
         self.assertNotIn("答えてもらいました", r["text"])
         self.assertNotIn("すごく分かります", r["text"])
-        s2 = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20)
+        s2 = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20, lottery=False)
         s2.start()
         r2 = s2.next_chunk("『帰り道』って曲、受験のころよく聴いてた")
         self.assertIn("帰り道", r2["text"])
@@ -306,11 +311,16 @@ class FreeTalkApiTests(unittest.TestCase):
         self.assertIn("フリートーク", html)
         self.assertIn('id="setupTopic"', html)
         self.assertIn('id="setupLang"', html)
+        self.assertIn("冒頭くじ", html)
+        self.assertIn("AI効果音", html)
+        self.assertIn("もう一回引く", html)
         self.assertNotIn('id="script"', html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn("/api/freetalk/chunk", js)
+        self.assertIn("/api/freetalk/lottery_redraw", js)
         self.assertIn("voice_src", js)
         self.assertIn("chunk_index", js)
+        self.assertIn("ai_sfx", js)
 
 
 if __name__ == "__main__":

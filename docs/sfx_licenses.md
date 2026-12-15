@@ -18,6 +18,21 @@
 | 魔王魂（楽曲） | 【未確認】商用可・表記は任意だが「曲そのものを素材として再配布」「AIによるアレンジ・学習」は禁止。アプリがファイルを配る形はグレー | 任意 | https://maou.audio/rule/（12/14） | 使わない |
 | 効果音ラボ / DOVA-SYNDROME | ✕（オーナー指定で除外） | – | 利用規約上、アプリ利用・利用者が取り出せる形に制限あり | アプリでは使わない（動画用のみ） |
 
+## 2026-12-15 追加（AI効果音・冒頭くじ）
+
+すべて `generate_sfx.py` の自作合成。第三者ダウンロードなし。声の「やったー」は CC0 の適切なものが見つからなかったため、**やわらかい上昇チャイム（sfx_yay）で代用**。
+
+| ID | ファイル | 用途 | source | license | 備考 |
+|---|---|---|---|---|---|
+| sfx_yay | self/sfx_yay.wav | うれしい知らせ | self | 自作 | 声はや使わず Cheerful チャイム |
+| sfx_topic_change | self/sfx_topic_change.wav | 話題転換 | self | 自作 | 短い2音 |
+| sfx_wow | self/sfx_wow.wav | おどろき | self | 自作 | ガラス質にしないベル |
+| sfx_applause | self/sfx_applause.wav | 達成 | self | 自作 | 木琴タップ連打（ブザーなし） |
+| lottery_rattle | self/lottery_rattle.wav | おみくじガラガラ | self | 自作 | シェイカー風ピンクノイズ粒 |
+| lottery_tada | self/lottery_tada.wav | おみくじジャーン | self | 自作 | 短いファンファーレ風 |
+
+除外方針は従来どおり：Pixabay / Sonniss / Mixkit / 魔王魂 / 効果音ラボ / DOVA は使わない。
+
 ## 結論
 - **今回のカタログは全部「自作」**（`static/sfx/self/generate_sfx.py` が numpy で合成）。権利は本プロジェクトのもの、クレジット不要、0円。
 - 第三者素材を足すなら、**CC0（Kenney・Freesound の CC0・OGA の CC0）** を第一候補にする。OtoLogic は CC BY 4.0 なので、画面内に表記を出す仕組みが必要。

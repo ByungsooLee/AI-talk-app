@@ -31,7 +31,7 @@ class AutoEscalateTests(unittest.TestCase):
     def test_free_only_never_escalates(self):
         with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-key"}, clear=False):
             s = FreeTalkSession(self.topic, llm="mock", cost_mode="free",
-                                llm_free="mock", llm_paid="gemini_paid")
+                                llm_free="mock", llm_paid="gemini_paid", lottery=False)
             s.start()
             self.assertFalse(s.escalate_llm("llm_cap"))
             self.assertFalse(s.llm_escalated)
@@ -56,7 +56,7 @@ class AutoEscalateTests(unittest.TestCase):
 
         with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-key", "GEMINI_API_KEY": ""}, clear=False):
             s = FreeTalkSession(self.topic, llm="gemini_paid", cost_mode="gachi",
-                                llm_free="mock", llm_paid="gemini_paid", http=http)
+                                llm_free="mock", llm_paid="gemini_paid", http=http, lottery=False)
             self.assertTrue(s.llm_escalated)
             self.assertTrue(s.tts_escalated)
             self.assertEqual(s._llm_name, "gemini_paid")
@@ -74,7 +74,7 @@ class AutoEscalateTests(unittest.TestCase):
                 "GEMINI_PAID_API_KEY": "paid-key",
             }, clear=False):
                 s = FreeTalkSession(self.topic, llm="gemini", cost_mode="auto",
-                                    llm_free="gemini", llm_paid="gemini_paid")
+                                    llm_free="gemini", llm_paid="gemini_paid", lottery=False)
                 # 生成前の解決でキャップ→昇格
                 s._apply_llm_mode()
                 self.assertTrue(s.llm_escalated)
@@ -89,7 +89,7 @@ class AutoEscalateTests(unittest.TestCase):
             "GEMINI_PAID_API_KEY": "paid-key",
         }, clear=False):
             s = FreeTalkSession(self.topic, llm="gemini", cost_mode="auto",
-                                llm_free="gemini", llm_paid="gemini_paid")
+                                llm_free="gemini", llm_paid="gemini_paid", lottery=False)
             self.assertFalse(s.llm_escalated)
             ok = s.note_llm_failure("rate_limit")
             self.assertTrue(ok)
@@ -105,7 +105,7 @@ class AutoEscalateTests(unittest.TestCase):
             "GEMINI_PAID_API_KEY": "paid-key",
         }, clear=False):
             s = FreeTalkSession(self.topic, llm="gemini", cost_mode="auto",
-                                llm_free="gemini", llm_paid="gemini_paid")
+                                llm_free="gemini", llm_paid="gemini_paid", lottery=False)
             self.assertFalse(s.note_llm_failure("server"))
             self.assertFalse(s.llm_escalated)
             self.assertTrue(s.note_llm_failure("network"))
@@ -116,7 +116,7 @@ class AutoEscalateTests(unittest.TestCase):
             usage.reset_for_tests()
             with mock.patch.dict("os.environ", {"GOOGLE_TTS_API_KEY": "tts-key"}, clear=False):
                 s = FreeTalkSession(self.topic, llm="mock", cost_mode="auto",
-                                    llm_free="mock", tts_free="gemini_tts", tts_paid="chirp3_hd")
+                                    llm_free="mock", tts_free="gemini_tts", tts_paid="chirp3_hd", lottery=False)
                 # gemini_tts を無料側にしたとき日次キャップで昇格
                 with mock.patch("voice.gemini_tts_enabled", return_value=True):
                     with mock.patch.dict("os.environ", {"GEMINI_API_KEY": "k", "TEATENDER_GEMINI_TTS": "1"}, clear=False):
@@ -128,7 +128,7 @@ class AutoEscalateTests(unittest.TestCase):
     def test_auto_escalate_tts_on_429(self):
         with mock.patch.dict("os.environ", {"GOOGLE_TTS_API_KEY": "tts-key"}, clear=False):
             s = FreeTalkSession(self.topic, llm="mock", cost_mode="auto",
-                                tts_free="browser", tts_paid="chirp3_hd")
+                                tts_free="browser", tts_paid="chirp3_hd", lottery=False)
             # browser はキャップ対象外なので失敗経路で昇格
             s.tts_free = "gemini_tts"
             self.assertTrue(s.note_tts_failure("rate_limit"))
@@ -136,7 +136,7 @@ class AutoEscalateTests(unittest.TestCase):
 
     def test_conversation_kept_across_escalate(self):
         with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-key"}, clear=False):
-            s = FreeTalkSession(self.topic, llm="mock", cost_mode="auto", llm_free="mock", llm_paid="gemini_paid")
+            s = FreeTalkSession(self.topic, llm="mock", cost_mode="auto", llm_free="mock", llm_paid="gemini_paid", lottery=False)
             s.start()
             s.next_chunk("ある")
             n = len(s.turns)
@@ -148,7 +148,7 @@ class AutoEscalateTests(unittest.TestCase):
             usage.reset_for_tests()
             with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-key"}, clear=False):
                 s = FreeTalkSession(self.topic, llm="mock", cost_mode="auto",
-                                    llm_free="mock", llm_paid="gemini_paid")
+                                    llm_free="mock", llm_paid="gemini_paid", lottery=False)
                 self.assertFalse(s.escalate_llm("llm_cap"))
                 self.assertIn("有料", s.paid_notice)
 
@@ -180,7 +180,7 @@ class GenerateEscalateIntegration(unittest.TestCase):
             "GEMINI_PAID_API_KEY": "gemini-paid",
         }, clear=False):
             s = FreeTalkSession(self.topic, lang="ja", llm="gemini", cost_mode="auto",
-                                llm_free="gemini", llm_paid="gemini_paid", http=http)
+                                llm_free="gemini", llm_paid="gemini_paid", http=http, lottery=False)
             # 無料クライアントが 429 → 昇格 → 有料で成功
             chunk, ai = s._generate("react", "none")
             self.assertEqual(ai.get("state"), "ok")

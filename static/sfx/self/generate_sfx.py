@@ -252,6 +252,60 @@ def chime_close():
     return reverb(lowpass(buf, 3800), rt=1.4, wet=0.28)
 
 
+def sfx_yay():
+    """やわらかいCheerfulチャイム（声の「やった」は使わず、温かい上昇ベル）。Animal Crossing 風・声を覆わない。"""
+    buf = np.zeros(int(1.1 * SR))
+    for k, n in enumerate((72, 76, 79, 84)):
+        place(buf, bell(midi(n), 0.85, 0.55 - 0.05 * k, tau=0.35), 0.09 * k)
+    return reverb(lowpass(buf, 3400), rt=0.55, wet=0.18)
+
+
+def sfx_topic_change():
+    """話題転換：ページをめくるような短い2音（やわらかい）"""
+    buf = np.zeros(int(0.7 * SR))
+    place(buf, pluck(midi(67), 0.35, 0.55, tau=0.18), 0.0)
+    place(buf, pluck(midi(74), 0.4, 0.45, tau=0.22), 0.12)
+    return reverb(lowpass(buf, 2800), rt=0.35, wet=0.12)
+
+
+def sfx_wow():
+    """おどろき：短く上がる2音ベル（ガラス質にしない）"""
+    buf = np.zeros(int(0.85 * SR))
+    place(buf, bell(midi(69), 0.7, 0.5, tau=0.28), 0.0)
+    place(buf, bell(midi(81), 0.75, 0.42, tau=0.32), 0.14)
+    return reverb(lowpass(buf, 3200), rt=0.45, wet=0.15)
+
+
+def sfx_applause():
+    """やわらかい拍手風：短い木琴タップの連打（ブザーや失敗音は入れない）"""
+    buf = np.zeros(int(1.0 * SR))
+    notes = (64, 67, 71, 67, 72, 76)
+    for k, n in enumerate(notes):
+        place(buf, pluck(midi(n), 0.18, 0.4, tau=0.08), 0.07 * k)
+    return reverb(lowpass(buf, 2600), rt=0.3, wet=0.1)
+
+
+def lottery_rattle():
+    """おみくじのガラガラ：短いシェイカー風（ピンクノイズの粒）"""
+    dur = 1.15
+    t = t_axis(dur)
+    n = pink_noise(len(t))
+    # 粒状のオンオフ
+    grain = (np.sin(2 * np.pi * 18 * t) > 0.35).astype(float)
+    env = np.minimum(1.0, t / 0.05) * np.exp(-np.maximum(t - 0.7, 0) / 0.18)
+    y = highpass(lowpass(n * grain * env, 4200), 600) * 0.55
+    return reverb(y, rt=0.25, wet=0.08)
+
+
+def lottery_tada():
+    """おみくじのジャーン：明るく短いファンファーレ風和音（やわらかめ）"""
+    buf = np.zeros(int(1.4 * SR))
+    for k, n in enumerate((60, 64, 67, 72)):
+        place(buf, bell(midi(n), 1.1, 0.7 - 0.08 * k, tau=0.45), 0.04 * k)
+    place(buf, pluck(midi(84), 0.5, 0.35, tau=0.25), 0.22)
+    return reverb(lowpass(buf, 3600), rt=0.7, wet=0.2)
+
+
 # ------------------------------------------------------------------ BGM（16秒ループ）
 LOOP = 16.0
 LF = 1.0 / LOOP          # 周波数をこの整数倍にそろえる
@@ -368,6 +422,8 @@ SFX = {
     "chime_notice": chime_notice, "ping_soft": ping_soft, "ping_up": ping_up, "ping_bright": ping_bright,
     "ping_low": ping_low, "page_turn": page_turn, "jingle_short": jingle_short, "sting_corner": sting_corner,
     "tan_drum": tan_drum, "tone_pause": tone_pause, "chime_close": chime_close,
+    "sfx_yay": sfx_yay, "sfx_topic_change": sfx_topic_change, "sfx_wow": sfx_wow, "sfx_applause": sfx_applause,
+    "lottery_rattle": lottery_rattle, "lottery_tada": lottery_tada,
 }
 BGM = {"bgm_calm": bgm_calm, "bgm_nostalgic": bgm_nostalgic, "bgm_bright": bgm_bright}
 

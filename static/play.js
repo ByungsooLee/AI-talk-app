@@ -8,8 +8,10 @@
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "8", speechdbg: "0", rate: "92", pitch: "100",
-    duration: "10",
+    duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
+    ai_sfx: "soft",
   };
+  const AI_SFX_GAP_MS = 2500; // ゲスト確定後この時間を過ぎたら AI 効果音は捨てる
   const WRAP_LABEL = { ja: "締める", en: "Wrap up", ko: "마무리" };
   const SPEAKER_FALLBACK = {
     ja: { host: "ティーテンダー", guest: "あなた" },
@@ -35,7 +37,7 @@
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
     utteranceBuf: "", utteranceTimer: 0, lastSentUtterance: "", lastSentAt: 0,
-    sfxQueue: [],
+    sfxQueue: [], aiSfxLog: [], lotteryEnabled: true,
   };
   const UTTERANCE_DEBOUNCE_MS = 700;
 
@@ -227,6 +229,7 @@
       cost_mode: S.costMode,
       started_at: S.startedAt || null,
       turns: S.measureLog,
+      ai_sfx: S.aiSfxLog,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -813,16 +816,33 @@
   async function playAppSfx(ev) {
     // AI発話中・ゲスト発話中は鳴らさずスキップ（開幕ジングル以外はキューしない）
     if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
-      log("sfx_skipped", { role: ev.role, reason: "busy" });
+      log("sfx_skipped", { role: ev.role || ev.kind, reason: "busy", tag: ev.tag });
       return false;
     }
     try {
-      await Mixer.playSfx(ev.url || "/static/sfx/self/chime_close.wav", 0.85, ev.sfx_id || ev.role || "sfx");
-      log("sfx", { role: ev.role, url: ev.url });
+      await Mixer.playSfx(ev.url || "/static/sfx/self/chime_close.wav", 0.75, ev.sfx_id || ev.role || ev.tag || "sfx");
+      log("sfx", { role: ev.role || ev.kind, url: ev.url, tag: ev.tag });
       return true;
     } catch (_) {
       return false;
     }
+  }
+  function showLotteryTitle(title) {
+    const box = $("lotteryReveal");
+    const t = $("lotteryTitle");
+    if (t) t.textContent = title || "";
+    if (box) {
+      box.classList.remove("hidden");
+      box.classList.remove("lottery-pop");
+      void box.offsetWidth;
+      box.classList.add("lottery-pop");
+    }
+  }
+  function noteAiSfx(decision, clientCause) {
+    const row = Object.assign({}, decision || {}, { client_skip: clientCause || null, at: Date.now() });
+    S.aiSfxLog.push(row);
+    if (S.aiSfxLog.length > 100) S.aiSfxLog.shift();
+    log("ai_sfx", row);
   }
   async function performChunk(r, measureCtx) {
     if (r && r.deduped) {
@@ -873,9 +893,28 @@
         log("jingle", { wait_ms: waitMs, played_ms: Math.round(played) });
         continue;
       }
+      if (ev.kind === "ai_sfx") {
+        // ゲスト最終発話〜TTS開始の隙間のみ。過ぎたら捨てる。
+        const gapOk = S.latencyGuestEndAt && (Date.now() - S.latencyGuestEndAt) <= AI_SFX_GAP_MS;
+        if (!gapOk) {
+          noteAiSfx(r.ai_sfx || { tag: ev.tag, reason: ev.reason }, "gap_passed");
+          continue;
+        }
+        if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
+          noteAiSfx(r.ai_sfx || { tag: ev.tag, reason: ev.reason }, "busy");
+          continue;
+        }
+        const ok = await playAppSfx(ev);
+        noteAiSfx(Object.assign({}, r.ai_sfx || { tag: ev.tag, reason: ev.reason, played: true }, { played: !!ok }), ok ? null : "play_failed");
+        continue;
+      }
       if (ev.kind === "sfx") {
-        // ホスト発話のあとに鳴らす想定。ビジーならスキップ。
         await playAppSfx(ev);
+        continue;
+      }
+      if (ev.kind === "lottery_reveal") {
+        showLotteryTitle(ev.title);
+        add("sys", "話題：「" + (ev.title || "") + "」");
         continue;
       }
       if (ev.kind === "speech") {
@@ -890,6 +929,10 @@
         });
         if (res === "cut") return { cut: true };
       }
+    }
+    // サーバがスキップした AI 効果音もログへ
+    if (r.ai_sfx && !r.ai_sfx.played && !(r.events || []).some((e) => e.kind === "ai_sfx")) {
+      noteAiSfx(r.ai_sfx, null);
     }
     if (measureCtx) {
       const m = r.measurement || {};
@@ -1028,6 +1071,10 @@
       const ttsFree = ($("ttsFree") && $("ttsFree").value) || cfg("tts_free") || DEF_TTS_FREE;
       const ttsPaid = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || DEF_TTS_PAID;
       const startPaid = costMode === "gachi";
+      const lotteryOn = $("setLottery") ? !!$("setLottery").checked : cfg("lottery") !== "0";
+      const lotteryChat = +(($("setLotteryChat") && $("setLotteryChat").value) || cfg("lottery_chat") || 60);
+      const aiSfx = ($("setAiSfx") && $("setAiSfx").value) || cfg("ai_sfx") || "soft";
+      S.lotteryEnabled = lotteryOn;
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId,
         llm: startPaid ? llmPaid : llmFree,
@@ -1035,16 +1082,21 @@
         tts_free: ttsFree, tts_paid: ttsPaid,
         cost_mode: costMode,
         target_min: Number.isFinite(targetMin) ? targetMin : 10,
+        lottery: lotteryOn,
+        lottery_chat_sec: [30, 60, 120].includes(lotteryChat) ? lotteryChat : 60,
+        ai_sfx_mode: aiSfx,
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.wrapPending = false; S.startedAt = Date.now();
       S.measureLog = []; S.latencyGuestEndAt = 0; S.latencyPending = false; S.lastLatencyMs = null;
+      S.aiSfxLog = [];
       S.utteranceBuf = ""; if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
+      if ($("lotteryReveal")) $("lotteryReveal").classList.add("hidden");
       renderMeasure();
       applyChunkLang(r); applyTiming(r); startClock();
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
@@ -1099,6 +1151,16 @@
     if ($("setupCostMode")) {
       const cm = cfg("cost_mode") || "auto";
       $("setupCostMode").value = ["free", "auto", "gachi"].includes(cm) ? cm : "auto";
+    }
+    if ($("setLottery")) $("setLottery").checked = cfg("lottery") !== "0";
+    if ($("setLotteryChat")) {
+      const lc = cfg("lottery_chat") || "60";
+      $("setLotteryChat").value = ["30", "60", "120"].includes(lc) ? lc : "60";
+    }
+    if ($("setLotterySource")) $("setLotterySource").value = "builtin";
+    if ($("setAiSfx")) {
+      const am = cfg("ai_sfx") || "soft";
+      $("setAiSfx").value = ["off", "soft", "normal"].includes(am) ? am : "soft";
     }
     applySpeechDebug();
     S.lang = $("setLang").value || "ja";
@@ -1170,6 +1232,10 @@
       if ($("ttsFree")) setLS("tts_free", $("ttsFree").value);
       if ($("ttsPaid")) setLS("tts_paid", $("ttsPaid").value);
       if ($("setupCostMode")) setLS("cost_mode", $("setupCostMode").value || "auto");
+      if ($("setLottery")) setLS("lottery", $("setLottery").checked ? 1 : 0);
+      if ($("setLotteryChat")) setLS("lottery_chat", $("setLotteryChat").value || "60");
+      if ($("setLotterySource")) setLS("lottery_source", "builtin");
+      if ($("setAiSfx")) setLS("ai_sfx", $("setAiSfx").value || "soft");
       $("sensVal").textContent = $("setSens").value;
       $("rateVal").textContent = (+$("setRate").value / 100).toFixed(2);
       $("pitchVal").textContent = (+$("setPitch").value / 100).toFixed(2);
@@ -1185,7 +1251,7 @@
         oPaid ? ("ガチ: " + (oPaid.cost || "") + (oPaid.note ? " " + oPaid.note : "")) : "",
       ].filter(Boolean).join(" ／ ");
     };
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx"]
       .forEach((id) => { const el = $(id); if (el) el.addEventListener("change", save); });
     $("setupLang").addEventListener("change", () => {
       $("setLang").value = $("setupLang").value; setLS("lang", $("setupLang").value); S.lang = $("setupLang").value;
@@ -1304,6 +1370,28 @@
     setState("speaking");
     wake();
   };
+  if ($("lotteryRedrawBtn")) {
+    $("lotteryRedrawBtn").onclick = async () => {
+      if (!S.running || S.ended || !S.sid || !S.lotteryEnabled) return;
+      if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
+        add("sys", "発話中はくじを引けません");
+        log("lottery_redraw_skipped", { reason: "busy" });
+        return;
+      }
+      try {
+        const r = await api("/api/freetalk/lottery_redraw", { session_id: S.sid });
+        S.queued = S.queued || [];
+        S.queued.push(r);
+        S.cutPending = false;
+        userTurnBgm(false);
+        setState("speaking");
+        wake();
+        add("sys", "もう一回引きます…");
+      } catch (e) {
+        add("sys", "くじエラー：" + e.message);
+      }
+    };
+  }
   if ($("sessionPaid")) {
     $("sessionPaid").onchange = async () => {
       if (!S.running || S.ended || !S.sid) return;

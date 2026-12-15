@@ -649,7 +649,7 @@ class AppRoutes(unittest.TestCase):
                 base = self.serve(app.AppState())
                 st = json.loads(self.get(base, "/api/status")[2])
                 self.assertTrue(st["sfx"]["enabled"])
-                self.assertEqual(st["sfx"]["count"], 58)
+                self.assertEqual(st["sfx"]["count"], 64)
                 self.assertEqual(st["sfx"]["scene_profile"], "dandy")
                 self.assertEqual(st["sfx"]["music_mode"], "scenes")
                 code, ctype, raw = self.get(base, "/static/sfx/self/ping_soft.wav")

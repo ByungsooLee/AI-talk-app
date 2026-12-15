@@ -20,7 +20,7 @@ class HostQuestionsTests(unittest.TestCase):
         self.topic = topics.load_snapshot()["topics"][0]
 
     def test_extract_and_pass_host_questions(self):
-        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free")
+        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         r = s.start()
         self.assertTrue(s.host_questions)
         # 生成ペイロードに載ることを _generate の user JSON 経由で確認
@@ -52,7 +52,7 @@ class HostQuestionsTests(unittest.TestCase):
         self.assertIn("Do NOT repeat", captured["user"]["host_questions_rule"])
 
     def test_duplicate_listener_does_not_double_llm(self):
-        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free")
+        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         s.start()
         calls0 = s.calls
         s.next_chunk("ある")
@@ -65,7 +65,7 @@ class HostQuestionsTests(unittest.TestCase):
         self.assertEqual((r.get("ai") or {}).get("reason"), "duplicate_utterance")
 
     def test_closing_emits_sfx_event(self):
-        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", target_min=0)
+        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", target_min=0, lottery=False)
         s.start()
         s.request_wrap()
         # firm に寄せるため elapsed を進める
@@ -78,7 +78,7 @@ class HostQuestionsTests(unittest.TestCase):
         self.assertEqual(sfx.get("role"), "closing")
 
     def test_measurement_fields_on_pack(self):
-        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free")
+        s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         r = s.start()
         self.assertIn("measurement", r)
         self.assertEqual(r["measurement"]["label"], "計測")

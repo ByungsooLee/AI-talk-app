@@ -112,7 +112,7 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
         self.topic = topics.load_snapshot()["topics"][0]
 
     def test_toggle_keeps_conversation(self):
-        s = FreeTalkSession(self.topic, lang="ja", llm="mock", cost_mode="free")
+        s = FreeTalkSession(self.topic, lang="ja", llm="mock", cost_mode="free", lottery=False)
         s.start()
         s.next_chunk("ある")
         n = len(s.turns)
@@ -124,7 +124,7 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
 
     def test_paid_without_key_falls_back(self):
         with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": ""}, clear=False):
-            s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid")
+            s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", lottery=False)
             s.start()
             self.assertEqual(s.cost_mode, "gachi")
             self.assertIn(s._llm_name, ("mock", "gemini"))
@@ -134,7 +134,7 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
         with mock.patch.object(usage, "PAID_DAILY_LLM_CALLS", 0):
             usage.reset_for_tests()
             with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "x"}, clear=False):
-                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", llm_free="mock")
+                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", llm_free="mock", lottery=False)
                 s.start()
                 self.assertEqual(s._llm_name, "mock")
 

@@ -165,6 +165,25 @@ class AppState:
                     {"value": "auto", "label": {"ja": "自動（無料→足りなければ有料）", "en": "Auto (free→paid)", "ko": "자동(무료→유료)"}},
                     {"value": "gachi", "label": {"ja": "ガチ", "en": "Paid", "ko": "유료"}},
                 ],
+                "ai_sfx_modes": [
+                    {"value": "off", "label": "オフ"},
+                    {"value": "soft", "label": "控えめ"},
+                    {"value": "normal", "label": "普通"},
+                ],
+                "default_ai_sfx_mode": "soft",
+                "lottery": {
+                    "default_on": True,
+                    "chat_options": [
+                        {"value": 30, "label": "30秒"},
+                        {"value": 60, "label": "1分"},
+                        {"value": 120, "label": "2分"},
+                    ],
+                    "default_chat_sec": 60,
+                    "sources": [
+                        {"value": "builtin", "label": "内蔵（話したいことボックス）", "available": True},
+                        {"value": "notion", "label": "Notion話題DB（後日）", "available": False},
+                    ],
+                },
                 "target_options": [
                     {"value": 0, "label": {"ja": "なし", "en": "Off", "ko": "없음"}},
                     {"value": 5, "label": {"ja": "5分", "en": "5 min", "ko": "5분"}},
@@ -216,10 +235,26 @@ class AppState:
         tts_free = str(body.get("tts_free") or body.get("voice") or "browser")
         tts_paid = str(body.get("tts_paid") or "chirp3_hd")
         target_min = normalize_target_min(body.get("target_min", body.get("duration_min", DEFAULT_TARGET_MIN)))
+        lottery_raw = body.get("lottery")
+        if lottery_raw is None:
+            lottery_on = True
+        else:
+            lottery_on = truthy(lottery_raw)
+        lottery_chat = body.get("lottery_chat_sec", body.get("lottery_chat"))
+        ai_sfx_mode = str(body.get("ai_sfx_mode") or body.get("ai_sfx") or "soft")
+        # おみくじONのときは開始時の話題選択は使わず、抽選まで雑談
+        if lottery_on:
+            topic = {
+                "id": "warmup", "title": {"ja": "雑談", "en": "Small talk", "ko": "잡담"}.get(lang, "雑談"),
+                "summary": "", "viewpoints": [], "questions": [], "tags": ["warmup"], "neta": [],
+                "source": "warmup",
+            }
+            src = "warmup"
         sess = FreeTalkSession(
             topic, lang=lang, llm=choice, http=self.llm_http, model=self.gemini_model,
             target_min=target_min, cost_mode=cost_mode, llm_free=llm_free, llm_paid=llm_paid,
             tts_free=tts_free, tts_paid=tts_paid,
+            lottery=lottery_on, lottery_chat_sec=lottery_chat, ai_sfx_mode=ai_sfx_mode,
         )
         sid = uuid.uuid4().hex
         sess.session_id = sid
@@ -316,6 +351,16 @@ class AppState:
         with self.lock:
             info = sess.prepare_prefetch()
         return info or {"ok": False}
+
+    def freetalk_lottery_redraw(self, body):
+        """もう一回引く（おみくじ）。発話中でないことはクライアント側で保証。"""
+        sess = self._get(body)
+        if not isinstance(sess, FreeTalkSession):
+            raise ValueError("フリートークのセッションではありません")
+        with self.lock:
+            res = sess.redraw_lottery()
+        res.update(mode="freetalk", autoplay_music=False)
+        return res
 
     def freetalk_llm_scenarios(self, body):
         """LLM 比較用：固定ゲスト発話3本を選択 LLM でテキスト生成（TTS なし・課金計測は usage に載る）。"""
@@ -849,6 +894,7 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/wrap": state.freetalk_wrap,
                       "/api/freetalk/paid": state.freetalk_paid,
                       "/api/freetalk/llm_scenarios": state.freetalk_llm_scenarios,
+                      "/api/freetalk/lottery_redraw": state.freetalk_lottery_redraw,
                       "/api/usage": state.usage_status}
             fn = routes.get(self.path)
             if not fn:

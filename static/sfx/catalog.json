@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "checked_date": "2026-12-14",
+  "checked_date": "2026-12-15",
   "note": "アプリ内で鳴らす音のカタログ。ここにあるIDだけが再生できる。第三者素材は、アプリ組み込みを明確に許すライセンス（CC0 / CC BY 4.0 など）で、source にURL・license・credit_required・checked_date を書いたものだけ追加する。効果音ラボ・DOVA は利用規約上アプリ用に使わない。",
   "uses": [
     "気づき",
@@ -8,7 +8,9 @@
     "反応",
     "ジングル",
     "締め",
-    "間"
+    "間",
+    "AI効果音",
+    "おみくじ"
   ],
   "roles": {
     "show_start": "sting_corner",
@@ -1234,6 +1236,130 @@
       "checked_date": "2026-12-14",
       "reserved": true,
       "gain": 1
+    },
+    {
+      "id": "sfx_yay",
+      "file": "self/sfx_yay.wav",
+      "kind": "sfx",
+      "use": [
+        "AI効果音"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "うれしい知らせ用のやわらかい上昇チャイム（声はや使わず自作）",
+      "gain": 0.75,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "freetalk_tag": "yay",
+      "reserved": true
+    },
+    {
+      "id": "sfx_topic_change",
+      "file": "self/sfx_topic_change.wav",
+      "kind": "sfx",
+      "use": [
+        "AI効果音"
+      ],
+      "mood": [
+        "soft",
+        "neutral"
+      ],
+      "hint": "話題転換の短い2音",
+      "gain": 0.7,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "freetalk_tag": "topic_change",
+      "reserved": true
+    },
+    {
+      "id": "sfx_wow",
+      "file": "self/sfx_wow.wav",
+      "kind": "sfx",
+      "use": [
+        "AI効果音"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "おどろきの短いベル",
+      "gain": 0.7,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "freetalk_tag": "wow",
+      "reserved": true
+    },
+    {
+      "id": "sfx_applause",
+      "file": "self/sfx_applause.wav",
+      "kind": "sfx",
+      "use": [
+        "AI効果音"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "達成のやわらかいタップ連打（ブザーなし）",
+      "gain": 0.65,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "freetalk_tag": "applause",
+      "reserved": true
+    },
+    {
+      "id": "lottery_rattle",
+      "file": "self/lottery_rattle.wav",
+      "kind": "sfx",
+      "use": [
+        "おみくじ"
+      ],
+      "mood": [
+        "neutral",
+        "soft"
+      ],
+      "hint": "おみくじのガラガラ",
+      "gain": 0.7,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "reserved": true
+    },
+    {
+      "id": "lottery_tada",
+      "file": "self/lottery_tada.wav",
+      "kind": "sfx",
+      "use": [
+        "おみくじ"
+      ],
+      "mood": [
+        "bright",
+        "soft"
+      ],
+      "hint": "おみくじのジャーン",
+      "gain": 0.75,
+      "loop": false,
+      "source": "self",
+      "license": "自作（本プロジェクトが generate_sfx.py で合成。第三者の素材なし）",
+      "credit_required": false,
+      "checked_date": "2026-12-15",
+      "reserved": true
     }
   ],
   "theme_jingle": {

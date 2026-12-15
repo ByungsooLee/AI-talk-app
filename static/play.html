@@ -90,12 +90,39 @@
       </label>
     </section>
 
+    <section class="set-group" aria-labelledby="g-lottery">
+      <h3 id="g-lottery">冒頭くじ</h3>
+      <label class="chk"><input type="checkbox" id="setLottery" checked> 冒頭くじを使う</label>
+      <label class="field">雑談の長さ
+        <select id="setLotteryChat">
+          <option value="30">30秒</option>
+          <option value="60" selected>1分</option>
+          <option value="120">2分</option>
+        </select>
+      </label>
+      <label class="field">話題ボックス
+        <select id="setLotterySource">
+          <option value="builtin" selected>内蔵（話したいことボックス）</option>
+          <option value="notion" disabled>Notion話題DB（後日）</option>
+        </select>
+      </label>
+      <p class="hint">紹介のあと短く雑談し、ガラガラ／ジャーンで話題を引きます。</p>
+    </section>
+
     <section class="set-group" aria-labelledby="g-ai">
       <h3 id="g-ai">ホストAI</h3>
       <label class="field">だいたいの長さ
         <select id="setDuration"></select>
       </label>
       <p class="hint">目標時間を過ぎたら、自然なところで短く締めます（強制カットしません）。</p>
+      <label class="field">AI効果音
+        <select id="setAiSfx">
+          <option value="off">オフ</option>
+          <option value="soft" selected>控えめ</option>
+          <option value="normal">普通</option>
+        </select>
+      </label>
+      <p class="hint">ゲストのうれしい知らせなどに、隙間だけで短い音。声の裏では鳴らしません。</p>
       <label class="field">LLM（無料時）
         <select id="llmFree"></select>
       </label>
@@ -179,6 +206,10 @@
       <span id="latencyBadge" class="latency-badge" title="計測：ゲスト発話確定→最初の音声再生">計測 —</span>
     </div>
     <p id="paidNotice" class="paid-notice hidden" role="status"></p>
+    <div id="lotteryReveal" class="lottery-reveal hidden" aria-live="assertive">
+      <p class="lottery-label">きょうの話題</p>
+      <p id="lotteryTitle" class="lottery-title"></p>
+    </div>
     <div id="now" class="now" aria-live="polite" title="タップで割り込み" role="button" tabindex="0"><span id="nowText">…</span></div>
     <details class="quota-box" id="quotaStage">
       <summary>AI残枠・目安（アプリ内集計）</summary>
@@ -211,6 +242,7 @@
     <div class="bar-tools">
       <button type="button" id="backBtn" title="黙ってホストに続ける">↩ 続ける</button>
       <button type="button" id="wrapBtn" title="次の自然なところで短く締める">締める</button>
+      <button type="button" id="lotteryRedrawBtn" title="話したいことボックスからもう一回引く">もう一回引く</button>
       <button type="button" id="pauseBtn">⏸ 一時停止</button>
       <button type="button" id="newBtn" class="stop">■ 終了</button>
     </div>
