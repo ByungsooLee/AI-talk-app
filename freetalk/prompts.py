@@ -45,6 +45,11 @@ REPLY PATTERN — every non-opening turn (especially react / invite / develop):
 One question per turn. At most one opinion per turn.
 Prefer What/How about the guest's own reasons. Avoid yes/no, binary, and “favorite X” as the default. No leading questions that put words in their mouth.
 
+HOST QUESTIONS ALREADY ASKED (critical):
+- The user JSON includes `host_questions_asked`: every question you already asked in THIS session.
+- Do NOT repeat, rephrase, or lightly rewrite any of those questions. Pick a genuinely new angle.
+- If the guest already answered one of them (even briefly), move forward from their words.
+
 NEVER META-NARRATE THE GUEST (critical):
 - Do not comment on the fact that they answered, or restate the Q&A as a play-by-play.
 - Bad JA: 「ありますか、という質問に『ある』と答えてもらいましたね」「一言『ある』って返してもらうと」
@@ -193,3 +198,30 @@ SPEAKER_LABELS = {
 
 JINGLE_URL = "/static/sfx/self/jingle_short.wav"
 JINGLE_WAIT_SEC = 2.4
+# アプリ側で鳴らす締めチャイム（LLM は選ばない）。自作 CC0/licensed catalog のみ。
+CLOSING_SFX_URL = "/static/sfx/self/chime_close.wav"
+
+# LLM 比較用の固定ゲスト発話（TTS なし・テキストのみ）。言語ごと3本。
+LLM_COMPARE_SCENARIOS = {
+    "ja": [
+        {"id": "correct_assumption", "label": "AIの思い込みを訂正",
+         "guest": "ちがうよ。努力してないわけじゃなくて、全力じゃないだけ。"},
+        {"id": "one_word", "label": "一言で答える", "guest": "ある"},
+        {"id": "topic_shift", "label": "急に話題が変わる",
+         "guest": "ところで、きのう食べたラーメンが美味しかった。"},
+    ],
+    "en": [
+        {"id": "correct_assumption", "label": "Guest corrects an AI assumption",
+         "guest": "Not quite — I'm not lazy; I'm just not going all-out."},
+        {"id": "one_word", "label": "Guest answers in one word", "guest": "Yeah"},
+        {"id": "topic_shift", "label": "Topic suddenly changes",
+         "guest": "By the way, the ramen I had yesterday was amazing."},
+    ],
+    "ko": [
+        {"id": "correct_assumption", "label": "AI 가정의 정정",
+         "guest": "아니야. 노력 안 하는 게 아니라, 전력은 아닐 뿐이야."},
+        {"id": "one_word", "label": "한 마디로 답함", "guest": "있어"},
+        {"id": "topic_shift", "label": "갑자기 화제 전환",
+         "guest": "그건 그렇고, 어제 먹은 라멘이 맛있었어."},
+    ],
+}

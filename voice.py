@@ -286,6 +286,14 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True):
         return wav, "audio/wav"
 
 
+# 固定文での声比較（⚙）。言語ごとに同一テキスト。
+VOICE_COMPARE_LINES = {
+    "ja": "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
+    "en": "This is teatender. Tell me one short thought of yours.",
+    "ko": "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
+}
+
+
 def status():
     ok = aivis_ok()
     n = algieba_clips()
@@ -344,6 +352,7 @@ def status():
         "options": opts, "default": default, "aivis": ok, "algieba_clips": n, "aida": aida_ok,
         "gemini_tts": tts_on, "gemini_tts_model": GEMINI_TTS_MODEL, "gemini_tts_voice": GEMINI_TTS_VOICE,
         "chirp3_hd": chirp_ok, "chirp_voices": CHIRP_VOICES,
+        "compare_lines": VOICE_COMPARE_LINES,
         "defaults": {"free": "browser", "paid": "chirp3_hd" if chirp_ok else "browser"},
         "credit": credit,
     }

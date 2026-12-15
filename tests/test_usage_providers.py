@@ -78,21 +78,23 @@ class UsageCounterTests(unittest.TestCase):
 
 class ProviderStatusTests(unittest.TestCase):
     def test_llm_options_disable_without_keys(self):
-        env = {"GEMINI_API_KEY": "", "GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": ""}
+        env = {"GEMINI_API_KEY": "", "GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": "", "OPENAI_API_KEY": ""}
         with mock.patch.dict("os.environ", env, clear=False):
             opts = {o["value"]: o for o in llm_provider.llm_options_for_status()}
         self.assertTrue(opts["mock"]["available"])
         self.assertFalse(opts["gemini"]["key_present"])
         self.assertFalse(opts["gemini_paid"]["available"])
         self.assertFalse(opts["groq"]["available"])
+        self.assertFalse(opts["openai"]["available"])
 
     def test_llm_options_enable_with_keys(self):
-        env = {"GEMINI_API_KEY": "free", "GEMINI_PAID_API_KEY": "paid", "GROQ_API_KEY": "g"}
+        env = {"GEMINI_API_KEY": "free", "GEMINI_PAID_API_KEY": "paid", "GROQ_API_KEY": "g", "OPENAI_API_KEY": "sk"}
         with mock.patch.dict("os.environ", env, clear=False):
             opts = {o["value"]: o for o in llm_provider.llm_options_for_status()}
         self.assertTrue(opts["gemini"]["key_present"])
         self.assertTrue(opts["gemini_paid"]["available"])
         self.assertTrue(opts["groq"]["available"])
+        self.assertTrue(opts["openai"]["available"])
 
     def test_voice_chirp_disabled_without_key(self):
         with mock.patch.dict("os.environ", {"GOOGLE_TTS_API_KEY": "", "GOOGLE_TTS_SERVICE_ACCOUNT_JSON": ""}, clear=False):

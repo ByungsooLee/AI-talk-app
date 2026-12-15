@@ -23,17 +23,21 @@ GEMINI_KEY_ENV = "GEMINI_API_KEY"
 GEMINI_PAID_KEY_ENV = "GEMINI_PAID_API_KEY"
 GROQ_KEY_ENV = "GROQ_API_KEY"
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+OPENAI_KEY_ENV = "OPENAI_API_KEY"
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"   # 無料枠あり（ai.google.dev/gemini-api/docs/pricing, 2026-12-14確認）
 DEFAULT_GEMINI_PAID_MODEL = os.environ.get("TEATENDER_GEMINI_PAID_MODEL") or "gemini-3.5-flash-lite"
 DEFAULT_GROQ_MODEL = os.environ.get("TEATENDER_GROQ_MODEL") or "qwen/qwen3.8-27b"
+# 公式: https://developers.openai.com/api/docs/models/gpt-6-luna （2026-12-15確認）
+DEFAULT_OPENAI_MODEL = os.environ.get("TEATENDER_OPENAI_MODEL") or "gpt-6-luna"
 DEFAULT_MAX_CALLS = 30
 DEFAULT_TIMEOUT_SEC = 8.0
 COOLDOWN_SEC = 30
 MAX_REPLY_CHARS = 80
 # フリートークで使う LLM。xai は旧経路用に残す。
-PROVIDERS = ("mock", "gemini", "gemini_paid", "groq", "xai")
+PROVIDERS = ("mock", "gemini", "gemini_paid", "groq", "openai", "xai")
 FREE_LLM_PROVIDERS = ("mock", "gemini")
-PAID_LLM_PROVIDERS = ("gemini_paid", "groq")
+PAID_LLM_PROVIDERS = ("gemini_paid", "groq", "openai")
 
 
 def resolve_default_llm(env=None):
@@ -52,17 +56,19 @@ PROVIDER_LABELS = {
     "gemini": "Gemini 無料枠",
     "gemini_paid": "Gemini 有料（Flash-Lite）",
     "groq": "Groq（Qwen・任意）",
+    "openai": "OpenAI GPT-6 Luna",
     "xai": "xAI（有料・要OK）",
 }
 BADGE_NAMES = {
     "mock": "モック", "gemini": "Gemini", "gemini_paid": "Gemini有料",
-    "groq": "Groq", "xai": "xAI",
+    "groq": "Groq", "openai": "GPT-6 Luna", "xai": "xAI",
 }
 COST_NOTES = {
     "mock": "APIなし（0円）",
     "gemini": "無料枠（0円）",
     "gemini_paid": "有料プロジェクトキー（月予算内）",
     "groq": "Groq API（任意・無料枠あり得）",
+    "openai": "公式 $0.10/$0.50 per 1M tokens（入力/出力・確認済み）",
 }
 FALLBACK_NOTE = {"no_key": "キー未設定", "cap": "上限", "rate_limit": "混雑", "cooldown": "混雑", "server": "通信エラー",
                  "network": "通信エラー", "timeout": "時間切れ", "auth": "キー拒否", "blocked": "返答なし",
@@ -353,6 +359,85 @@ class GroqClient:
         }
 
 
+class OpenAIClient:
+    """OpenAI Chat Completions（GPT-6 Luna、reasoning.effort=none）。"""
+    name = "openai"
+    paid = True
+
+    def __init__(self, model=None, timeout=None, http=None, key_getter=None):
+        self.model = model or DEFAULT_OPENAI_MODEL
+        self.timeout = float(timeout if timeout is not None else os.environ.get("TEATENDER_LLM_TIMEOUT_SEC") or DEFAULT_TIMEOUT_SEC)
+        self.http = http or default_http
+        self.key_getter = key_getter or (lambda: os.environ.get(OPENAI_KEY_ENV, ""))
+
+    @property
+    def key_present(self):
+        return bool(self.key_getter())
+
+    def scrub(self, text, key=None):
+        key = key or self.key_getter()
+        t = str(text)
+        return t.replace(key, "***") if key else t
+
+    def generate(self, system, user, max_tokens=400, json_mode=False):
+        import usage as usage_mod
+        key = self.key_getter()
+        if not key:
+            raise LLMUnavailable("no_key")
+        messages = [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user},
+        ]
+        body = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": 0.5,
+            "max_tokens": max_tokens,
+            # Chat Completions: reasoning_effort=none（公式: function calling も none 必須）
+            "reasoning_effort": "none",
+        }
+        if json_mode:
+            body["response_format"] = {"type": "json_object"}
+        headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
+        t0 = time.monotonic()
+        status, hdrs, raw = self.http("POST", OPENAI_URL, headers, json.dumps(body).encode("utf-8"), self.timeout)
+        ms = int((time.monotonic() - t0) * 1000)
+        try:
+            usage_mod.note_ratelimit(self.name, hdrs)
+        except Exception:
+            pass
+        try:
+            j = json.loads(raw.decode("utf-8")) if raw else {}
+        except ValueError:
+            j = {}
+        if status != 200:
+            err = (j.get("error") or {}) if isinstance(j, dict) else {}
+            detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
+            if status == 429:
+                try:
+                    usage_mod.mark_exhausted(self.name)
+                except Exception:
+                    pass
+                raise LLMUnavailable("rate_limit", detail)
+            if status in (401, 403):
+                raise LLMUnavailable("auth", "HTTP %d %s" % (status, detail))
+            if status >= 500:
+                raise LLMUnavailable("server", "HTTP %d" % status)
+            raise LLMUnavailable("bad_request", "HTTP %d %s" % (status, detail))
+        try:
+            text = (((j.get("choices") or [{}])[0].get("message") or {}).get("content")) or ""
+        except (TypeError, AttributeError):
+            text = ""
+        if not str(text).strip():
+            raise LLMUnavailable("bad_response", "空の返答")
+        u = j.get("usage") or {}
+        return {
+            "text": text, "latency_ms": ms,
+            "tin": u.get("prompt_tokens"), "tout": u.get("completion_tokens"),
+            "model": self.model, "provider": self.name,
+        }
+
+
 class XAIClient:
     """既存の radio.LiveClient を使う（--live と XAI_API_KEY が必要。回数上限は LiveClient 側）。"""
     name = "xai"
@@ -512,6 +597,8 @@ def make_llm_client(provider, http=None, model=None, live=None):
         return GeminiClient(model=model or DEFAULT_GEMINI_PAID_MODEL, http=http, paid=True)
     if provider == "groq":
         return GroqClient(model=model, http=http)
+    if provider == "openai":
+        return OpenAIClient(model=model, http=http)
     if provider == "xai" and live is not None:
         return XAIClient(live)
     return None
@@ -527,6 +614,8 @@ def llm_key_present(provider, env=None) -> bool:
         return bool((e.get(GEMINI_PAID_KEY_ENV) or "").strip())
     if provider == "groq":
         return bool((e.get(GROQ_KEY_ENV) or "").strip())
+    if provider == "openai":
+        return bool((e.get(OPENAI_KEY_ENV) or "").strip())
     if provider == "xai":
         return bool((e.get("XAI_API_KEY") or "").strip())
     return False
@@ -535,7 +624,7 @@ def llm_key_present(provider, env=None) -> bool:
 def llm_options_for_status(live_ok=False):
     """画面用オプション（キー値は出さない）。"""
     opts = []
-    for name in ("mock", "gemini", "gemini_paid", "groq"):
+    for name in ("mock", "gemini", "gemini_paid", "groq", "openai"):
         present = llm_key_present(name)
         paid = name in PAID_LLM_PROVIDERS
         available = present if name != "mock" else True
@@ -553,6 +642,11 @@ def llm_options_for_status(live_ok=False):
             note = f"モデル {DEFAULT_GROQ_MODEL}（thinking off）。"
             if not present:
                 note += "（キー未設定・無効）"
+                available = False
+        elif name == "openai":
+            note = f"モデル {DEFAULT_OPENAI_MODEL}（reasoning_effort=none）。短い返事向け。"
+            if not present:
+                note += "（キー未設定・無効→無料側へ）"
                 available = False
         opts.append({
             "value": name,
@@ -573,7 +667,7 @@ def llm_options_for_status(live_ok=False):
 
 
 def make_reactor(provider, live=None, http=None, max_calls=None, model=None, style="strict"):
-    """provider: mock / gemini / gemini_paid / groq / xai。"""
+    """provider: mock / gemini / gemini_paid / groq / openai / xai。"""
     provider = provider if provider in PROVIDERS else "mock"
     client = make_llm_client(provider, http=http, model=model, live=live)
     return Reactor(provider, client, max_calls, style=style)

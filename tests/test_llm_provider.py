@@ -331,17 +331,18 @@ class AppTests(unittest.TestCase):
 
     def test_status_lists_three_options_mock_default_xai_unavailable(self):
         env = {k: v for k, v in os.environ.items()
-               if k not in (lp.GEMINI_KEY_ENV, lp.GEMINI_PAID_KEY_ENV, lp.GROQ_KEY_ENV, "TEATENDER_LLM")}
+               if k not in (lp.GEMINI_KEY_ENV, lp.GEMINI_PAID_KEY_ENV, lp.GROQ_KEY_ENV, lp.OPENAI_KEY_ENV, "TEATENDER_LLM")}
         with mock.patch.dict(os.environ, env, clear=True):
             state = app.AppState()
             st = json.loads(_real_urlopen(self.serve(state) + "/api/status").read())["llm"]
             self.assertEqual(st["default"], "mock")
             vals = [o["value"] for o in st["options"]]
-            self.assertEqual(vals, ["mock", "gemini", "gemini_paid", "groq"])
+            self.assertEqual(vals, ["mock", "gemini", "gemini_paid", "groq", "openai"])
             by = {o["value"]: o for o in st["options"]}
             self.assertTrue(by["mock"]["available"])
             self.assertFalse(by["gemini_paid"]["available"])
             self.assertFalse(by["groq"]["available"])
+            self.assertFalse(by["openai"]["available"])
             self.assertEqual(by["gemini"]["cost"], "無料枠（0円）")
             self.assertEqual(st["max_calls"], 30)
 

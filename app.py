@@ -317,6 +317,88 @@ class AppState:
             info = sess.prepare_prefetch()
         return info or {"ok": False}
 
+    def freetalk_llm_scenarios(self, body):
+        """LLM 比較用：固定ゲスト発話3本を選択 LLM でテキスト生成（TTS なし・課金計測は usage に載る）。"""
+        from freetalk.prompts import SYSTEM_PROMPT, LLM_COMPARE_SCENARIOS, FIXED_OPENING_HINT
+        lang = str(body.get("lang") or "ja")
+        if lang not in LANGS:
+            lang = "ja"
+        want = str(body.get("llm") or body.get("provider") or "mock")
+        if want not in llm_provider.PROVIDERS:
+            want = "mock"
+        if want == "xai" and not self.live:
+            want = "mock"
+        if want != "mock" and not llm_provider.llm_key_present(want):
+            # キー無しは無料側へフォールバック表示
+            want = "gemini" if llm_provider.llm_key_present("gemini") else "mock"
+        scenarios = LLM_COMPARE_SCENARIOS.get(lang) or LLM_COMPARE_SCENARIOS["ja"]
+        topic, _src = topics.get_topic("random", randomize=True)
+        client = llm_provider.make_llm_client(want, http=self.llm_http, model=self.gemini_model, live=self.live)
+        results = []
+        for sc in scenarios:
+            guest = sc.get("guest") or ""
+            user = json.dumps({
+                "lang": lang,
+                "phase_hint": "react",
+                "wrap_hint": "none",
+                "opening_hint": FIXED_OPENING_HINT[lang],
+                "reply_pattern": "receive one guest word -> one concrete point -> one question",
+                "host_questions_asked": [],
+                "host_questions_rule": "Do not repeat prior questions.",
+                "topic": topics.llm_reference(topic),
+                "summary": "compare scenario",
+                "recent_turns": [{"role": "listener", "text": guest}],
+                "last_listener": guest,
+                "short_reply": len(guest) <= 6,
+                "scenario_id": sc.get("id"),
+                "calls_used": 0,
+                "calls_max": 3,
+            }, ensure_ascii=False)
+            entry = {
+                "id": sc.get("id"), "label": sc.get("label"), "guest": guest,
+                "llm": want, "text": "", "ok": False, "error": "", "latency_ms": None, "model": None,
+            }
+            if want == "mock" or client is None or not getattr(client, "key_present", False):
+                # モック：固定の短い受け取り
+                crumb = guest[:12]
+                mocks = {
+                    "ja": "%s、ですか。あなたにとっては、何が一番ちがいですか？" % crumb,
+                    "en": "%s. What feels most different for you?" % crumb,
+                    "ko": "%s요. 당신에게는 뭐가 제일 다른가요?" % crumb,
+                }
+                entry["text"] = mocks.get(lang, guest)
+                entry["ok"] = True
+                entry["model"] = "mock"
+                entry["latency_ms"] = 0
+            else:
+                try:
+                    res = client.generate(SYSTEM_PROMPT, user, max_tokens=280, json_mode=True)
+                    raw = res.get("text") or ""
+                    try:
+                        j = json.loads(raw.strip())
+                        text = str(j.get("text") or raw)
+                    except ValueError:
+                        text = raw
+                    entry["text"] = text[:500]
+                    entry["ok"] = True
+                    entry["latency_ms"] = res.get("latency_ms")
+                    entry["model"] = res.get("model")
+                    tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
+                    try:
+                        usage.record_llm(want in llm_provider.PAID_LLM_PROVIDERS, want, tokens)
+                    except Exception:
+                        pass
+                except llm_provider.LLMUnavailable as e:
+                    entry["error"] = e.reason
+                    entry["text"] = ""
+            results.append(entry)
+        return {
+            "ok": True, "lang": lang, "llm": want,
+            "note": "計測・比較用（TTSなし）。実セッションの会話には入りません。",
+            "scenarios": results,
+            "usage": usage.snapshot(),
+        }
+
     def usage_status(self, body=None):
         return usage.snapshot()
 
@@ -766,6 +848,7 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/prefetch": state.freetalk_prefetch,
                       "/api/freetalk/wrap": state.freetalk_wrap,
                       "/api/freetalk/paid": state.freetalk_paid,
+                      "/api/freetalk/llm_scenarios": state.freetalk_llm_scenarios,
                       "/api/usage": state.usage_status}
             fn = routes.get(self.path)
             if not fn:
