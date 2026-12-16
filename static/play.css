@@ -335,6 +335,17 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
 .field.field-disabled select {
   cursor: not-allowed;
 }
+.hum-preview-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.hum-preview-row button {
+  min-width: 44px;
+  min-height: 36px;
+  font-size: 13px;
+}
 .field.range .range-row {
   display: flex;
   align-items: center;

@@ -440,7 +440,8 @@ class Frontend(unittest.TestCase):
                   'id="setRate"', 'id="setPitch"', 'id="setTalkBgm"', "ヘッドホン", "声で割り込み",
                   "話しかけ中の音楽", "小さく流す", "止める", "フリートーク", "締める", "全部止める",
                   'id="geminiVoiceList"', 'id="chirpVoiceList"', 'id="setCostMode"',
-                  "基本", "使い方を選ぶ", "細かく設定する", "演出", "試す"):
+                  'id="setHum"', 'id="setHumPick"', 'id="humBtn"', 'id="humPlayAllBtn"',
+                  "基本", "使い方を選ぶ", "細かく設定する", "演出", "試す", "鼻歌"):
             self.assertIn(k, html)
         self.assertEqual(html.count('id="setVoice"'), 1)
         self.assertIn('id="scenePresets"', html)

@@ -6,6 +6,7 @@
           MELODY_OUT = 0.3, MELODY_IN = 0.8, MELODY_MIN_SILENCE_MS = 1200, GAP_OUT = 0.3, GAP_IN = 0.4,   // すき間BGM（gap_only）は、しゃべり始めで 0.3 秒で消して止める（戻さない）       // しゃべり始めで 0.3 秒で消し、終わって 1.2 秒以上静かなら 0.8 秒で戻す
           FADE_IN = 2.0, FADE_OUT = 1.8;
     const cache = new Map(), narrating = new Set(), log = [];
+    const activeSfx = []; // { id, src, gain, url }
     const clamp = (v) => Math.max(0, Math.min(1, v));
     let vol = clamp(parseFloat(localStorage.getItem("tt_vol") || "0.8")), muted = localStorage.getItem("tt_muted") === "1";
     let userTurnMode = null; // null | "duck" | "mute" — リスナーの番（BGMは止めず小さく／または無音）
@@ -131,16 +132,42 @@
       cache.set(url, buf); return buf;
     }
     async function preload(urls) { try { await Promise.all(urls.map(load)); } catch (_) {} }
+    function _dropSfx(entry) {
+      const i = activeSfx.indexOf(entry);
+      if (i >= 0) activeSfx.splice(i, 1);
+    }
+    function sfxBusy() {
+      return activeSfx.length > 0;
+    }
+    function stopSfx(id) {
+      const list = id ? activeSfx.filter((e) => e.id === id) : activeSfx.slice();
+      list.forEach((e) => {
+        try { e.src.stop(); } catch (_) {}
+        try {
+          if (ctx && e.gain) {
+            const t = ctx.currentTime;
+            e.gain.gain.cancelScheduledValues(t);
+            e.gain.gain.setValueAtTime(0, t);
+          }
+        } catch (_) {}
+        _dropSfx(e);
+      });
+    }
     async function playSfx(url, level = 0.9, id = "", opts) {
-      // 戻り値: { ok, duration } — 呼び出し側が声と重ねないよう待ち時間を決める
-      const c = ensure(); if (!c || muted) return { ok: false, duration: 0 };
+      // 戻り値: { ok, duration, stop } — 呼び出し側が声と重ねないよう待ち時間を決める
+      const c = ensure(); if (!c || muted) return { ok: false, duration: 0, stop: () => {} };
       if (c.state === "suspended") await c.resume();
-      const buf = await load(url); if (!buf) return { ok: false, duration: 0 };
+      const buf = await load(url); if (!buf) return { ok: false, duration: 0, stop: () => {} };
       const src = c.createBufferSource(); src.buffer = buf;
       const g = c.createGain(); g.gain.value = clamp(level);
       const fadeCap = opts && opts.fadeAfterSec;
       src.connect(g); g.connect(sfxBus);
       const t0 = c.currentTime;
+      const entry = { id: id || "sfx", src, gain: g, url };
+      activeSfx.push(entry);
+      try {
+        src.onended = () => _dropSfx(entry);
+      } catch (_) {}
       src.start(t0);
       const duration = buf.duration || 0;
       // 声を始めるために早めに切る場合はフェードアウト（ソースは残すが音量を下げる）
@@ -151,7 +178,14 @@
         try { src.stop(ft + 0.3); } catch (_) {}
       }
       log.push({ type: "sfx", id, t: +t0.toFixed(2), ducked: narrating.size > 0 || !!userTurnMode, duration: +duration.toFixed(2) });
-      return { ok: true, duration };
+      return {
+        ok: true,
+        duration,
+        stop: () => {
+          try { src.stop(); } catch (_) {}
+          _dropSfx(entry);
+        },
+      };
     }
     function fadeOutNode(b, sec) {
       const t = ctx.currentTime;
@@ -210,7 +244,7 @@
     }
     // 商用曲は絶対に自動再生しない
     function playCommercial() { return false; }
-    return { ensure, playSfx, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, beginUserTurn, endUserTurn, narration, setVolume, setMuted, preload, state, load,
+    return { ensure, playSfx, stopSfx, sfxBusy, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, beginUserTurn, endUserTurn, narration, setVolume, setMuted, preload, state, load,
              DUCK_BGM, LISTEN_DUCK_BGM,
              get ctx() { return ctx; }, get out() { return master; },
              get vol() { return vol; }, get muted() { return muted; }, playCommercial };
