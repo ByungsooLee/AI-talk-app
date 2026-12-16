@@ -10,6 +10,7 @@ from typing import Any
 import llm_provider
 import reply_guard
 import topics
+from .harness import Rule, compose
 from .prompts import (
     SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT,
     AIDA_GREETING_JA, JINGLE_URL, JINGLE_WAIT_SEC, CLOSING_SFX_URL,
@@ -117,6 +118,9 @@ class FreeTalkSession:
                  target_min=None, paid=False, llm_free=None, llm_paid=None,
                  tts_free=None, tts_paid=None, cost_mode=None,
                  lottery=None, lottery_chat_sec=None, ai_sfx_mode=None):
+        self.rules: tuple[Rule, ...] = ()
+        self.allowed_providers: frozenset[str] = frozenset()
+        self.rule_status = "off"
         self.topic = topic
         self.lang = lang if lang in LANGS else "ja"
         self.clock = clock
@@ -790,6 +794,22 @@ class FreeTalkSession:
         return self._commit_pack(pack)
 
     # ---- generation ----
+    def _request_chunk(self, user: str, phase: str) -> tuple[dict, dict]:
+        # Resolve again after any provider switch, including retries.
+        provider, client = self._llm_name, self._client
+        allowed = provider in self.allowed_providers and client.name == provider
+        rules = self.rules if allowed else ()
+        system, count = compose(SYSTEM_PROMPT, rules, self.lang, phase)
+        if count and phase == "opening" and any(
+                r.lang == self.lang and r.scope == "導入" for r in rules):
+            payload = json.loads(user)
+            payload.pop("opening_hint", None)
+            payload.pop("reply_pattern", None)
+            user = json.dumps(payload, ensure_ascii=False)
+        info = {} if self.rule_status == "off" else {
+            "harness": self.rule_status if allowed else "excluded", "rule_count": count}
+        return client.generate(system, user, max_tokens=420, json_mode=True), info
+
     def _generate(self, phase: str, wrap_mode: str = "none", commit: bool = True) -> tuple[dict, dict]:
         # 呼び出し枠は生成のたびに消費（prefetch も含む）。commit は turns への反映だけ。
         import usage as usage_mod
@@ -844,7 +864,7 @@ class FreeTalkSession:
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
-            res = self._client.generate(SYSTEM_PROMPT, user, max_tokens=420, json_mode=True)
+            res, style_info = self._request_chunk(user, phase)
             self.calls += 1
             tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
             try:
@@ -858,7 +878,7 @@ class FreeTalkSession:
             if not chunk["text"]:
                 raise llm_provider.LLMUnavailable("bad_response", "empty")
             _ = reply_guard  # imported for safety stack / future hooks
-            ai = {"provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
+            ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
                   "label": "AI: " + label_base, "model": res.get("model"),
                   "latency_ms": res.get("latency_ms"), "paid": self._llm_is_paid,
                   "escalated": self.llm_escalated and self.cost_mode == "auto"}
@@ -877,7 +897,7 @@ class FreeTalkSession:
                 if self.note_llm_failure(e.reason):
                     # 昇格できたので有料でもう一度だけ試す
                     try:
-                        res = self._client.generate(SYSTEM_PROMPT, user, max_tokens=420, json_mode=True)
+                        res, style_info = self._request_chunk(user, phase)
                         tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
                         try:
                             usage_mod.record_llm(True, self._llm_name, tokens)
@@ -887,7 +907,7 @@ class FreeTalkSession:
                         chunk = self._parse_chunk(raw, fallback_phase=phase)
                         chunk["text"] = self._clean_speech(chunk["text"])
                         if chunk["text"]:
-                            ai = {"provider": self._llm_name, "state": "ok", "calls": self.calls,
+                            ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls,
                                   "max_calls": self.max_calls, "label": "AI: " + llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name),
                                   "model": res.get("model"), "latency_ms": res.get("latency_ms"),
                                   "paid": True, "escalated": True}
