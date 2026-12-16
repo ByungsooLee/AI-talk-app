@@ -328,6 +328,13 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   font-weight: 600;
   min-width: 0;
 }
+.field.field-disabled {
+  opacity: 0.55;
+  pointer-events: none;
+}
+.field.field-disabled select {
+  cursor: not-allowed;
+}
 .field.range .range-row {
   display: flex;
   align-items: center;

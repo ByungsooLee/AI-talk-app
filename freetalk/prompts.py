@@ -184,6 +184,7 @@ Guest said: "고등학교 때 '늦은 버스'를 자주 들었어요"
 PHASES = ("opening", "develop", "invite", "react", "drift", "closing")
 
 # Exact JA greeting that matches a pre-rendered Aida clip (manifest text).
+# New radio opening no longer starts with this line — Aida lookup falls back to TTS.
 AIDA_GREETING_JA = "どうも、こんにちは。teatender の時間です。"
 
 FIXED_CLOSING = {
@@ -193,9 +194,9 @@ FIXED_CLOSING = {
 }
 
 FIXED_OPENING_HINT = {
-    "ja": "冒頭は2拍のみ。①挨拶＋AIである明示＋番組（意見交換）。②テーマに結びつく小さな日常場面を質問として出し、かんたんな具体質問を1つ。体験談・事実として語らない。題名を読まない。詩的導入禁止。質問したらinvite=trueで止める。メタ実況禁止。短い返答は二択か一言＋質問。実名・曲名はゲストが先に出したら掘ってよい（ホストから先に出さない・不確かな事実は言わない）。",
-    "en": "Opening: two beats only. (1) greeting + plain AI + exchanging views. (2) one everyday scene as a question (not your experience / not a fact about them) + one easy concrete question. Never read the title. After a question: invite=true and STOP. No meta-narration. Short replies: light choice or one view + one question. Real names/songs: only after the guest leads; dig into their experience; no unsure facts.",
-    "ko": "오프닝은 2박. ①인사+AI 명시+의견 교환. ②주제와 맞닿은 작은 일상 장면을 질문으로 + 쉬운 구체 질문 하나. 체험담·사실처럼 말하지 말 것. 질문 후 invite=true로 멈춤. 손님 답변 메타 설명 금지. 짧은 답은 선택지 또는 한 문장+질문. 실명·곡명은 손님이 먼저 말하면 파고들어도 됨(호스트가 먼저 꺼내지 말 것·불확실한 사실 금지).",
+    "ja": "冒頭はアプリがジングル＋タイトルコール＋街角あいさつ＋名乗り依頼を出す。あなたはゲストの名乗りのあと、身近な具体質問を1つ（例：いまそこはどんな音がしますか）。体験談・事実として語らない。題名を読まない。詩的導入禁止。「本名はいりません」は使わない。質問したらinvite=trueで止める。ゲスト名（guest_name）があれば時々自然に呼ぶ（毎ターンは不可）。実名・曲名はゲストが先に出したら掘ってよい。",
+    "en": "App handles jingle + title call + street greeting + name invite. After the guest names themselves, ask one concrete nearby question (e.g. what sounds do you hear). Never invent experiences. Never say “no real name needed.” After a question: invite=true and STOP. If guest_name is set, use it sometimes (not every turn). Real names/songs: only after the guest leads.",
+    "ko": "앱이 징글+타이틀 콜+거리 인사+이름 소개를 담당. 손님이 이름을 말한 뒤 가까운 구체 질문 하나(예: 지금 거기 소리는?). 체험담·사실처럼 말하지 말 것. 「실명은 필요 없어요」 금지. 질문 후 invite=true. guest_name이 있으면 가끔만 자연스럽게 부르기. 실명·곡명은 손님이 먼저.",
 }
 
 SPEAKER_LABELS = {
@@ -204,8 +205,10 @@ SPEAKER_LABELS = {
     "ko": {"host": "진행자", "guest": "나"},
 }
 
-JINGLE_URL = "/static/sfx/self/jingle_short.wav"
-JINGLE_WAIT_SEC = 2.4
+# 自作 4.8s ジングル（CC0/自作）。短い 2.4s 版は使わない。
+JINGLE_URL = "/static/sfx/self/jingle_dandy_a.wav"
+JINGLE_WAIT_SEC = 4.8
+DEFAULT_INVITE_WAIT_SEC = 10
 # アプリ側で鳴らす締めチャイム（LLM は選ばない）。自作 CC0/licensed catalog のみ。
 CLOSING_SFX_URL = "/static/sfx/self/chime_close.wav"
 LOTTERY_RATTLE_URL = "/static/sfx/self/lottery_rattle.wav"

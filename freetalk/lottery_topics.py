@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import random
+import re
 from typing import Any
 
 # 各言語 ~30。軽く日常・越境・小さな喜び。実名・曲名は出さない。
@@ -106,6 +107,16 @@ TOPICS_KO = [
 
 BY_LANG = {"ja": TOPICS_JA, "en": TOPICS_EN, "ko": TOPICS_KO}
 
+# 禁止フレーズ（自己紹介まわり）
+FORBIDDEN_NAME_PHRASES = (
+    "本名はいりません",
+    "本名はいらなくて",
+    "本名は不要",
+    "No real names needed",
+    "no real name needed",
+    "실명은 필요 없",
+)
+
 
 def list_topics(lang: str = "ja") -> list[dict[str, Any]]:
     lang = lang if lang in BY_LANG else "ja"
@@ -134,37 +145,83 @@ def draw(lang: str = "ja", exclude_ids: set[str] | None = None, rng: random.Rand
     return dict(rng.choice(pool))
 
 
-def intro_lines(lang: str) -> dict[str, str]:
-    """約15秒の番組紹介（実名なし）。"""
+def title_call(lang: str) -> str:
+    """番組タイトルコール。JA は必ずカタカナ（TTS用）。"""
     if lang == "en":
-        return {
-            "text": (
-                "Hi. This is teatender. I'm an AI host. "
-                "This is a little radio show where I chat with someone nearby for about ten minutes. "
-                "No real names needed. How's your day going so far?"
-            ),
-            "phase": "opening",
-            "invite": True,
-        }
+        return "Teatender."
     if lang == "ko":
-        return {
-            "text": (
-                "안녕하세요. 티텐더입니다. 저는 AI 진행자예요. "
-                "근처를 지나던 분과 십 분 정도 이야기하는 작은 라디오예요. "
-                "실명은 필요 없어요. 오늘은 어떤 하루인가요?"
-            ),
-            "phase": "opening",
-            "invite": True,
-        }
-    return {
-        "text": (
-            "どうも、こんにちは。teatender の時間です。"
-            "AIの私が、近くを通った人とだいたい十分くらい雑談するラジオ、ティーテンダーです。"
-            "本名はいらなくて大丈夫です。いま、どんな一日ですか？"
-        ),
-        "phase": "opening",
-        "invite": True,
-    }
+        return "티텐더."
+    return "ティーテンダー。"
+
+
+def intro_lines(lang: str) -> dict[str, Any]:
+    """ラジオ開口：街角あいさつ＋自己紹介の依頼（第一質問は別）。"""
+    if lang == "en":
+        text = (
+            "Hi. I'm an AI host. This is a radio-style chat of about ten minutes. "
+            "You can stop anytime. "
+            "Please introduce yourself however you like — a nickname or your real name is fine. "
+            "I'll call you the way you prefer."
+        )
+    elif lang == "ko":
+        text = (
+            "안녕하세요. 저는 AI 진행자예요. "
+            "십 분 정도의 라디오 잡담이에요. 중간에 그만둬도 괜찮아요. "
+            "가명이든 본명이든, 편하게 자신을 소개해 주세요. 저도 편하게 부를게요."
+        )
+    else:
+        text = (
+            "どうも、こんにちは。AIの私がホストの、だいたい十分くらいのラジオ雑談です。"
+            "途中でやめても大丈夫です。"
+            "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
+        )
+    for bad in FORBIDDEN_NAME_PHRASES:
+        if bad in text:
+            raise ValueError(f"forbidden phrase in intro: {bad}")
+    return {"text": text, "phase": "opening", "invite": True}
+
+
+def first_question(lang: str) -> str:
+    if lang == "en":
+        return "What sounds can you hear around you right now?"
+    if lang == "ko":
+        return "지금 거기서는 어떤 소리가 들리나요?"
+    return "いま、そこはどんな音がしますか？"
+
+
+def name_ack(lang: str, name: str) -> str:
+    name = (name or "").strip()
+    if not name:
+        return first_question(lang)
+    if lang == "en":
+        return f"{name}. Nice to meet you. {first_question(lang)}"
+    if lang == "ko":
+        return f"{name} 님, 반갑습니다. {first_question(lang)}"
+    return f"{name}さん、ですね。{first_question(lang)}"
+
+
+def name_nudge(lang: str) -> str:
+    if lang == "en":
+        return "If there's a name you'd like, tell me — or we can skip."
+    if lang == "ko":
+        return "부르고 싶은 이름이 있으면 알려 주세요. 없어도 괜찮아요."
+    return "呼び方があれば、教えてください。なくても大丈夫です。"
+
+
+def invite_nudge(lang: str) -> str:
+    if lang == "en":
+        return "Take your time. Start with whatever comes to mind."
+    if lang == "ko":
+        return "천천히 괜찮아요. 떠오르는 것부터 말해 주세요."
+    return "ゆっくりで大丈夫です。思い浮かんだことからで。"
+
+
+def warn_lottery_line(lang: str) -> str:
+    if lang == "en":
+        return "In a moment, I'll draw one topic from the Want-to-Talk box."
+    if lang == "ko":
+        return "조금만 있으면, 말하고 싶은 것 상자에서 화제를 하나 뽑아볼게요."
+    return "そろそろ、話したいことボックスから話題をひとつ引いてみますね。"
 
 
 def announce_draw_line(lang: str) -> str:
@@ -181,3 +238,64 @@ def read_topic_line(lang: str, title: str) -> str:
     if lang == "ko":
         return f"오늘의 화제는, {title}. 당신에게 먼저 떠오르는 건 뭐예요?"
     return f"きょうの話題は、「{title}」です。あなたにとって、まず何が浮かびますか？"
+
+
+def extract_guest_name(text: str, lang: str = "ja") -> str | None:
+    """ゲストの名乗りから呼び名を取る。取れなければ None。"""
+    t = (text or "").strip()
+    if not t:
+        return None
+    low = t.lower()
+    skip = (
+        r"なし|いらない|スキップ|だいじょうぶ|大丈夫|no\s*name|skip|pass|"
+        r"없어요|없어|괜찮|괜찮아요|don't|dont"
+    )
+    if re.search(skip, t, re.I) and len(t) < 24:
+        return None
+    # 長文すぎるときは名乗り以外の返答とみなす
+    if len(t) > 40:
+        return None
+
+    if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
+        m = re.search(
+            r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
+            r"([^\s　、。！？!?]{1,16}?)"
+            r"(?:です|だよ|だね|ですよ|といいます|と言います|っていう|って呼んで|と呼んで|でお願いします|で$)",
+            t,
+        )
+        if m:
+            name = m.group(1).strip("「」『』\"'")
+            if name and name not in ("はい", "うん", "ええ"):
+                return name[:24]
+        # 短い一言はそのまま名前候補
+        if len(t) <= 16 and not re.search(r"[？?。]", t):
+            return re.sub(r"[\s　]+", "", t)[:24] or None
+
+    if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
+        m = re.search(
+            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{1,12})\s*(?:입니다|이에요|예요|이야|라고\s*해|로\s*불러)",
+            t,
+        )
+        if m:
+            return m.group(1).strip()[:24]
+        if len(t) <= 12 and not re.search(r"[?？.]", t):
+            return t.strip()[:24]
+
+    # EN / Latin
+    m = re.search(
+        r"(?:i(?:'m| am)|call me|my name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
+        low,
+    )
+    if m:
+        # recover original casing from t
+        raw = re.search(
+            r"(?:I(?:'m| am)|[Cc]all me|[Mm]y name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
+            t,
+        )
+        return (raw.group(1) if raw else m.group(1))[:24]
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{0,20}", t.strip()):
+        return t.strip()[:24]
+    words = t.split()
+    if 1 <= len(words) <= 2 and len(t) <= 24 and not t.endswith("?"):
+        return t.strip()[:24]
+    return None
