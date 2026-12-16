@@ -17,7 +17,8 @@
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "10", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
-    ai_sfx: "soft", tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
+    ai_sfx: "soft", hum: "1", hum_pick: "random",
+    tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
     scene_preset: "daily",
   };
   // 使い方プリセット（料金・LLM・声を一括）。Render では Aivis 非想定。
@@ -106,7 +107,10 @@
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
     utteranceBuf: "", utteranceTimer: 0, lastSentUtterance: "", lastSentAt: 0,
-    sfxQueue: [], aiSfxLog: [], lotteryEnabled: true,
+    sfxQueue: [], aiSfxLog: [], humLog: [], lotteryEnabled: true,
+    humEnabled: true, humClipId: null, humStop: null,
+    humManualPlaying: false, humQueued: false,
+    humPlaylistRunning: false, humPlaylistStop: false,
   };
   const UTTERANCE_DEBOUNCE_MS = 700;
 
@@ -380,6 +384,7 @@
         + " TTS" + (m.tts_ms != null ? m.tts_ms + "ms" : "—")
         + " " + (m.llm_model || m.llm_provider || "?")
         + "/" + (m.tts || "?")
+        + (m.hum ? (" 鼻歌" + (m.hum.clip_id || "") + (m.hum.played === false ? "(skip)" : "")) : "")
         + (m.question_repeated_previous ? " ⚠再質問" : "");
     }).join("\n");
   }
@@ -393,6 +398,7 @@
       started_at: S.startedAt || null,
       turns: S.measureLog,
       ai_sfx: S.aiSfxLog,
+      hum: S.humLog,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
@@ -918,6 +924,7 @@
   })();
 
   function onSpeechStart(how) {
+    stopHum("guest_speech");
     if (!S.running || S.ended || S.paused) return;
     if (!voiceBargeOn() && how === "vad") return;
     if (how !== "button" && how !== "caption" && how !== "typing" && how !== "stt" && !voiceBargeOn()) return;
@@ -1019,7 +1026,9 @@
       await waitFor(Math.max(50, Math.min(250, deadline - Date.now())));
       if (guestMicBusy() || S.state === "listening") {
         deadline = Date.now() + base;
+        stopHum("guest_speech");
       }
+      await maybeFlushHumQueue();
     }
   }
   async function awaitListenerAfterInvite(r) {
@@ -1028,36 +1037,204 @@
     userTurnBgm(true);
     add("sys", "（あなたの意見を待っています）");
     const win = Math.max(6, Math.min(30, +$("setWindow").value || 10));
-    await waitInviteWindow(win);
-    if (S.pending.length || !S.running) return { done: false };
-    S.cutPending = false;
-    userTurnBgm(false);
-    try {
-      const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
-      log("chunk", { chunk_index: cont.chunk_index, phase: cont.phase, silence: true, calls: cont.calls, nudge: !!cont.invite_nudge });
-      await performChunk(cont);
-      if (cont.done) {
-        S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
-        return { done: true };
-      }
-      // 一度やさしく促したあと、もう一度待つ（話題を急に変えない）
-      if (cont.invite_nudge && cont.awaiting_listener) {
-        setState("talking");
-        userTurnBgm(true);
-        await waitInviteWindow(win);
-        if (S.pending.length || !S.running) return { done: false };
-        S.cutPending = false;
-        userTurnBgm(false);
-        const cont2 = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
-        log("chunk", { chunk_index: cont2.chunk_index, phase: cont2.phase, silence: true, after_nudge: true });
-        await performChunk(cont2);
-        if (cont2.done) {
+    let rounds = 0;
+    let cont = r;
+    // 促し・鼻歌のあとも答えが来るまで待つ（話題を急に変えない）。最大3ラウンド。
+    while (rounds < 3 && S.running && !S.ended) {
+      await waitInviteWindow(win);
+      if (S.pending.length || !S.running) return { done: false };
+      stopHum("guest_or_timeout");
+      S.cutPending = false;
+      userTurnBgm(false);
+      try {
+        cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
+        log("chunk", {
+          chunk_index: cont.chunk_index, phase: cont.phase, silence: true,
+          calls: cont.calls, nudge: !!cont.invite_nudge, hum: !!(cont.hum && cont.hum.played),
+        });
+        await performChunk(cont);
+        if (cont.done) {
           S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
           return { done: true };
         }
+        const keep = cont.awaiting_listener && (cont.invite_nudge || cont.keep_waiting || (cont.hum && cont.hum.played));
+        if (!keep) break;
+        rounds += 1;
+        setState("talking");
+        userTurnBgm(true);
+      } catch (e) {
+        add("sys", "エラー：" + (e && e.message ? e.message : e));
+        break;
       }
-    } catch (e) { add("sys", "エラー：" + (e && e.message ? e.message : e)); }
+    }
     return { done: false };
+  }
+  function noteHum(decision, clientCause) {
+    const row = Object.assign({}, decision || {}, { client_skip: clientCause || null, at: Date.now() });
+    S.humLog.push(row);
+    if (S.humLog.length > 100) S.humLog.shift();
+    S.measureLog.push({
+      total_ms: null, llm_ms: null, tts_ms: null,
+      llm_model: "hum", tts: "hum",
+      hum: row,
+      at: Date.now(),
+    });
+    if (S.measureLog.length > 200) S.measureLog.shift();
+    renderMeasure();
+    log("hum", row);
+  }
+  function stopHum(reason) {
+    if (S.humStop) {
+      try { S.humStop(); } catch (_) {}
+      S.humStop = null;
+      log("hum_stop", { reason: reason || "stop" });
+    }
+    try { if (Mixer.stopSfx) Mixer.stopSfx("hum"); } catch (_) {}
+  }
+  function resolveHumClip() {
+    // 番組中は開始時に決めた1本。設定の固定番号があればそれを優先（番組外／手動）。
+    let id = S.humClipId;
+    const pick = ($("setHumPick") && $("setHumPick").value) || cfg("hum_pick") || "random";
+    if (!S.running || !id) {
+      if (pick !== "random" && +pick >= 1 && +pick <= 6) id = +pick;
+      else id = 1 + Math.floor(Math.random() * 6);
+    }
+    id = Math.max(1, Math.min(6, +id || 1));
+    return { id, url: "/static/hum/hum" + id + ".mp3" };
+  }
+  function syncHumButtons() {
+    if ($("humBtn")) {
+      $("humBtn").textContent = (S.humManualPlaying || S.humStop) ? "■ 鼻歌止" : "♪ 鼻歌";
+      $("humBtn").classList.toggle("active", !!(S.humManualPlaying || S.humStop));
+    }
+    if ($("humPlayAllBtn")) {
+      $("humPlayAllBtn").textContent = S.humPlaylistRunning ? "■ 再生を止める" : "全部続けて聞く";
+    }
+  }
+  async function playHum(ev, decision) {
+    const manual = !!(decision && (decision.manual || decision.source === "manual" || decision.source === "playlist" || decision.source === "preview"));
+    if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
+      noteHum(Object.assign({}, decision || {}, { played: false, clip_id: ev && ev.clip_id, manual }), "busy");
+      return false;
+    }
+    if (Mixer.sfxBusy && Mixer.sfxBusy()) {
+      noteHum(Object.assign({}, decision || {}, { played: false, clip_id: ev && ev.clip_id, manual }), "sfx_busy");
+      return false;
+    }
+    // BGMは声の下で小さく
+    if (S.running) userTurnBgm(true);
+    let handle;
+    try {
+      handle = await Mixer.playSfx(ev.url || "/static/hum/hum1.mp3", 0.55, "hum");
+    } catch (_) {
+      noteHum(Object.assign({}, decision || {}, { played: false, manual }), "play_failed");
+      return false;
+    }
+    if (!handle || !handle.ok) {
+      noteHum(Object.assign({}, decision || {}, { played: false, manual }), "play_failed");
+      return false;
+    }
+    S.humStop = handle.stop;
+    if (manual) S.humManualPlaying = true;
+    syncHumButtons();
+    const durMs = Math.max(400, Math.round((handle.duration || 2) * 1000));
+    const until = Date.now() + durMs;
+    let cancelled = false;
+    while (Date.now() < until) {
+      if (!S.running && !manual && !S.humPlaylistRunning) break;
+      if (guestMicBusy() || S.pending.length || S.cutPending) {
+        stopHum("guest_speech");
+        cancelled = true;
+        break;
+      }
+      if (S.humPlaylistStop && decision && decision.source === "playlist") {
+        stopHum("playlist_stop");
+        cancelled = true;
+        break;
+      }
+      await sleep(80);
+    }
+    S.humStop = null;
+    S.humManualPlaying = false;
+    syncHumButtons();
+    noteHum(Object.assign({}, decision || {
+      clip_id: ev.clip_id, url: ev.url, played: !cancelled, manual,
+    }, { played: !cancelled, cancelled, manual }), cancelled ? "cancelled" : null);
+    return !cancelled;
+  }
+  async function playManualHum() {
+    if (S.humManualPlaying || S.humStop) {
+      stopHum("manual_toggle");
+      S.humManualPlaying = false;
+      S.humQueued = false;
+      syncHumButtons();
+      return false;
+    }
+    if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
+      S.humQueued = true;
+      add("sys", "発話が終わってから鼻歌を鳴らします");
+      log("hum_queued", {});
+      return false;
+    }
+    const clip = resolveHumClip();
+    return playHum(
+      { url: clip.url, clip_id: clip.id },
+      { clip_id: clip.id, url: clip.url, source: "manual", manual: true, counts_toward_limit: false },
+    );
+  }
+  async function maybeFlushHumQueue() {
+    if (!S.humQueued) return;
+    if (aiSpeakingGate() || Voice.speaking() || guestMicBusy() || (Mixer.sfxBusy && Mixer.sfxBusy())) return;
+    S.humQueued = false;
+    await playManualHum();
+  }
+  async function playAllHums() {
+    if (S.humPlaylistRunning) {
+      S.humPlaylistStop = true;
+      stopHum("playlist_stop");
+      return;
+    }
+    S.humPlaylistRunning = true;
+    S.humPlaylistStop = false;
+    syncHumButtons();
+    for (let i = 1; i <= 6; i++) {
+      if (S.humPlaylistStop) break;
+      while ((aiSpeakingGate() || Voice.speaking() || guestMicBusy()) && !S.humPlaylistStop) {
+        await sleep(200);
+      }
+      if (S.humPlaylistStop) break;
+      await playHum(
+        { url: "/static/hum/hum" + i + ".mp3", clip_id: i },
+        { clip_id: i, source: "playlist", manual: true, counts_toward_limit: false },
+      );
+      if (S.humPlaylistStop) break;
+      await sleep(450);
+    }
+    S.humPlaylistRunning = false;
+    S.humPlaylistStop = false;
+    syncHumButtons();
+  }
+  function renderHumPreview(st) {
+    const host = $("humPreviewRow");
+    if (!host) return;
+    host.innerHTML = "";
+    const clips = (st && st.freetalk && st.freetalk.hum && st.freetalk.hum.clips)
+      || [1, 2, 3, 4, 5, 6].map((i) => ({ id: i, url: "/static/hum/hum" + i + ".mp3", label: "鼻歌 " + i }));
+    clips.forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "▶ " + (c.id || "");
+      btn.title = (c.label || ("鼻歌 " + c.id)) + " を試聴";
+      btn.onclick = async () => {
+        Voice.unlock();
+        if (S.humStop) { stopHum("preview_switch"); await sleep(50); }
+        await playHum(
+          { url: c.url || ("/static/hum/hum" + c.id + ".mp3"), clip_id: c.id },
+          { clip_id: c.id, source: "preview", manual: true, counts_toward_limit: false },
+        );
+      };
+      host.appendChild(btn);
+    });
   }
   async function playAppSfx(ev) {
     // AI発話中・ゲスト発話中は鳴らさずスキップ（開幕ジングル以外はキューしない）
@@ -1160,6 +1337,12 @@
         await playAppSfx(ev);
         continue;
       }
+      if (ev.kind === "hum") {
+        await playHum(ev, Object.assign({}, r.hum || {}, {
+          clip_id: ev.clip_id, url: ev.url, source: "auto", manual: false,
+        }));
+        continue;
+      }
       if (ev.kind === "lottery_reveal") {
         showLotteryTitle(ev.title);
         add("sys", "話題：「" + (ev.title || "") + "」");
@@ -1198,6 +1381,7 @@
         reply_text: r.text || m.reply_text || "",
         question_repeated_previous: !!(m.question_repeated_previous),
         guest_text: measureCtx.guest_text || "",
+        hum: m.hum || (r.hum && r.hum.played ? r.hum : null),
       };
       S.measureLog.push(entry);
       if (S.measureLog.length > 200) S.measureLog.shift();
@@ -1205,6 +1389,7 @@
       renderMeasure();
       log("measure", entry);
     }
+    await maybeFlushHumQueue();
     return { cut: false };
   }
 
@@ -1296,7 +1481,10 @@
       const lotteryOn = $("setLottery") ? !!$("setLottery").checked : cfg("lottery") !== "0";
       const lotteryChat = +(($("setLotteryChat") && $("setLotteryChat").value) || cfg("lottery_chat") || 60);
       const aiSfx = ($("setAiSfx") && $("setAiSfx").value) || cfg("ai_sfx") || "soft";
+      const humOn = $("setHum") ? !!$("setHum").checked : cfg("hum") !== "0";
+      const humPick = ($("setHumPick") && $("setHumPick").value) || cfg("hum_pick") || "random";
       S.lotteryEnabled = lotteryOn;
+      S.humEnabled = humOn;
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId,
         use_harness: $("useHarness")?.checked ?? true,
@@ -1308,13 +1496,19 @@
         lottery: lotteryOn,
         lottery_chat_sec: [30, 60, 120].includes(lotteryChat) ? lotteryChat : 60,
         ai_sfx_mode: aiSfx,
+        hum: humOn,
+        hum_pick: humPick,
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.wrapPending = false; S.startedAt = Date.now();
       S.measureLog = []; S.latencyGuestEndAt = 0; S.latencyPending = false; S.lastLatencyMs = null;
-      S.aiSfxLog = [];
+      S.aiSfxLog = []; S.humLog = [];
+      S.humClipId = (r.hum && r.hum.clip_id) || null;
+      S.humQueued = false; S.humManualPlaying = false; stopHum("session_start");
+      syncHumButtons();
       S.utteranceBuf = ""; if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
+      S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
@@ -1546,6 +1740,13 @@
       const am = cfg("ai_sfx") || "soft";
       $("setAiSfx").value = ["off", "soft", "normal"].includes(am) ? am : "soft";
     }
+    if ($("setHum")) $("setHum").checked = cfg("hum") !== "0";
+    if ($("setHumPick")) {
+      const hp = cfg("hum_pick") || "random";
+      $("setHumPick").value = ["random", "1", "2", "3", "4", "5", "6"].includes(hp) ? hp : "random";
+    }
+    renderHumPreview(st);
+    syncHumButtons();
     applySpeechDebug();
     S.lang = $("setLang").value || "ja";
     Voice.refreshTtsVoices();
@@ -1629,6 +1830,8 @@
       if ($("setLotteryChat")) setLS("lottery_chat", $("setLotteryChat").value || "60");
       if ($("setLotterySource")) setLS("lottery_source", "builtin");
       if ($("setAiSfx")) setLS("ai_sfx", $("setAiSfx").value || "soft");
+      if ($("setHum")) setLS("hum", $("setHum").checked ? 1 : 0);
+      if ($("setHumPick")) setLS("hum_pick", $("setHumPick").value || "random");
       if ($("setSpeakingStyle")) {
         const lang = $("setLang").value || "ja";
         setLS("gemini_style_" + lang, $("setSpeakingStyle").value || "none");
@@ -1657,7 +1860,7 @@
     window.__ttSaveSettings = save;
     fillSpeakingStyleSelect(st);
     const PRESET_FIELD_IDS = ["setVoice", "ttsPaid", "ttsFree", "llmFree", "llmPaid", "setCostMode", "setupCostMode", "setSpeakingStyle"];
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setupTopic", "setSpeakingStyle"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setHum", "setHumPick", "setupTopic", "setSpeakingStyle"]
       .forEach((id) => {
         const el = $(id);
         if (!el) return;
@@ -1666,6 +1869,10 @@
           save();
         });
       });
+    if ($("humPlayAllBtn") && !$("humPlayAllBtn").dataset.bound) {
+      $("humPlayAllBtn").dataset.bound = "1";
+      $("humPlayAllBtn").onclick = () => { Voice.unlock(); playAllHums(); };
+    }
     if ($("setSpeakingStyle") && !$("setSpeakingStyle").dataset.styleBound) {
       $("setSpeakingStyle").dataset.styleBound = "1";
       $("setSpeakingStyle").addEventListener("change", () => {
@@ -2283,6 +2490,9 @@
   $("startBtn").onclick = () => { Voice.unlock(); start(); };
   $("newBtn").onclick = reset;
   $("talkBtn").onclick = () => { if (S.state === "listening") Mic.pushEnd(); else { if (Voice.speaking()) onSpeechStart("button"); Mic.pushStart(); } };
+  if ($("humBtn")) {
+    $("humBtn").onclick = () => { Voice.unlock(); playManualHum(); };
+  }
   $("now").addEventListener("click", () => onSpeechStart("caption"));
   $("sendBtn").onclick = () => { const t = $("text").value.trim(); if (!t) return; $("text").value = ""; onUserText(t, "text"); };
   $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("sendBtn").click(); } });

@@ -18,6 +18,7 @@ from .prompts import (
     DEFAULT_INVITE_WAIT_SEC,
 )
 from . import ai_sfx as ai_sfx_mod
+from . import hum as hum_mod
 from . import lottery_topics
 
 LANGS = ("ja", "en", "ko")
@@ -118,7 +119,8 @@ class FreeTalkSession:
                  http=None, model=None, max_calls=None, clock=time.monotonic,
                  target_min=None, paid=False, llm_free=None, llm_paid=None,
                  tts_free=None, tts_paid=None, cost_mode=None,
-                 lottery=None, lottery_chat_sec=None, ai_sfx_mode=None):
+                 lottery=None, lottery_chat_sec=None, ai_sfx_mode=None,
+                 hum=None, hum_pick=None, hum_rng=None):
         self.rules: tuple[Rule, ...] = ()
         self.allowed_providers: frozenset[str] = frozenset()
         self.rule_status = "off"
@@ -167,6 +169,12 @@ class FreeTalkSession:
         # AI 効果音ゲート
         self.ai_sfx = ai_sfx_mod.AiSfxGate(mode=ai_sfx_mode or "soft", clock=clock)
         self._last_ai_sfx_decision: dict | None = None
+        # シグネチャー鼻歌（番組内は同じ1本）
+        hum_on = True if hum is None else bool(hum)
+        self.hum = hum_mod.HumGate(
+            enabled=hum_on, pick=hum_pick or "random", clock=clock, rng=hum_rng,
+        )
+        self._last_hum_decision: dict | None = None
         # 無料／有料プリセット（会話を保ったまま切替可）
         self.llm_free = self._norm_llm(llm_free or llm or "gemini", free=True)
         self.llm_paid = self._norm_llm(llm_paid or "gemini_paid", free=False)
@@ -761,6 +769,12 @@ class FreeTalkSession:
             "guest_name": self.guest_name,
             "opening_stage": self.opening_stage,
             "lottery": {"stage": "warmup", "chat_sec": self.lottery_chat_sec, "enabled": True},
+            "hum": {
+                "enabled": self.hum.enabled,
+                "pick": self.hum.pick,
+                "clip_id": self.hum.clip_id,
+                "url": hum_mod.clip_url(self.hum.clip_id),
+            },
             "host_questions_asked": list(self.host_questions),
             "ai_sfx": None,
             **self._timing_fields(),
@@ -802,6 +816,61 @@ class FreeTalkSession:
         pack["invite_nudge"] = True
         pack["guest_name"] = self.guest_name
         return pack
+
+    def _try_hum_pack(self) -> dict | None:
+        """促しのあとも沈黙 → 鼻歌1本。話題は変えず待ち続ける。"""
+        decision = self.hum.decide(
+            show_elapsed_sec=self.elapsed_sec(),
+            opening_stage=self.opening_stage,
+            phase=self.phase,
+            guest_text=self._last_listener(),
+            host_text="",
+            sfx_busy=False,
+        )
+        self._last_hum_decision = decision
+        if not decision.get("played"):
+            return None
+        ai = dict(self.last_ai or {}, state="hum", provider=self._llm_name)
+        events = [{
+            "kind": "hum",
+            "url": decision["url"],
+            "clip_id": decision["clip_id"],
+            "role": "host_hum",
+            "sfx_id": f"hum{decision['clip_id']}",
+        }]
+        pack = {
+            "kind": "chunk",
+            "text": "",
+            "events": events,
+            "phase": "invite",
+            "invite": True,
+            "awaiting_listener": True,
+            "wait_sec": DEFAULT_INVITE_WAIT_SEC,
+            "lang": self.lang,
+            "stt_lang": STT_LANG[self.lang],
+            "chunk_index": self.chunk_index + 1,
+            "calls": self.calls,
+            "max_calls": self.max_calls,
+            "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
+            "ai": ai,
+            "done": False,
+            "summary": self.summary or "hum",
+            "mode": "freetalk",
+            "guest_name": self.guest_name,
+            "opening_stage": self.opening_stage,
+            "invite_nudge": False,
+            "hum": decision,
+            "keep_waiting": True,
+            "host_questions_asked": list(self.host_questions),
+            "ai_sfx": None,
+            "measurement": {
+                "label": "計測",
+                "hum": decision,
+                "reply_text": "",
+            },
+            **self._timing_fields(),
+        }
+        return self._commit_pack(pack)
 
     # ---- public ----
     def start(self) -> dict:
@@ -887,7 +956,10 @@ class FreeTalkSession:
             if wm_early == "none" and not self.wrap_requested:
                 if self.invite_nudge_count == 0:
                     return self._invite_nudge_pack()
-                # 一度促したあとの沈黙 → 同じ流れでゆるく続ける（話題くじは下の判定）
+                # 促しのあとも沈黙 → まず鼻歌（話題は変えない）。だめならゆるく続ける
+                hum_pack = self._try_hum_pack()
+                if hum_pack:
+                    return hum_pack
                 force_phase = force_phase or "develop"
             else:
                 force_phase = force_phase or "develop"
@@ -1433,6 +1505,14 @@ class FreeTalkSession:
             "host_questions_asked": list(self.host_questions),
             "ai_sfx": decision,
             "ai_sfx_log": list(self.ai_sfx.log[-20:]),
+            "hum": {
+                "enabled": self.hum.enabled,
+                "pick": self.hum.pick,
+                "clip_id": self.hum.clip_id,
+                "url": hum_mod.clip_url(self.hum.clip_id),
+                "count": self.hum.played_count,
+            },
+            "hum_log": list(self.hum.log[-20:]),
             "lottery": {
                 "enabled": self.lottery_enabled,
                 "stage": self.lottery_stage,
@@ -1446,6 +1526,7 @@ class FreeTalkSession:
                 "question_repeated_previous": repeated,
                 "reply_text": text,
                 "ai_sfx": decision,
+                "hum": self._last_hum_decision,
             },
             **self._timing_fields(),
         }
@@ -1460,8 +1541,11 @@ class FreeTalkSession:
         self.phase = pack.get("phase") or self.phase
         self.summary = pack.get("summary") or self.summary
         host_text = pack.get("text") or ""
-        self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
-        self._remember_host_questions(host_text)
+        # 鼻歌だけのパックは空テキスト — ターン履歴には載せない
+        hum_only = bool((pack.get("hum") or {}).get("played")) and not host_text
+        if not hum_only:
+            self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
+            self._remember_host_questions(host_text)
         pack["host_questions_asked"] = list(self.host_questions)
         if pack.get("phase") == "closing":
             self.done = True

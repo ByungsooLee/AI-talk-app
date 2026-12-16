@@ -27,6 +27,7 @@ import usage
 import voice
 from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
 from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min, SPEAKER_LABELS
+from freetalk import hum as hum_mod
 from freetalk.prompts import TRY_SAMPLE_GUEST
 from freetalk.session import LANG_LABELS, STT_LANG
 from urllib.parse import parse_qs
@@ -175,6 +176,14 @@ class AppState:
                     {"value": "normal", "label": "普通"},
                 ],
                 "default_ai_sfx_mode": "soft",
+                "hum": {
+                    "default_on": True,
+                    "default_pick": "random",
+                    "clips": hum_mod.list_clips(),
+                    "max_per_show": hum_mod.MAX_PER_SHOW,
+                    "cooldown_sec": hum_mod.COOLDOWN_SEC,
+                    "first_sec": hum_mod.FIRST_SEC,
+                },
                 "lottery": {
                     "default_on": True,
                     "chat_options": [
@@ -246,6 +255,14 @@ class AppState:
             lottery_on = truthy(lottery_raw)
         lottery_chat = body.get("lottery_chat_sec", body.get("lottery_chat"))
         ai_sfx_mode = str(body.get("ai_sfx_mode") or body.get("ai_sfx") or "soft")
+        hum_raw = body.get("hum")
+        if hum_raw is None:
+            hum_raw = body.get("hum_enabled")
+        if hum_raw is None:
+            hum_on = True
+        else:
+            hum_on = truthy(hum_raw)
+        hum_pick = str(body.get("hum_pick") or body.get("hum_clip") or "random")
         # おみくじONのときは開始時の話題選択は使わず、抽選まで雑談
         if lottery_on:
             topic = {
@@ -259,6 +276,7 @@ class AppState:
             target_min=target_min, cost_mode=cost_mode, llm_free=llm_free, llm_paid=llm_paid,
             tts_free=tts_free, tts_paid=tts_paid,
             lottery=lottery_on, lottery_chat_sec=lottery_chat, ai_sfx_mode=ai_sfx_mode,
+            hum=hum_on, hum_pick=hum_pick,
         )
         if body.get("use_harness", True) is not False:
             sess.rules, sess.rule_status = self.harness.snapshot()

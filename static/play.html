@@ -147,6 +147,24 @@
           </select>
         </label>
         <p class="hint">声の裏では鳴らしません</p>
+        <label class="chk"><input type="checkbox" id="setHum" checked> 鼻歌</label>
+        <p class="hint">質問のあと答えが来ないときに、ホストが短い鼻歌を1本だけ口ずさみます（番組中は同じメロディ）</p>
+        <label class="field">鼻歌の選び方
+          <select id="setHumPick">
+            <option value="random" selected>番組ごとにランダム</option>
+            <option value="1">固定 1</option>
+            <option value="2">固定 2</option>
+            <option value="3">固定 3</option>
+            <option value="4">固定 4</option>
+            <option value="5">固定 5</option>
+            <option value="6">固定 6</option>
+          </select>
+        </label>
+        <div id="humPreviewRow" class="hum-preview-row" aria-label="鼻歌プレビュー"></div>
+        <div class="notion-row">
+          <button type="button" id="humPlayAllBtn">全部続けて聞く</button>
+        </div>
+        <p class="hint">番組外でも聴けます。もう一度押すと止めます</p>
         <label class="chk"><input type="checkbox" id="setLottery" checked> 冒頭くじを使う</label>
         <label class="field">雑談の長さ
           <select id="setLotteryChat">
@@ -282,6 +300,7 @@
     </div>
     <div class="bar-tools">
       <button type="button" id="backBtn" title="黙ってホストに続ける">↩ 続ける</button>
+      <button type="button" id="humBtn" title="鼻歌を鳴らす／止める">♪ 鼻歌</button>
       <button type="button" id="wrapBtn" title="次の自然なところで短く締める">締める</button>
       <button type="button" id="lotteryRedrawBtn" title="話したいことボックスからもう一回引く">もう一回引く</button>
       <button type="button" id="pauseBtn">⏸ 一時停止</button>
