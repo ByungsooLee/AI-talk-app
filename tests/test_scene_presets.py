@@ -34,8 +34,9 @@ class ScenePresetDefsInJs(unittest.TestCase):
         self.assertIn("ScenePresets", js)
         # Aivis クレジットを出さない
         self.assertIn("Aivis クレジット行を出さない", js)
-        # 端末の声ピッカーは無料が browser のときだけ
-        self.assertIn('anyBrowser: freeV === "browser"', js)
+        # 端末の声ピッカーは料金モード／端末プリセットを見て決める
+        self.assertIn("anyBrowser:", js)
+        self.assertIn("syncCostModeFields", js)
 
     def test_html_ui(self):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
@@ -180,6 +181,22 @@ class ScenePresetPlaywright(unittest.TestCase):
                 note = page.evaluate("() => document.getElementById('presetFallbackNote').textContent")
                 if paid != "gemini_tts":
                     self.assertTrue("Gemini TTS" in note or "Chirp" in note or paid == "chirp3_hd")
+                # ガチでは無料欄が隠れ、有料欄が使える
+                page.evaluate("() => { document.getElementById('fineTune').open = true; }")
+                self.assertTrue(page.evaluate(
+                    "() => document.getElementById('llmFreeField').classList.contains('hidden')"
+                ))
+                self.assertTrue(page.evaluate(
+                    "() => document.getElementById('ttsFreeField').classList.contains('hidden')"
+                ))
+                self.assertFalse(page.evaluate(
+                    "() => document.getElementById('llmPaidField').classList.contains('hidden')"
+                ))
+                self.assertFalse(page.evaluate(
+                    "() => document.getElementById('ttsPaid').disabled"
+                ))
+                hint = page.evaluate("() => document.getElementById('costModeFieldHint').textContent")
+                self.assertIn("ガチ", hint)
             finally:
                 browser.close()
 

@@ -60,17 +60,17 @@
               </select>
             </label>
             <p class="hint">月の有料予算の目安は1,500円</p>
-            <label class="field">会話モデル（無料） <span class="mini-badge free">無料</span>
+            <label class="field cost-free-field" id="llmFreeField">会話モデル（無料） <span class="mini-badge free">無料</span>
               <select id="llmFree"></select>
             </label>
-            <label class="field">会話モデル（有料／ガチ） <span class="mini-badge paid">有料</span>
+            <label class="field cost-paid-field" id="llmPaidField">会話モデル（有料／ガチ） <span class="mini-badge paid">有料</span>
               <select id="llmPaid"></select>
             </label>
             <p id="llmNote" class="note"></p>
-            <p class="hint">キーが無い項目は選べません</p>
+            <p class="hint" id="costModeFieldHint">キーが無い項目は選べません</p>
 
             <div id="secVoice">
-              <label class="field">声（無料時） <span class="mini-badge free">無料</span>
+              <label class="field cost-free-field" id="ttsFreeField">声（無料時） <span class="mini-badge free">無料</span>
                 <select id="setVoice"></select>
               </label>
               <div id="browserVoiceOpts" class="browser-voice hidden">
@@ -88,12 +88,13 @@
                   <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
                 </label>
               </div>
-              <label class="field">声（有料／ガチ時） <span class="mini-badge paid">有料</span>
+              <label class="field cost-paid-field" id="ttsPaidField">声（有料／ガチ時） <span class="mini-badge paid">有料</span>
                 <select id="ttsPaid"></select>
               </label>
               <!-- 互換: 旧 ttsFree は setVoice に統合 -->
               <select id="ttsFree" class="sr-only" tabindex="-1" aria-hidden="true"></select>
               <p class="hint" id="setVoiceHint">自動モードは無料／有料で切り替わります</p>
+              <p class="hint hidden" id="costModeVoiceHint" aria-live="polite"></p>
               <p class="note hidden" id="voiceCredit" hidden aria-hidden="true"></p>
 
               <div id="geminiVoiceOpts" class="voice-pick hidden">
@@ -198,8 +199,9 @@
           <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
         </label>
         <label class="field">意見を待つ秒数
-          <input type="number" id="setWindow" min="2" max="20" step="1">
+          <input type="number" id="setWindow" min="6" max="30" step="1" value="10">
         </label>
+        <p class="hint">質問のあと、この秒数沈黙が続いたら一度やさしく促します（発話中はタイマーリセット）</p>
         <details class="quota-box" id="quotaSettings">
           <summary>AI残枠・目安（アプリ内集計）</summary>
           <pre id="quotaSettingsBody" class="quota-body" aria-live="polite">—</pre>

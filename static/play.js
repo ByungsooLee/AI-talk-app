@@ -15,7 +15,7 @@
   })();
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
-    talkbgm: "duck", sens: "5", window: "8", speechdbg: "0", rate: "92", pitch: "100",
+    talkbgm: "duck", sens: "5", window: "10", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
     scene_preset: "daily",
@@ -149,6 +149,96 @@
     syncClock();
     if (r.usage) renderQuota(r.usage);
   }
+  function currentCostMode() {
+    const v = ($("setCostMode") && $("setCostMode").value)
+      || ($("setupCostMode") && $("setupCostMode").value)
+      || S.costMode || cfg("cost_mode") || "auto";
+    return ["free", "auto", "gachi"].includes(v) ? v : "auto";
+  }
+  function setFieldEnabled(el, on) {
+    if (!el) return;
+    el.disabled = !on;
+    el.setAttribute("aria-disabled", on ? "false" : "true");
+    const wrap = el.closest(".field") || el.closest("label");
+    if (wrap) wrap.classList.toggle("field-disabled", !on);
+  }
+  function setFieldVisible(el, on) {
+    if (!el) return;
+    const wrap = el.closest(".field") || el.closest("label") || el;
+    wrap.classList.toggle("hidden", !on);
+    if (!on) {
+      el.disabled = true;
+      el.setAttribute("aria-disabled", "true");
+      wrap.classList.add("field-disabled");
+    }
+  }
+  /** 料金モード／端末プリセットに合わせて無料・有料欄の表示と選択可否を揃える。 */
+  function syncCostModeFields() {
+    const mode = currentCostMode();
+    const preset = (window.__ttScenePresets && window.__ttScenePresets.getCurrent)
+      ? window.__ttScenePresets.getCurrent() : (cfg("scene_preset") || "daily");
+    const deviceOnly = preset === "device";
+    const showFree = mode === "free" || mode === "auto" || deviceOnly;
+    const showPaid = (mode === "gachi" || mode === "auto") && !deviceOnly;
+    const enableFreeLlm = mode === "free" || mode === "auto" || deviceOnly;
+    const enableFreeVoice = mode === "free" || mode === "auto" || deviceOnly;
+    const enablePaid = showPaid;
+
+    setFieldVisible($("llmFree"), showFree);
+    setFieldVisible($("llmPaid"), showPaid);
+    setFieldVisible($("setVoice"), showFree);
+    setFieldVisible($("ttsPaid"), showPaid);
+
+    setFieldEnabled($("llmFree"), enableFreeLlm);
+    setFieldEnabled($("llmPaid"), enablePaid);
+    setFieldEnabled($("setVoice"), enableFreeVoice);
+    setFieldEnabled($("ttsPaid"), enablePaid);
+
+    // 端末だけ：声はブラウザのみに固定（LLM無料は使える）
+    if (deviceOnly && $("setVoice")) {
+      if ([...$("setVoice").options].some((o) => o.value === "browser")) {
+        $("setVoice").value = "browser";
+        if ($("ttsFree")) $("ttsFree").value = "browser";
+        setLS("tts_free", "browser");
+        setLS("voice", "browser");
+      }
+      [...($("setVoice").options || [])].forEach((o) => {
+        o.disabled = o.value !== "browser";
+      });
+    } else if ($("setVoice") && mode === "gachi") {
+      // ガチでは無料の声欄自体を隠すので追加操作なし
+    } else if ($("setVoice")) {
+      [...($("setVoice").options || [])].forEach((o) => {
+        if (o.disabled && o.textContent && o.textContent.indexOf("無効") >= 0) return;
+        if (deviceOnly) return;
+        // fillProviderSelect が付けた available=false 以外は再有効化
+        if (o.textContent && o.textContent.indexOf("無効") >= 0) o.disabled = true;
+        else if (o.value) o.disabled = false;
+      });
+    }
+
+    let hint = "";
+    if (deviceOnly) {
+      hint = "端末だけ：端末の読み上げのみ（有料の声・有料モデルは使いません）";
+    } else if (mode === "free") {
+      hint = "無料のみ：有料の会話モデルと有料の声は選べません";
+    } else if (mode === "gachi") {
+      hint = "ガチ：無料の会話モデルと無料の声は選べません";
+    } else {
+      hint = "自動：無料と有料の両方を選べます（足りなければ有料へ）";
+    }
+    if ($("costModeFieldHint")) $("costModeFieldHint").textContent = hint;
+    if ($("costModeVoiceHint")) {
+      $("costModeVoiceHint").textContent = hint;
+      $("costModeVoiceHint").classList.toggle("hidden", mode === "auto" && !deviceOnly);
+    }
+    if ($("setVoiceHint")) {
+      if (deviceOnly) $("setVoiceHint").textContent = "端末の読み上げのみ";
+      else if (mode === "gachi") $("setVoiceHint").textContent = "ガチでは有料の声を使います";
+      else if (mode === "free") $("setVoiceHint").textContent = "無料のみでは無料の声を使います";
+      else $("setVoiceHint").textContent = "自動モードは無料／有料で切り替わります";
+    }
+  }
   function syncPaidUi() {
     const badge = $("paidBadge");
     if (badge) {
@@ -164,10 +254,12 @@
       note.classList.toggle("hidden", !S.paidNotice);
     }
     const active = S.tts || (S.paid ? (cfg("tts_paid") || DEF_TTS_PAID) : (cfg("tts_free") || cfg("voice") || DEF_TTS_FREE));
-    if ($("setVoice") && [...$("setVoice").options].some((o) => o.value === active)) {
+    if ($("setVoice") && !$("setVoice").disabled
+        && [...$("setVoice").options].some((o) => o.value === active && !o.disabled)) {
       $("setVoice").value = active;
     }
     if ($("ttsFree") && $("setVoice")) $("ttsFree").value = $("setVoice").value;
+    syncCostModeFields();
     syncVoiceEngineOpts();
     syncBrowserVoiceOpts();
     voiceBadge();
@@ -919,6 +1011,54 @@
   function guestMicBusy() {
     return S.state === "listening" || !!Mic.interim || !!S.utteranceBuf;
   }
+  /** 質問後の意見待ち。発話中・途中認識でタイマーをリセット。 */
+  async function waitInviteWindow(sec) {
+    const base = Math.max(6, Math.min(30, +sec || 10)) * 1000;
+    let deadline = Date.now() + base;
+    while (Date.now() < deadline && !S.pending.length && S.running && !S.ended) {
+      await waitFor(Math.max(50, Math.min(250, deadline - Date.now())));
+      if (guestMicBusy() || S.state === "listening") {
+        deadline = Date.now() + base;
+      }
+    }
+  }
+  async function awaitListenerAfterInvite(r) {
+    if (!r || !r.awaiting_listener) return { done: !!r && r.done };
+    setState("talking");
+    userTurnBgm(true);
+    add("sys", "（あなたの意見を待っています）");
+    const win = Math.max(6, Math.min(30, +$("setWindow").value || 10));
+    await waitInviteWindow(win);
+    if (S.pending.length || !S.running) return { done: false };
+    S.cutPending = false;
+    userTurnBgm(false);
+    try {
+      const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
+      log("chunk", { chunk_index: cont.chunk_index, phase: cont.phase, silence: true, calls: cont.calls, nudge: !!cont.invite_nudge });
+      await performChunk(cont);
+      if (cont.done) {
+        S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+        return { done: true };
+      }
+      // 一度やさしく促したあと、もう一度待つ（話題を急に変えない）
+      if (cont.invite_nudge && cont.awaiting_listener) {
+        setState("talking");
+        userTurnBgm(true);
+        await waitInviteWindow(win);
+        if (S.pending.length || !S.running) return { done: false };
+        S.cutPending = false;
+        userTurnBgm(false);
+        const cont2 = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
+        log("chunk", { chunk_index: cont2.chunk_index, phase: cont2.phase, silence: true, after_nudge: true });
+        await performChunk(cont2);
+        if (cont2.done) {
+          S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+          return { done: true };
+        }
+      }
+    } catch (e) { add("sys", "エラー：" + (e && e.message ? e.message : e)); }
+    return { done: false };
+  }
   async function playAppSfx(ev) {
     // AI発話中・ゲスト発話中は鳴らさずスキップ（開幕ジングル以外はキューしない）
     if (aiSpeakingGate() || Voice.speaking() || guestMicBusy()) {
@@ -988,14 +1128,16 @@
         try {
           if (ev.bgm_url) await Mixer.startBgm(ev.bgm_url, 0.65, "intro_bgm");
         } catch (_) {}
-        const waitMs = Math.max(1800, Math.round((+ev.wait_sec || 2.4) * 1000));
+        const waitSec = +ev.wait_sec || 4.8;
+        const waitMs = Math.max(1800, Math.round(waitSec * 1000));
         let played = 0;
         try {
-          const sfx = await Mixer.playSfx(ev.url || "/static/sfx/self/jingle_short.wav", 0.9, "jingle_intro",
-            { fadeAfterSec: Math.min(2.6, (+ev.wait_sec || 2.4) + 0.2) });
+          const sfx = await Mixer.playSfx(ev.url || "/static/sfx/self/jingle_dandy_a.wav", 0.9, "jingle_intro",
+            { fadeAfterSec: Math.min(5.2, waitSec + 0.2) });
           played = (sfx && sfx.duration) ? sfx.duration * 1000 : 0;
         } catch (_) {}
-        await sleep(Math.max(waitMs, Math.min(2800, played || waitMs)));
+        // 自作 4.8s ジングルを切らない（旧 2.8s キャップを撤廃）
+        await sleep(Math.max(waitMs, Math.min(5200, played || waitMs)));
         log("jingle", { wait_ms: waitMs, played_ms: Math.round(played) });
         continue;
       }
@@ -1102,22 +1244,8 @@
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
         if (r.awaiting_listener) {
-          setState("talking"); userTurnBgm(true);
-          const until = Date.now() + (Math.max(2, +$("setWindow").value || 8) * 1000);
-          while (Date.now() < until && !S.pending.length && S.running) {
-            await waitFor(Math.max(50, until - Date.now()));
-            if (S.state === "listening") await waitFor(2000);
-          }
-          if (!S.pending.length) {
-            S.cutPending = false;
-            userTurnBgm(false);
-            try {
-              const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
-              log("chunk", { chunk_index: cont.chunk_index, phase: cont.phase, silence: true, calls: cont.calls });
-              await performChunk(cont);
-              if (cont.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
-            } catch (e) { add("sys", "エラー：" + e.message); }
-          }
+          const w = await awaitListenerAfterInvite(r);
+          if (w.done) break;
         }
         continue;
       }
@@ -1139,22 +1267,8 @@
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
       if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
       if (r.awaiting_listener) {
-        setState("talking"); userTurnBgm(true);
-        add("sys", "（あなたの意見を待っています）");
-        const until = Date.now() + (Math.max(2, +$("setWindow").value || 8) * 1000);
-        while (Date.now() < until && !S.pending.length && S.running) {
-          await waitFor(Math.max(50, until - Date.now()));
-          if (S.state === "listening") await waitFor(2000);
-        }
-        if (!S.pending.length) {
-          S.cutPending = false;
-          userTurnBgm(false);
-          try {
-            const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
-            await performChunk(cont);
-            if (cont.done) { S.ended = true; setState("ended"); Mixer.stopBgm(2); break; }
-          } catch (_) {}
-        }
+        const w = await awaitListenerAfterInvite(r);
+        if (w.done) break;
       } else await sleep(200);
     }
   }
@@ -1357,6 +1471,7 @@
       if ($("presetFallbackNote")) {
         $("presetFallbackNote").textContent = notes.filter((x, i, a) => a.indexOf(x) === i).join(" ");
       }
+      syncCostModeFields();
       syncVoiceEngineOpts();
       voiceBadge();
       updateSpeakingStyleHint(st);
@@ -1527,6 +1642,7 @@
       $("setupLang").value = S.lang;
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
       Voice.refreshTtsVoices();
+      syncCostModeFields();
       syncVoiceEngineOpts(); voiceBadge(); applySpeechDebug();
       VoicePick.render(S.status || st);
       const oFree = llmOpts.find((x) => x.value === ($("llmFree") && $("llmFree").value));
@@ -1580,6 +1696,8 @@
         $("setCostMode").value = $("setupCostMode").value;
         setLS("cost_mode", $("setupCostMode").value);
         ScenePresets.markCustomFromFieldChange();
+        syncCostModeFields();
+        syncVoiceEngineOpts();
       });
     }
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
@@ -1596,14 +1714,20 @@
     renderMeasure();
   }
   function activeVoiceEngines() {
+    const mode = currentCostMode();
+    const preset = (window.__ttScenePresets && window.__ttScenePresets.getCurrent)
+      ? window.__ttScenePresets.getCurrent() : (cfg("scene_preset") || "daily");
+    const deviceOnly = preset === "device";
     const freeV = ($("setVoice") && $("setVoice").value) || cfg("tts_free") || "browser";
     const paidV = ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || "chirp3_hd";
-    // 端末の声ピッカーは「声（無料時）」が端末の声のときだけ
+    const useFree = !deviceOnly && (mode === "free" || mode === "auto");
+    const usePaid = !deviceOnly && (mode === "gachi" || mode === "auto");
+    // 端末の声ピッカーは「声（無料時）」が端末の声のときだけ（ガチでは無料欄を見ない）
     return {
       freeV, paidV,
-      anyGemini: freeV === "gemini_tts" || paidV === "gemini_tts",
-      anyChirp: freeV === "chirp3_hd" || paidV === "chirp3_hd",
-      anyBrowser: freeV === "browser",
+      anyGemini: (useFree && freeV === "gemini_tts") || (usePaid && paidV === "gemini_tts"),
+      anyChirp: (useFree && freeV === "chirp3_hd") || (usePaid && paidV === "chirp3_hd"),
+      anyBrowser: deviceOnly || (useFree && freeV === "browser") || (usePaid && paidV === "browser"),
     };
   }
   function syncVoiceEngineOpts() {
