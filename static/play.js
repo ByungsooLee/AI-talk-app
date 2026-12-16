@@ -391,6 +391,10 @@
   function setAI(ai) {
     if (!ai) return;
     $("aiBadge").textContent = (ai.label || "AI") + "　" + (ai.calls != null ? ai.calls + "/" + (ai.max_calls || "?") : "");
+    if (ai.harness) {
+      const hint = {excluded: "対象外", unavailable: "同期失敗", loading: "取得中", cached: "前回分"};
+      $("aiBadge").textContent += " ｜原則 " + (hint[ai.harness] || "") + (ai.rule_count || 0) + "件";
+    }
   }
   function fillSelect(sel, items, cur) {
     sel.innerHTML = "";
@@ -1181,6 +1185,7 @@
       S.lotteryEnabled = lotteryOn;
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId,
+        use_harness: $("useHarness")?.checked ?? true,
         llm: startPaid ? llmPaid : llmFree,
         llm_free: llmFree, llm_paid: llmPaid,
         tts_free: ttsFree, tts_paid: ttsPaid,

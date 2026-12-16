@@ -20,6 +20,7 @@ from narrator import LocalFileBackend, NarratorSession
 from narrator.sfx_catalog import CatalogBackend, CatalogError, SfxCatalog
 from narrator.script import load_script
 from notion_import import Syncer
+from freetalk.harness import Cache
 import llm_provider
 import topics
 import usage
@@ -112,6 +113,7 @@ class AppState:
         self.llm = llm if llm in llm_provider.PROVIDERS else llm_provider.resolve_default_llm()
         self.gemini_model = gemini_model
         self.llm_http = None            # テスト用：Gemini の HTTP を差し替える
+        self.harness = Cache()
         self._syncer = None
         try:        # アプリ内で鳴らす音のカタログ（static/sfx/catalog.json）。不正なら音なしで続ける（起動は止めない）
             self.sfx_catalog = SfxCatalog.load()
@@ -258,6 +260,9 @@ class AppState:
             tts_free=tts_free, tts_paid=tts_paid,
             lottery=lottery_on, lottery_chat_sec=lottery_chat, ai_sfx_mode=ai_sfx_mode,
         )
+        if body.get("use_harness", True) is not False:
+            sess.rules, sess.rule_status = self.harness.snapshot()
+            sess.allowed_providers = self.harness.providers
         sid = uuid.uuid4().hex
         sess.session_id = sid
         with self.lock:
@@ -759,7 +764,7 @@ class AppState:
 PASS_PAGE = """<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>teatender</title><body style="font-family:sans-serif;max-width:420px;margin:15vh auto;padding:0 16px">
 <h2>teatender（テスト用）</h2><p>合言葉を入れてください。</p>
-<form method="get"><input name="pass" autofocus style="font-size:18px;padding:6px;width:70%%"> <button style="font-size:18px">入る</button></form>
+<form method="post" action="/login"><input type="password" name="pass" autofocus style="font-size:18px;padding:6px;width:70%%"> <button style="font-size:18px">入る</button></form>
 <p style="color:#a33">%s</p></body></html>"""
 
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -800,6 +805,9 @@ def make_handler(state, passcode=None):
     passcode = passcode if passcode is not None else (os.environ.get("TEATENDER_PASSCODE") or "")
     token = passcode_token(passcode) if passcode else ""
 
+    state.harness.configure(bool(passcode.strip()))
+    private = bool(state.harness.providers)
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "teatender/1.0"
 
@@ -812,10 +820,18 @@ def make_handler(state, passcode=None):
                 if k == "tt_pass" and v == token:
                     return True
             q = parse_qs(self.path.split("?", 1)[1]) if "?" in self.path else {}
+            if self.command == "POST" and self.path == "/login":
+                try:
+                    size = int(self.headers.get("Content-Length", "0"))
+                except ValueError:
+                    size = 0
+                q = parse_qs(self.rfile.read(size).decode("utf-8", "replace")) if 0 < size <= 2048 else {}
+            elif private:
+                q = {}
             if (q.get("pass") or [""])[0].strip() == passcode:
                 self.send_response(302)
-                self.send_header("Set-Cookie", f"tt_pass={token}; Path=/; Max-Age=1209600; HttpOnly; SameSite=Lax")
-                self.send_header("Location", self.path.split("?", 1)[0] or "/")
+                self.send_header("Set-Cookie", f"tt_pass={token}; Path=/; Max-Age=1209600; HttpOnly; SameSite=Lax" + ("; Secure" if os.getenv("RENDER") else ""))
+                self.send_header("Location", "/play" if self.path == "/login" else self.path.split("?", 1)[0] or "/")
                 self.send_header("Content-Length", "0")
                 self.end_headers()
                 return None
@@ -827,7 +843,7 @@ def make_handler(state, passcode=None):
             return False
 
         def log_message(self, fmt, *args):
-            sys.stderr.write("[http] " + (fmt % args) + "\n")
+            sys.stderr.write("[http] " + self.command + " " + self.path.split("?", 1)[0] + "\n")
 
         def _send(self, code, payload, ctype="application/json; charset=utf-8"):
             data = payload if isinstance(payload, bytes) else json.dumps(payload, ensure_ascii=False).encode("utf-8")
