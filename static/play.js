@@ -19,12 +19,14 @@
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", hum: "1", hum_pick: "random",
     tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
-    scene_preset: "daily",
+    scene_preset: "daily", pushtotalk: "0",
   };
   // 割り込み: VAD 最短継続と TTS フェード（スピーカーエコー対策の下限）
   const BARGE_VAD_MS = 300;
   const BARGE_FADE_MS = 250;
   const LISTENING_CUE = "うん、聞いてます";
+  const STT_MAX_ALTS = 3;
+  const REDO_LABEL = { ja: "言い直す", en: "Say again", ko: "다시 말하기" };
   // 使い方プリセット（料金・LLM・声を一括）。Render では Aivis 非想定。
   const SCENE_PRESET_DEFS = [
     {
@@ -115,6 +117,7 @@
     humEnabled: true, humClipId: null, humStop: null,
     humManualPlaying: false, humQueued: false,
     humPlaylistRunning: false, humPlaylistStop: false,
+    redoAbortText: null, inFlightGuestText: "", micWarmed: false,
   };
   const UTTERANCE_DEBOUNCE_MS = 700;
 
@@ -479,7 +482,7 @@
     if (who === "user" || who === "guest" || who === "me") return pack.guest || SPEAKER_FALLBACK.ja.guest;
     return "";
   }
-  function add(who, text) {
+  function add(who, text, opts) {
     const d = document.createElement("div");
     const role = who === "user" ? "me" : who; // host | me | sys
     d.className = "msg " + role;
@@ -493,6 +496,23 @@
       body.className = "msg-body";
       if (text) body.textContent = text;
       d.appendChild(body);
+      if (role === "me" && opts && opts.voice) {
+        d.setAttribute("data-utter", text);
+        const actions = document.createElement("div");
+        actions.className = "msg-actions";
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "redo-utter";
+        btn.textContent = REDO_LABEL[S.lang] || REDO_LABEL.ja;
+        btn.title = "この認識を取り消して聞き直す";
+        btn.addEventListener("click", (ev) => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          redoGuestUtterance(d, text);
+        });
+        actions.appendChild(btn);
+        d.appendChild(actions);
+      }
       $("log").appendChild(d);
       $("log").scrollTop = $("log").scrollHeight;
       return body; // callers append into speech body
@@ -501,6 +521,43 @@
     $("log").appendChild(d);
     $("log").scrollTop = $("log").scrollHeight;
     return d;
+  }
+  function redoGuestUtterance(el, text) {
+    const t = (text || "").trim();
+    if (!t) return;
+    // pending / デバウンス中なら捨てる。送信中ならホスト返答を再生しない。
+    S.pending = S.pending.filter((p) => p !== t);
+    if ((S.utteranceBuf || "").includes(t) || S.utteranceBuf === t) {
+      S.utteranceBuf = "";
+      if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
+    }
+    if (S.lastSentUtterance === t.replace(/\s+/g, " ")) {
+      S.lastSentUtterance = "";
+      S.lastSentAt = 0;
+    }
+    if (S.inFlightUtterance && (S.inFlightGuestText === t || S.inFlightGuestText.replace(/\s+/g, " ") === t.replace(/\s+/g, " "))) {
+      S.redoAbortText = S.inFlightGuestText || t;
+    }
+    try {
+      if (el) {
+        el.classList.add("discarded");
+        const body = el.querySelector(".msg-body");
+        if (body && !body.dataset.redone) {
+          body.dataset.redone = "1";
+          body.textContent = (body.textContent || t) + "（取り消し）";
+        }
+        const btn = el.querySelector(".redo-utter");
+        if (btn) btn.disabled = true;
+      }
+    } catch (_) {}
+    log("utterance_redo", { text: t.slice(0, 80) });
+    setState("listening");
+    userTurnBgm(true);
+    try {
+      Mic.pushStart();
+    } catch (_) {
+      showListeningCue();
+    }
   }
   function setAI(ai) {
     if (!ai) return;
@@ -846,9 +903,53 @@
   })();
 
   // ---- Mic ----
+  function contextHintText() {
+    const bits = [];
+    if (S.curSpeech) bits.push(S.curSpeech);
+    for (let i = S.recentSpeech.length - 1; i >= 0 && bits.length < 4; i--) bits.push(S.recentSpeech[i]);
+    try {
+      const sel = $("setupTopic");
+      if (sel && sel.selectedOptions && sel.selectedOptions[0]) bits.push(sel.selectedOptions[0].textContent || "");
+    } catch (_) {}
+    try {
+      if (S.status && S.status.topic && S.status.topic.title) bits.push(S.status.topic.title);
+    } catch (_) {}
+    return bits.join(" ");
+  }
+  function tokenizeHint(s) {
+    return String(s || "")
+      .toLowerCase()
+      .replace(/[、。！？!?,.「」『』（）()\s・…\-ー]/g, " ")
+      .split(/\s+/)
+      .filter((w) => w.length >= 2);
+  }
+  /** 候補スコア：confidence + ホスト／話題語の重なり（純クライアント）。 */
+  function scoreSttAlt(transcript, confidence, hintText) {
+    const conf = (typeof confidence === "number" && !Number.isNaN(confidence)) ? confidence : 0.5;
+    const hints = tokenizeHint(hintText);
+    const norm = String(transcript || "").toLowerCase().replace(/\s+/g, "");
+    let boost = 0;
+    for (const w of hints) {
+      if (w.length >= 2 && norm.includes(w)) boost += 0.12;
+    }
+    return conf + Math.min(0.36, boost);
+  }
+  function pickBestSttAlt(alts, hintText) {
+    const list = (alts || []).filter((a) => a && (a.transcript || "").trim());
+    if (!list.length) return "";
+    let best = list[0];
+    let bestScore = scoreSttAlt(best.transcript, best.confidence, hintText);
+    for (let i = 1; i < list.length; i++) {
+      const sc = scoreSttAlt(list[i].transcript, list[i].confidence, hintText);
+      if (sc > bestScore + 0.02) { best = list[i]; bestScore = sc; }
+    }
+    return String(best.transcript || "").trim();
+  }
+
   const Mic = (() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     let rec = null, stream = null, analyser = null, vadTimer = 0, aboveSince = 0, interim = "", wantRec = false, manual = false;
+    let restartTimer = 0;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
     function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
     function fuzzyAgainst(hay, needle) {
@@ -865,6 +966,9 @@
         if (fuzzyAgainst(S.recentSpeech[i], heard)) return true;
       }
       return false;
+    }
+    function sessionSttLang() {
+      return STT[S.lang] || "ja-JP";
     }
     async function startVad() {
       if (stream) return;
@@ -909,17 +1013,68 @@
         log("mic_error", { e: String(e) });
       }
     }
+    /** iOS Safari など：最初のタップでマイク／認識を温める（先頭欠落防止）。 */
+    async function warmUp() {
+      if (S.micWarmed) return;
+      S.micWarmed = true;
+      await startVad();
+      if (!SR) return;
+      try {
+        const w = new SR();
+        w.lang = sessionSttLang();
+        w.continuous = false;
+        w.interimResults = false;
+        w.maxAlternatives = 1;
+        w.onresult = () => {};
+        w.onerror = () => {};
+        w.onend = () => {};
+        try { w.start(); } catch (_) {}
+        setTimeout(() => { try { w.abort ? w.abort() : w.stop(); } catch (_) {} }, 120);
+        micLog("warm", { lang: w.lang });
+      } catch (_) {}
+    }
+    function collectAlts(result) {
+      const alts = [];
+      const n = Math.min(result.length || 0, STT_MAX_ALTS);
+      for (let i = 0; i < n; i++) {
+        const alt = result[i];
+        if (!alt) continue;
+        alts.push({
+          transcript: alt.transcript || "",
+          confidence: (typeof alt.confidence === "number") ? alt.confidence : null,
+        });
+      }
+      return alts;
+    }
     function startRec() {
       if (!SR || !wantRec) return;
       if (rec) return;
       rec = new SR();
-      rec.lang = STT[S.lang] || "ja-JP";
-      rec.continuous = true; rec.interimResults = true;
+      rec.lang = sessionSttLang();
+      rec.continuous = true;
+      rec.interimResults = true;
+      try { rec.maxAlternatives = STT_MAX_ALTS; } catch (_) {}
       rec.onresult = (ev) => {
         let fin = ""; interim = "";
+        const hint = contextHintText();
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
-          const t = ev.results[i][0].transcript;
-          if (ev.results[i].isFinal) fin += t; else interim += t;
+          const result = ev.results[i];
+          if (result.isFinal) {
+            const alts = collectAlts(result);
+            const picked = pickBestSttAlt(alts, hint) || (result[0] && result[0].transcript) || "";
+            micLog("alts", {
+              lang: rec.lang,
+              picked: picked.slice(0, 80),
+              alts: alts.map((a) => ({
+                t: (a.transcript || "").slice(0, 60),
+                c: a.confidence,
+                sc: +scoreSttAlt(a.transcript, a.confidence, hint).toFixed(3),
+              })),
+            });
+            fin += picked;
+          } else {
+            interim += (result[0] && result[0].transcript) || "";
+          }
         }
         const heard = (fin || interim).trim();
         if (heard && isEcho(heard)) {
@@ -952,24 +1107,35 @@
           wantRec = false;
           $("micNote").textContent = "マイクが許可されていません";
         }
+        // no-speech / aborted は onend で即再起動
       };
       rec.onend = () => {
         rec = null;
-        if (wantRec && S.running && !S.ended) setTimeout(startRec, 200);
+        if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
+        // 200ms ギャップを避け、continuous を維持するため即再起動
+        if (wantRec && S.running && !S.ended) {
+          restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
+        }
       };
-      try { rec.start(); micLog("rec_start", { lang: rec.lang }); } catch (_) {}
+      try {
+        rec.start();
+        micLog("rec_start", { lang: rec.lang, maxAlternatives: STT_MAX_ALTS });
+      } catch (_) {}
     }
     async function start() {
+      await warmUp();
       await startVad();
-      if ($("setAutoMic").checked) { wantRec = true; startRec(); }
+      if ($("setAutoMic").checked && !pushToTalkOn()) { wantRec = true; startRec(); }
     }
     function setLang(lang) {
+      const code = STT[lang] || "ja-JP";
       if (rec) {
-        try { rec.lang = STT[lang] || "ja-JP"; } catch (_) {}
+        try { rec.lang = code; } catch (_) {}
       }
     }
     function shutdown() {
       wantRec = false; manual = false;
+      if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
       cancelAnimationFrame(vadTimer); vadTimer = 0;
       try { if (rec) rec.stop(); } catch (_) {}
       rec = null;
@@ -980,7 +1146,7 @@
       manual = true;
       setState("listening"); userTurnBgm(true);
       wantRec = true;
-      startVad().then(() => startRec());
+      warmUp().then(() => startVad()).then(() => startRec());
       onSpeechStart("button");
     }
     function pushEnd() {
@@ -988,10 +1154,17 @@
       if (interim.trim()) { const t = interim.trim(); interim = ""; onUserText(t, "voice"); }
       if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); flushVoiceUtterance(); }
       else if (!interim.trim() && !S.utteranceBuf) setState("talking");
-      if (!$("setAutoMic").checked) wantRec = false;
+      if (!$("setAutoMic").checked || pushToTalkOn()) wantRec = false;
     }
-    return { start, shutdown, pushStart, pushEnd, setLang, isEcho, get interim() { return interim; } };
+    return {
+      start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
+      pickBestSttAlt, scoreSttAlt, contextHintText,
+      get interim() { return interim; },
+    };
   })();
+  function pushToTalkOn() {
+    try { return !!( $("setPushToTalk") && $("setPushToTalk").checked ); } catch (_) { return false; }
+  }
 
   function onSpeechStart(how) {
     stopHum("guest_speech");
@@ -1013,6 +1186,7 @@
   function enqueueUtterance(text, how) {
     const t = (text || "").trim();
     if (!t) return;
+    const voiceOpts = (how === "voice") ? { voice: true } : null;
     // thinking / 送信待ち中は同一発話に結合（二重 LLM 防止）
     if (S.pending.length || S.inFlightUtterance || S.state === "thinking") {
       if (S.pending.length) {
@@ -1021,7 +1195,7 @@
       } else {
         S.pending.push(t);
       }
-      add("user", t);
+      add("user", t, voiceOpts);
       log("user_text_coalesced", { text: t, how });
       setState("thinking");
       wake();
@@ -1035,7 +1209,7 @@
     S.lastSentUtterance = key;
     S.lastSentAt = Date.now();
     markGuestSpeechFinal();
-    add("user", t);
+    add("user", t, voiceOpts);
     S.pending.push(t);
     S.cutPending = false;
     log("user_text", { text: t, how });
@@ -1486,6 +1660,7 @@
         setState("thinking"); userTurnBgm(true);
         S.cutPending = false;
         S.inFlightUtterance = true;
+        S.inFlightGuestText = text;
         let r;
         try {
           r = await api("/api/freetalk/chunk", {
@@ -1493,11 +1668,25 @@
           });
           S.wrapPending = false;
         }
-        catch (e) { S.inFlightUtterance = false; add("sys", "通信エラー：" + e.message); await sleep(1500); continue; }
+        catch (e) {
+          S.inFlightUtterance = false; S.inFlightGuestText = "";
+          add("sys", "通信エラー：" + e.message); await sleep(1500); continue;
+        }
+        // 言い直す：誤認識へのホスト返答は再生せず、訂正発話を待つ
+        if (S.redoAbortText && S.redoAbortText === text) {
+          S.redoAbortText = null;
+          S.inFlightUtterance = false;
+          S.inFlightGuestText = "";
+          log("utterance_redo_skip_host", { text: text.slice(0, 80) });
+          userTurnBgm(true);
+          setState("listening");
+          continue;
+        }
         log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
         userTurnBgm(false);
         const p = await performChunk(r, { guest_text: text });
         S.inFlightUtterance = false;
+        S.inFlightGuestText = "";
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
         if (r.awaiting_listener) {
@@ -1787,10 +1976,12 @@
     $("wrapBtn").textContent = WRAP_LABEL[langKey] || WRAP_LABEL.ja;
     $("setAutoMic").checked = cfg("automic") === "1";
     $("setVoiceBarge").checked = cfg("voicebarge") === "1";
+    if ($("setPushToTalk")) $("setPushToTalk").checked = cfg("pushtotalk") === "1";
     $("setTalkBgm").value = cfg("talkbgm") === "mute" ? "mute" : "duck";
     $("setSpeechDebug").checked = cfg("speechdbg") === "1";
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
     $("setWindow").value = cfg("window");
+    syncTalkBtnMode();
     $("setRate").value = cfg("rate"); $("rateVal").textContent = (+cfg("rate") / 100).toFixed(2);
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (+cfg("pitch") / 100).toFixed(2);
     // /play では Aivis クレジット行を出さない（Render では使えない）
@@ -1881,7 +2072,9 @@
       setLS("lang", $("setLang").value);
       setLS("automic", $("setAutoMic").checked ? 1 : 0);
       setLS("voicebarge", $("setVoiceBarge").checked ? 1 : 0);
+      if ($("setPushToTalk")) setLS("pushtotalk", $("setPushToTalk").checked ? 1 : 0);
       setLS("talkbgm", $("setTalkBgm").value === "mute" ? "mute" : "duck");
+      syncTalkBtnMode();
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value);
       setLS("duration", $("setDuration").value);
       setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
@@ -1932,7 +2125,7 @@
     window.__ttSaveSettings = save;
     fillSpeakingStyleSelect(st);
     const PRESET_FIELD_IDS = ["setVoice", "ttsPaid", "ttsFree", "llmFree", "llmPaid", "setCostMode", "setupCostMode", "setSpeakingStyle"];
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setHum", "setHumPick", "setupTopic", "setSpeakingStyle"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setPushToTalk", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setHum", "setHumPick", "setupTopic", "setSpeakingStyle"]
       .forEach((id) => {
         const el = $(id);
         if (!el) return;
@@ -2559,9 +2752,64 @@
     $("gear").setAttribute("aria-expanded", open ? "false" : "true");
   };
 
-  $("startBtn").onclick = () => { Voice.unlock(); start(); };
+  function syncTalkBtnMode() {
+    const btn = $("talkBtn");
+    if (!btn) return;
+    const ptt = pushToTalkOn();
+    btn.classList.toggle("ptt", ptt);
+    btn.title = ptt
+      ? "押している間だけ話す（離すと確定）"
+      : "AIの発話中は割り込み、待ち中は話しかけ";
+    btn.textContent = ptt ? "🎙 押して話す" : "🎙 話す";
+  }
+  function wireTalkButton() {
+    const btn = $("talkBtn");
+    if (!btn || btn.dataset.wired) return;
+    btn.dataset.wired = "1";
+    let holding = false;
+    const begin = (ev) => {
+      if (pushToTalkOn()) {
+        if (ev && ev.cancelable) ev.preventDefault();
+        if (holding) return;
+        holding = true;
+        Voice.unlock();
+        Mic.warmUp();
+        if (Voice.speaking()) onSpeechStart("button");
+        Mic.pushStart();
+        return;
+      }
+      if (S.state === "listening") Mic.pushEnd();
+      else {
+        Voice.unlock();
+        Mic.warmUp();
+        if (Voice.speaking()) onSpeechStart("button");
+        Mic.pushStart();
+      }
+    };
+    const end = (ev) => {
+      if (!pushToTalkOn()) return;
+      if (ev && ev.cancelable) ev.preventDefault();
+      if (!holding) return;
+      holding = false;
+      Mic.pushEnd();
+    };
+    btn.addEventListener("click", (ev) => {
+      if (pushToTalkOn()) { ev.preventDefault(); return; }
+      begin(ev);
+    });
+    btn.addEventListener("pointerdown", (ev) => {
+      if (!pushToTalkOn()) return;
+      if (ev.button != null && ev.button !== 0) return;
+      begin(ev);
+    });
+    btn.addEventListener("pointerup", end);
+    btn.addEventListener("pointercancel", end);
+    btn.addEventListener("pointerleave", (ev) => { if (holding && pushToTalkOn()) end(ev); });
+  }
+  $("startBtn").onclick = () => { Voice.unlock(); Mic.warmUp(); start(); };
   $("newBtn").onclick = reset;
-  $("talkBtn").onclick = () => { if (S.state === "listening") Mic.pushEnd(); else { if (Voice.speaking()) onSpeechStart("button"); Mic.pushStart(); } };
+  wireTalkButton();
+  syncTalkBtnMode();
   if ($("humBtn")) {
     $("humBtn").onclick = () => { Voice.unlock(); playManualHum(); };
   }
@@ -2656,7 +2904,8 @@
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
 
   window.__tt = {
-    S, Voice, Mic, Mixer, onUserText, onSpeechStart,
+    S, Voice, Mic, Mixer, onUserText, onSpeechStart, redoGuestUtterance,
+    pickBestSttAlt, scoreSttAlt, contextHintText,
     events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
   };
 })();

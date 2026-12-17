@@ -211,8 +211,11 @@
       <summary>詳細</summary>
       <div class="set-body details-body">
         <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る</label>
+        <label class="chk"><input type="checkbox" id="setPushToTalk"> 押して話す（iPhoneで安定）</label>
+        <p class="hint">オンにすると🎙を押している間だけ聞き取ります（離すと確定）</p>
         <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み（既定オン）</label>
         <p class="hint">ホスト発話中に約0.3秒以上話せば止めます。スピーカー漏れは感度で調整（下げると鈍く）</p>
+        <p class="hint">外ではイヤホンを使うと聞き取りが安定します</p>
         <label class="field range">割り込みの感度
           <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
         </label>
@@ -292,6 +295,7 @@
       <div class="mic-status" aria-live="polite">
         <span class="meter" title="マイクの音量"><span id="meterFill"></span></span>
         <span id="micNote" class="note"></span>
+        <span class="mic-tip">外ではイヤホンを使うと聞き取りが安定します</span>
       </div>
     </div>
     <div class="bar-compose">
