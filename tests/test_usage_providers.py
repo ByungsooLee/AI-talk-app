@@ -54,13 +54,15 @@ class UsageCounterTests(unittest.TestCase):
             self.assertEqual(reason, "daily_cap")
 
     def test_monthly_budget(self):
-        with mock.patch.object(usage, "PAID_MONTHLY_BUDGET_JPY", 1):
-            with mock.patch.object(usage, "JPY_PER_PAID_LLM_CALL", 1.0):
-                usage.reset_for_tests()
-                usage.record_llm(True, "gemini_paid", 1)
-                ok, reason = usage.can_use_llm(True, "gemini_paid")
-                self.assertFalse(ok)
-                self.assertEqual(reason, "monthly_budget")
+        with mock.patch.object(usage, "APP_MONTHLY_BUDGET_JPY", 1):
+            with mock.patch.object(usage, "PAID_MONTHLY_BUDGET_JPY", 1500):
+                with mock.patch.object(usage, "JPY_PER_PAID_LLM_CALL", 1.0):
+                    usage.reset_for_tests()
+                    # トークン無し → コール推定フォールバック（¥1）でアプリ予算超過
+                    usage.record_llm(True, "gemini_paid", 0)
+                    ok, reason = usage.can_use_llm(True, "gemini_paid")
+                    self.assertFalse(ok)
+                    self.assertEqual(reason, "monthly_budget")
 
     def test_mark_exhausted_and_ratelimit_header(self):
         usage.note_ratelimit("groq", {"x-ratelimit-remaining-requests": "3", "x-ratelimit-remaining-tokens": "100"})

@@ -37,10 +37,14 @@ DEFAULT_TARGET_MIN = 10
 TARGET_MIN_CHOICES = (0, 5, 10, 15, 20)
 FIRM_GRACE_SEC = 3 * 60  # 目標超過後、さらにこの秒で締めヒントを強める
 
-# 課金モード: free=無料のみ / auto=無料→足りなければ有料（既定） / gachi=最初から有料
+# 課金モード: free=無料のみ / auto=開始時にキーレーン選択（途中昇格なし） / gachi=最初から有料
 COST_MODES = ("free", "auto", "gachi")
 DEFAULT_COST_MODE = "auto"
-ESCALATE_FAIL_THRESHOLD = 2  # 無料プロバイダの連続失敗で昇格
+ESCALATE_FAIL_THRESHOLD = 2  # 互換のため残す（自動昇格は無効）
+# key_lane: dev=GEMINI_API_KEY（テスト専用） / live=GEMINI_PAID_API_KEY（ゲスト本番）
+KEY_LANES = ("dev", "live")
+# 5xx の同一ターン再試行上限（有料キーへの切替はしない）
+SERVER_RETRY_LIMIT = 1
 
 ESCALATE_NOTICE = {
     "llm_cap": {
@@ -91,6 +95,24 @@ def normalize_cost_mode(raw) -> str:
         return "auto"
     # 旧 API: paid=true → gachi
     return DEFAULT_COST_MODE
+
+
+def resolve_key_lane(cost_mode: str, env=None) -> str:
+    """cost_mode → key_lane。途中切替なし。
+
+    free → dev（常に GEMINI_API_KEY）
+    gachi → live（GEMINI_PAID_API_KEY）
+    auto → 有料キーがあれば live、なければ dev（明示選択相当・ミッドショー昇格なし）
+    """
+    mode = normalize_cost_mode(cost_mode)
+    if mode == "free":
+        return "dev"
+    if mode == "gachi":
+        return "live"
+    # auto
+    if llm_provider.llm_key_present("gemini_paid", env=env):
+        return "live"
+    return "dev"
 
 
 def detect_lang(text: str) -> str | None:
@@ -198,13 +220,21 @@ class FreeTalkSession:
         if cost_mode is None and paid:
             cost_mode = "gachi"
         self.cost_mode = normalize_cost_mode(cost_mode)
-        self.llm_escalated = self.cost_mode == "gachi"
-        self.tts_escalated = self.cost_mode == "gachi"
+        self.key_lane = resolve_key_lane(self.cost_mode)
+        # key_lane=live なら開始から有料意図（auto でも途中昇格はしない）
+        self.llm_escalated = self.key_lane == "live"
+        self.tts_escalated = self.key_lane == "live"
         self._llm_fail_streak = 0
         self._tts_fail_streak = 0
-        self._apply_llm_mode(prefer=llm if self.cost_mode != "gachi" else None)
+        self._server_retry_used = 0
+        self.llm_regen = 0
+        prefer = None
+        if self.key_lane == "dev":
+            prefer = llm if llm else None
+        self._apply_llm_mode(prefer=prefer)
         self.last_ai = {"provider": self._llm_name, "state": "idle", "calls": 0,
-                        "max_calls": self.max_calls, "paid": self._llm_is_paid}
+                        "max_calls": self.max_calls, "paid": self._llm_is_paid,
+                        "key_lane": self.key_lane}
 
     @property
     def paid(self) -> bool:
@@ -236,133 +266,70 @@ class FreeTalkSession:
         return out
 
     def _want_llm_paid(self) -> bool:
-        if self.cost_mode == "free":
-            return False
-        if self.cost_mode == "gachi":
-            return True
-        return bool(self.llm_escalated)
+        return self.key_lane == "live"
 
     def _want_tts_paid(self) -> bool:
-        if self.cost_mode == "free":
-            return False
-        if self.cost_mode == "gachi":
-            return True
-        return bool(self.tts_escalated)
+        return self.key_lane == "live"
 
     def _can_escalate(self) -> bool:
-        return self.cost_mode == "auto"
+        """自動昇格は無効（キーレーンは開始時に固定）。"""
+        return False
 
     def escalate_llm(self, reason_key: str = "llm_quota") -> bool:
-        """無料→有料 LLM。成功したら True。無料のみでは何もしない。"""
-        import usage as usage_mod
-        if self.cost_mode == "free":
-            return False
-        if self.llm_escalated and getattr(self, "_llm_is_paid", False):
-            return False
-        if not llm_provider.llm_key_present(self.llm_paid):
-            self._notice("paid_exhausted")
-            return False
-        ok, reason = usage_mod.can_use_llm(True, self.llm_paid)
-        if not ok:
-            self._notice("paid_exhausted")
-            return False
-        self.llm_escalated = True
-        self._llm_fail_streak = 0
-        self._notice(reason_key)
-        prev = getattr(self, "_llm_name", None)
-        self._llm_name = self.llm_paid
-        self._llm_is_paid = True
-        self._client = llm_provider.make_llm_client(self.llm_paid, http=self._http, model=self._model)
-        if prev is not None and prev != self._llm_name:
-            self.prefetched = None
-        return True
+        """自動昇格は無効。常に False。"""
+        return False
 
     def escalate_tts(self, reason_key: str = "tts_quota") -> bool:
-        import usage as usage_mod
-        import voice as voice_mod
-        if self.cost_mode == "free":
-            return False
-        if self.tts_escalated:
-            # 既に有料指定でもキー無しなら通知
-            tts, _ = voice_mod.resolve_tts(self.tts_paid, paid_mode=True)
-            return tts == self.tts_paid or tts == "chirp3_hd"
-        if not voice_mod.google_tts_key_present() and self.tts_paid == "chirp3_hd":
-            # gemini_tts など別の有料プリセットならキー確認は緩く
-            if self.tts_paid not in ("gemini_tts", "chirp3_hd"):
-                pass
-            elif self.tts_paid == "chirp3_hd":
-                self._notice("paid_exhausted")
-                return False
-        ok, reason = usage_mod.can_use_tts(True, self.tts_paid or "chirp3_hd", 0)
-        if not ok:
-            self._notice("paid_exhausted")
-            return False
-        self.tts_escalated = True
-        self._tts_fail_streak = 0
-        self._notice(reason_key)
-        return True
+        """自動昇格は無効。常に False。"""
+        return False
 
     def note_llm_failure(self, reason: str = "") -> bool:
-        """無料 LLM 失敗を記録。必要なら自動昇格。"""
-        if self._want_llm_paid() or self.cost_mode == "free":
-            return False
+        """失敗を記録するだけ（自動昇格しない）。"""
         r = (reason or "").lower()
-        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap"):
-            return self.escalate_llm("llm_quota" if r != "daily_cap" else "llm_cap")
-        self._llm_fail_streak += 1
-        if self._llm_fail_streak >= ESCALATE_FAIL_THRESHOLD:
-            return self.escalate_llm("llm_fail")
+        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "server", "network", "timeout"):
+            self._llm_fail_streak += 1
         return False
 
     def note_tts_failure(self, reason: str = "") -> bool:
-        if self._want_tts_paid() or self.cost_mode == "free":
-            return False
+        """失敗を記録するだけ（自動昇格しない）。"""
         r = (reason or "").lower()
-        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "tts_disabled"):
-            return self.escalate_tts("tts_quota" if r != "daily_cap" else "tts_cap")
-        self._tts_fail_streak += 1
-        if self._tts_fail_streak >= ESCALATE_FAIL_THRESHOLD:
-            return self.escalate_tts("tts_fail")
+        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "tts_disabled", "server"):
+            self._tts_fail_streak += 1
         return False
 
     def _maybe_escalate_llm_for_cap(self) -> None:
-        import usage as usage_mod
-        if not self._can_escalate() or self.llm_escalated:
-            return
-        ok, reason = usage_mod.can_use_llm(False, self.llm_free if self.llm_free != "mock" else "gemini")
-        if not ok and reason == "daily_cap":
-            self.escalate_llm("llm_cap")
+        return
 
     def _maybe_escalate_tts_for_cap(self) -> None:
-        import usage as usage_mod
-        if not self._can_escalate() or self.tts_escalated:
-            return
-        # 無料 TTS が browser だけのときはキャップ昇格しない（端末は無料）
-        if self.tts_free in ("browser", "aida", "algieba"):
-            return
-        ok, reason = usage_mod.can_use_tts(False, self.tts_free, 1)
-        if not ok and reason == "daily_cap":
-            self.escalate_tts("tts_cap")
+        return
+
+    def _soft_close_show(self, reason: str = "resource_exhausted") -> None:
+        """402 等で番組をやさしく締めへ（有料リトライなし）。"""
+        self.wrap_requested = True
+        self.phase = "closing"
+        self.prefetched = None
+        self.paid_notice = (
+            "本日の枠に達したため、ここで締めます"
+            if self.lang == "ja"
+            else ("We've hit today's limit — wrapping up." if self.lang == "en"
+                  else "오늘 한도에 닿아 여기서 마무리할게요.")
+        )
 
     def _apply_llm_mode(self, prefer=None):
-        """コストモード／昇格状態に合わせてクライアントを差し替え。会話履歴は消さない。"""
+        """キーレーン／コストモードに合わせてクライアントを差し替え。会話履歴は消さない。途中昇格なし。"""
         import usage as usage_mod
-        self._maybe_escalate_llm_for_cap()
         want = prefer if prefer in llm_provider.PROVIDERS else None
         use_paid = self._want_llm_paid()
         if want is None:
             want = self.llm_paid if use_paid else self.llm_free
-        # gachi / 昇格後でもキー無し・有料枯渇 → 無料へ
+        # live でもキー無し・有料枯渇 → 無料／モックへ（ただしキーレーンは変えない＝再昇格しない）
         notice_extra = ""
         if want != "mock":
             if not llm_provider.llm_key_present(want):
-                if use_paid and self._can_escalate():
-                    notice_extra = self._notice("paid_exhausted")
-                elif use_paid and self.cost_mode == "gachi":
+                if use_paid:
                     notice_extra = self._notice("paid_exhausted")
                 want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
                 use_paid = False
-                self.llm_escalated = False if self.cost_mode != "gachi" else self.llm_escalated
             else:
                 paid_flag = want in llm_provider.PAID_LLM_PROVIDERS
                 ok, reason = usage_mod.can_use_llm(paid_flag, want)
@@ -371,10 +338,6 @@ class FreeTalkSession:
                         notice_extra = self._notice("paid_exhausted")
                         want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
                         use_paid = False
-                    elif self._can_escalate():
-                        if self.escalate_llm("llm_cap" if reason == "daily_cap" else "llm_quota"):
-                            return  # escalate_llm がクライアントまで設定済み
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
                     else:
                         want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
         if want == "gemini" and not llm_provider.llm_key_present("gemini"):
@@ -389,17 +352,14 @@ class FreeTalkSession:
             self.prefetched = None
 
     def set_cost_mode(self, cost_mode: str) -> dict:
-        """途中切替（会話維持）。gachi / free / auto。"""
+        """途中切替（会話維持）。gachi / free / auto。キーレーンを明示再選択（ミッドエラー昇格ではない）。"""
         self.cost_mode = normalize_cost_mode(cost_mode)
-        if self.cost_mode == "gachi":
-            self.llm_escalated = True
-            self.tts_escalated = True
-        elif self.cost_mode == "free":
-            self.llm_escalated = False
-            self.tts_escalated = False
+        self.key_lane = resolve_key_lane(self.cost_mode)
+        self.llm_escalated = self.key_lane == "live"
+        self.tts_escalated = self.key_lane == "live"
+        if self.cost_mode == "free":
             self._llm_fail_streak = 0
             self._tts_fail_streak = 0
-        # auto: 既存の昇格状態は維持（手動で auto に戻しても有料継続可）
         self._apply_llm_mode()
         return self.mode_fields()
 
@@ -429,6 +389,7 @@ class FreeTalkSession:
             self.paid_notice = notice
         return {
             "cost_mode": self.cost_mode,
+            "key_lane": self.key_lane,
             "paid": any_paid and (llm_paid_active or tts_paid_active or self.cost_mode == "gachi"),
             "paid_badge": "有料" if (llm_paid_active or tts_paid_active) else "無料",
             "llm": self._llm_name,
@@ -441,6 +402,7 @@ class FreeTalkSession:
             "tts_escalated": self.tts_escalated,
             "paid_notice": notice,
             "switch_notices": notices,
+            "llm_regen": int(getattr(self, "llm_regen", 0) or 0),
         }
 
 
@@ -1466,16 +1428,37 @@ class FreeTalkSession:
             "sfx_allowlist": list(ai_sfx_mod.ALLOWLIST),
             "sfx_hint": "Return sfx=none unless a clear match. App may still skip playback.",
         }, ensure_ascii=False)
+        reserved_yen = 0.0
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
+            # 呼び出し前に推定円を予約（有料のみ）
+            try:
+                ok_r, reason_r, reserved_yen = usage_mod.reserve_llm(
+                    self._llm_is_paid, self._llm_name, est_tokens=800,
+                )
+                if not ok_r:
+                    raise llm_provider.LLMUnavailable(reason_r or "monthly_budget")
+            except llm_provider.LLMUnavailable:
+                raise
+            except Exception:
+                reserved_yen = 0.0
             res, style_info = self._request_chunk(user, phase)
             self.calls += 1
-            tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
+            tin = int(res.get("tin") or 0)
+            tout = int(res.get("candidates_tokens") if res.get("candidates_tokens") is not None else (res.get("tout") or 0))
+            tokens = tin + tout
             try:
-                usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens)
+                usage_mod.settle_llm(
+                    self._llm_is_paid, self._llm_name,
+                    reserved_yen=reserved_yen, tin=tin, tout=tout, tokens=tokens, failed=False,
+                )
+                reserved_yen = 0.0
             except Exception:
-                pass
+                try:
+                    usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens, tin=tin, tout=tout)
+                except Exception:
+                    pass
             try:
                 import usage_log as _ulog
                 if self.session_id:
@@ -1495,6 +1478,7 @@ class FreeTalkSession:
             except Exception:
                 pass
             self._llm_fail_streak = 0
+            self._server_retry_used = 0
             self._pending_llm_retry = False
             self._llm_wait_streak = 0
             raw = res.get("text") or ""
@@ -1510,12 +1494,44 @@ class FreeTalkSession:
             ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
                   "label": "AI: " + label_base, "model": res.get("model"),
                   "latency_ms": res.get("latency_ms"), "paid": self._llm_is_paid,
-                  "escalated": self.llm_escalated and self.cost_mode == "auto"}
+                  "key_lane": self.key_lane, "escalated": False,
+                  "llm_regen": int(getattr(self, "llm_regen", 0) or 0)}
             if ai_extra:
                 ai.update(ai_extra)
             self.last_ai = ai
             return chunk, ai
         except llm_provider.LLMUnavailable as e:
+            # 予約解放
+            if reserved_yen:
+                try:
+                    usage_mod.settle_llm(
+                        self._llm_is_paid, self._llm_name,
+                        reserved_yen=reserved_yen, failed=True,
+                    )
+                except Exception:
+                    pass
+                reserved_yen = 0.0
+            self.calls += 1
+            self.note_llm_failure(e.reason)
+
+            # 402 resource_exhausted → 有料リトライせずソフトクローズ
+            if e.reason == "resource_exhausted":
+                self._soft_close_show("resource_exhausted")
+                chunk = {
+                    "text": self._soft_closing(),
+                    "phase": "closing",
+                    "invite": False,
+                    "lang": self.lang,
+                    "summary_update": self.summary or "closing",
+                }
+                ai = {"provider": self._llm_name, "state": "fallback", "reason": "resource_exhausted",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 枠なし（締め）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane, "wrap_requested": True}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 429 → クールダウン／待ち
             if e.reason == "rate_limit":
                 self._cooldown_until = self.clock() + llm_provider.COOLDOWN_SEC
                 try:
@@ -1528,70 +1544,38 @@ class FreeTalkSession:
                         _ulog.flush_cap(self.session_id, memo=f"llm_rate_limit:{self._llm_name}")
                 except Exception:
                     pass
-            self.calls += 1
-            # 無料失敗 → 自動モードなら有料へ。有料失敗 → 無料へ戻す
-            if not self._llm_is_paid and self._can_escalate():
-                if self.note_llm_failure(e.reason):
-                    # 昇格できたので有料でもう一度だけ試す
-                    try:
-                        res, style_info = self._request_chunk(user, phase)
-                        tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
-                        try:
-                            usage_mod.record_llm(True, self._llm_name, tokens)
-                        except Exception:
-                            pass
-                        try:
-                            import usage_log as _ulog
-                            if self.session_id:
-                                _ulog.note_llm(
-                                    self.session_id, paid=True, provider=self._llm_name,
-                                    tokens=tokens, model=str(res.get("model") or ""),
-                                    tin=res.get("tin"),
-                                    tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
-                                    thoughts=res.get("thoughts_tokens"),
-                                    candidates=res.get("candidates_tokens"),
-                                    fallback=True,
-                                    usage_kind=str(res.get("usage_kind") or "measured"),
-                                )
-                        except Exception:
-                            pass
-                        raw = res.get("text") or ""
-                        chunk = self._parse_chunk(raw, fallback_phase=phase)
-                        chunk["text"] = self._clean_speech(chunk["text"])
-                        if chunk["text"]:
-                            chunk, ai_extra = self._apply_unclear_word_gate(
-                                chunk, user=user, phase=phase, style_info=style_info,
-                                label_base=llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name),
-                                res=res, paid=True,
-                            )
-                            ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls,
-                                  "max_calls": self.max_calls, "label": "AI: " + llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name),
-                                  "model": res.get("model"), "latency_ms": res.get("latency_ms"),
-                                  "paid": True, "escalated": True}
-                            if ai_extra:
-                                ai.update(ai_extra)
-                            self.last_ai = ai
-                            self._llm_fail_streak = 0
-                            return chunk, ai
-                    except llm_provider.LLMUnavailable:
-                        pass
-            elif self._llm_is_paid:
-                self._notice("paid_exhausted")
-                self.llm_escalated = False if self.cost_mode == "auto" else self.llm_escalated
-                self._llm_name = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                self._llm_is_paid = False
-                self._client = llm_provider.make_llm_client(self._llm_name, http=self._http, model=self._model)
-            else:
-                self.note_llm_failure(e.reason)
-            # 無料キーのみ: クールダウン外ならその場で1回バックオフ再試行
-            if (
-                not self._llm_is_paid
-                and self._llm_name == "gemini"
-                and self.clock() >= self._cooldown_until
-                and e.reason != "cap"
-            ):
+                chunk = self._wait_or_resume_chunk(reason="rate_limit", phase=phase)
+                ai = {"provider": self._llm_name, "state": "llm_retry", "reason": "rate_limit",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 待ち（混雑）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 5xx → 限定再試行（同じキーレーン・別プロバイダへは行かない）
+            if e.reason == "server" and self._server_retry_used < SERVER_RETRY_LIMIT:
+                self._server_retry_used += 1
+                self.llm_regen += 1
                 try:
+                    if self._llm_is_paid:
+                        usage_mod.record_llm(True, self._llm_name, tokens=0, regen=True)
+                except Exception:
+                    pass
+                try:
+                    ok_r, _, reserved_yen = usage_mod.reserve_llm(
+                        self._llm_is_paid, self._llm_name, est_tokens=800,
+                    )
+                    if not ok_r:
+                        raise llm_provider.LLMUnavailable("monthly_budget")
                     res2, style2 = self._request_chunk(user, phase)
+                    tin2 = int(res2.get("tin") or 0)
+                    tout2 = int(res2.get("candidates_tokens") if res2.get("candidates_tokens") is not None else (res2.get("tout") or 0))
+                    usage_mod.settle_llm(
+                        self._llm_is_paid, self._llm_name,
+                        reserved_yen=reserved_yen, tin=tin2, tout=tout2,
+                        tokens=tin2 + tout2, failed=False, regen=False,
+                    )
+                    reserved_yen = 0.0
                     raw2 = res2.get("text") or ""
                     chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
                     chunk2["text"] = self._clean_speech(chunk2["text"])
@@ -1601,8 +1585,55 @@ class FreeTalkSession:
                         ai = {**style2, "provider": self._llm_name, "state": "ok", "calls": self.calls,
                               "max_calls": self.max_calls,
                               "label": "AI: " + label_base, "model": res2.get("model"),
+                              "latency_ms": res2.get("latency_ms"), "paid": self._llm_is_paid,
+                              "retried": True, "key_lane": self.key_lane,
+                              "llm_regen": self.llm_regen}
+                        self.last_ai = ai
+                        return chunk2, ai
+                except llm_provider.LLMUnavailable:
+                    if reserved_yen:
+                        try:
+                            usage_mod.settle_llm(
+                                self._llm_is_paid, self._llm_name,
+                                reserved_yen=reserved_yen, failed=True,
+                            )
+                        except Exception:
+                            pass
+                # 再試行失敗 → ソフトメッセージ
+                chunk = self._wait_or_resume_chunk(reason="server", phase=phase)
+                ai = {"provider": self._llm_name, "state": "llm_retry", "reason": "server",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 待ち（通信エラー）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 有料枯渇時は通知のみ（キーレーンは維持・ミッド昇格なし）
+            if self._llm_is_paid and e.reason in ("daily_cap", "monthly_budget", "quota", "auth"):
+                self._notice("paid_exhausted")
+
+            # 無料キーのみ: クールダウン外ならその場で1回バックオフ再試行（昇格なし）
+            if (
+                not self._llm_is_paid
+                and self._llm_name == "gemini"
+                and self.clock() >= self._cooldown_until
+                and e.reason not in ("cap", "resource_exhausted", "rate_limit")
+            ):
+                try:
+                    res2, style2 = self._request_chunk(user, phase)
+                    raw2 = res2.get("text") or ""
+                    chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
+                    chunk2["text"] = self._clean_speech(chunk2["text"])
+                    if chunk2["text"]:
+                        self._pending_llm_retry = False
+                        self._llm_wait_streak = 0
+                        self.llm_regen += 1
+                        ai = {**style2, "provider": self._llm_name, "state": "ok", "calls": self.calls,
+                              "max_calls": self.max_calls,
+                              "label": "AI: " + label_base, "model": res2.get("model"),
                               "latency_ms": res2.get("latency_ms"), "paid": False,
-                              "retried": True}
+                              "retried": True, "key_lane": self.key_lane,
+                              "llm_regen": self.llm_regen}
                         self.last_ai = ai
                         return chunk2, ai
                 except llm_provider.LLMUnavailable:
@@ -1618,7 +1649,7 @@ class FreeTalkSession:
                 label = "AI: 待ち（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason)
             ai = {"provider": self._llm_name, "state": state, "reason": e.reason,
                   "calls": self.calls, "max_calls": self.max_calls,
-                  "label": label, "paid": self._llm_is_paid}
+                  "label": label, "paid": self._llm_is_paid, "key_lane": self.key_lane}
             self.last_ai = ai
             return chunk, ai
 

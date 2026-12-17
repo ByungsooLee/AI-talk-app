@@ -508,6 +508,10 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
     style_text = (style_text or "").strip()
     with _lock:
         if cache_path.is_file():
+            try:
+                usage_mod.record_tts(paid, "gemini_tts", len(text), from_cache=True)
+            except Exception:
+                pass
             return cache_path.read_bytes(), "audio/wav"
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
         # 本文は verbatim。スタイルは speechMetadata（読み上げない）
@@ -615,6 +619,10 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, 
     rate = clamp_speaking_rate(speaking_rate if speaking_rate is not None else DEFAULT_SPEAKING_RATE)
     with _lock:
         if cache_path.is_file():
+            try:
+                usage_mod.record_tts(True, "chirp3_hd", len(text), from_cache=True)
+            except Exception:
+                pass
             return cache_path.read_bytes(), "audio/wav"
         headers, url = _google_tts_auth_header_and_url()
         body = {

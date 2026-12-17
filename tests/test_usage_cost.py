@@ -94,7 +94,9 @@ class UsageCostMathTests(unittest.TestCase):
         self.assertIsNotNone(f["fit_minutes"])
         # 10分想定の単価 ≈ 15
         self.assertAlmostEqual(f["yen_per_show_at_target"], 15.0, places=1)
-        self.assertEqual(f["month_cap_jpy"], 1500.0)
+        # 予測の天井はアプリ停止予算（APP_MONTHLY_BUDGET_JPY、既定 1200）
+        self.assertEqual(f["month_cap_jpy"], float(cost.MONTHLY_CAP_JPY))
+        self.assertEqual(f["month_cap_jpy"], 1200.0)
 
     def test_per_ai_table(self):
         shows = [

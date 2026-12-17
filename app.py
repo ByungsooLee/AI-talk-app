@@ -131,6 +131,7 @@ class AppState:
         self._catalogs = {}
         self.sessions = {}
         self.lock = threading.Lock()
+        # Notion 月次シードは初回 usage.snapshot() で best-effort（AppState 起動時は urlopen モックと衝突しうる）
 
     def catalog_for(self, profile):
         """選曲プロファイルごとのカタログ（起動時に一度読み込んで使い回す）。読めなければ既定のカタログ。"""
@@ -174,7 +175,7 @@ class AppState:
                 "default_cost_mode": "auto",
                 "cost_modes": [
                     {"value": "free", "label": {"ja": "無料のみ", "en": "Free only", "ko": "무료만"}},
-                    {"value": "auto", "label": {"ja": "自動（無料→足りなければ有料）", "en": "Auto (free→paid)", "ko": "자동(무료→유료)"}},
+                    {"value": "auto", "label": {"ja": "自動（開始時にキーレーン選択・途中切替なし）", "en": "Auto (key lane at start, no mid-show switch)", "ko": "자동(시작 시 키 레인·도중 전환 없음)"}},
                     {"value": "gachi", "label": {"ja": "ガチ", "en": "Paid", "ko": "유료"}},
                 ],
                 "ai_sfx_modes": [

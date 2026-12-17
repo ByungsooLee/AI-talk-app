@@ -903,11 +903,21 @@ def month_total_from_rows(rows: list[dict]) -> dict:
     """セッションIDごとに最新行だけを残して推定円を合算（途中経過の二重計上を避ける）。"""
     latest = latest_shows_from_rows(rows)
     total = round(sum(float(r.get("yen") or r.get("measured_jpy") or r.get("estimated_jpy") or 0) for r in latest), 1)
+    chirp = sum(int(r.get("chirp_chars") or 0) for r in latest)
+    gem_tts = sum(int(r.get("gemini_tts_chars") or 0) for r in latest)
+    tin = sum(int(r.get("llm_in_tokens") or 0) for r in latest)
+    tout = sum(int(r.get("llm_out_tokens") or 0) for r in latest)
+    paid_calls = sum(int(r.get("paid_llm_calls") or 0) for r in latest)
     now = _tokyo_now()
     return {
         "ok": True,
         "month": now.strftime("%Y-%m"),
         "yen_total": total,
+        "chirp_chars": chirp,
+        "gemini_tts_chars": gem_tts,
+        "llm_in_tokens": tin,
+        "llm_out_tokens": tout,
+        "paid_llm_calls": paid_calls,
         "sessions": len(latest),
         "rows_raw": len(rows),
         "label": "今月の推定（記録より）",

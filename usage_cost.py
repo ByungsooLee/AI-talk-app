@@ -3,7 +3,9 @@
 為替: 1 USD = 161.87 JPY（固定・オーナー指定）。
 Gemini 3.8 Flash TTS: 2026-12-31 まで $9/1M chars、以降 $18/1M。
 Chirp: 月 1M 無料のあと $30/1M。
-その他 LLM 単価は usage.py の定数を流用（コール単位の推定）。
+Gemini 3.5 Flash-Lite（有料）: 入力 $0.30 / 出力 $2.50 per 1M tokens
+  （ai.google.dev / AI Studio pricing・2026-12-17 確認。円換算は推定）。
+コール単位の ¥0.8 はトークン不明時のフォールバックのみ。
 """
 from __future__ import annotations
 
@@ -20,10 +22,22 @@ GEMINI_TTS_USD_PER_1M_UNTIL = 9.0
 GEMINI_TTS_USD_PER_1M_AFTER = 18.0
 GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで $9、翌日から $18
 
-# 予測の前提（オーナー目標）
+# Gemini 3.5 Flash-Lite paid tier（公式・推定円換算用）
+# Source: https://aistudio.google.com/docs/models/gemini-3.5-flash-lite (2026-12-17)
+GEMINI_FLASH_LITE_USD_PER_1M_INPUT = 0.30
+GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT = 2.50
+# OpenAI GPT-6 Luna（usage.py / 公式確認済み）
+OPENAI_USD_PER_1M_INPUT = 0.10
+OPENAI_USD_PER_1M_OUTPUT = 0.50
+
+# 予測の前提（オーナー目標）。表示用ハード天井は 1500、アプリ停止は APP_MONTHLY_BUDGET_JPY。
 FORECAST_SHOWS = 60
 FORECAST_MIN_PER_SHOW = 10.0
-MONTHLY_CAP_JPY = float(getattr(usage_mod, "PAID_MONTHLY_BUDGET_JPY", 1500) or 1500)
+MONTHLY_CAP_JPY = float(
+    getattr(usage_mod, "APP_MONTHLY_BUDGET_JPY", None)
+    or getattr(usage_mod, "PAID_MONTHLY_BUDGET_JPY", 1500)
+    or 1500
+)
 MIN_SHOWS_FOR_STRONG_FORECAST = 5
 
 
@@ -59,9 +73,42 @@ def gemini_tts_yen(chars: int, *, on: date | None = None) -> tuple[float, str]:
 
 
 def llm_call_yen_estimated(paid_calls: int) -> tuple[float, str]:
-    """コール単位の既存推定（トークン単価が無いプロバイダ向け）。"""
+    """コール単位の既存推定（トークン単価が無い／未計測時のフォールバック）。"""
     yen = float(paid_calls or 0) * float(usage_mod.JPY_PER_PAID_LLM_CALL)
     return round(yen, 2), "estimated"
+
+
+def llm_rates_usd_per_1m(provider: str | None = None) -> tuple[float, float]:
+    """(input_usd_per_1m, output_usd_per_1m)。未知プロバイダは Flash-Lite 推定。"""
+    p = (provider or "gemini_paid").strip().lower()
+    if p in ("openai",):
+        return OPENAI_USD_PER_1M_INPUT, OPENAI_USD_PER_1M_OUTPUT
+    # gemini / gemini_paid / groq 等: Flash-Lite 公式単価を推定に使う
+    return GEMINI_FLASH_LITE_USD_PER_1M_INPUT, GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT
+
+
+def llm_token_yen(
+    tin: int = 0,
+    tout: int = 0,
+    *,
+    provider: str | None = None,
+    tokens: int | None = None,
+) -> tuple[float, str]:
+    """トークン実測（または合計）からの推定円。tokens のみのときは入力扱い（保守的でないが単価は入力寄り）。
+
+    Flash-Lite 単価は公式 USD。円は USD_JPY 固定換算のため kind=estimated。
+    """
+    inn = max(0, int(tin or 0))
+    out = max(0, int(tout or 0))
+    if not inn and not out and tokens:
+        # 合計のみ: 入力 70% / 出力 30% に按分（短い返事向けの粗い推定）
+        t = max(0, int(tokens))
+        inn, out = int(t * 0.7), t - int(t * 0.7)
+    if not inn and not out:
+        return 0.0, "estimated"
+    in_u, out_u = llm_rates_usd_per_1m(provider)
+    usd = (inn / 1_000_000.0) * in_u + (out / 1_000_000.0) * out_u
+    return round(yen_from_usd(usd), 4), "estimated"
 
 
 def show_yen(
@@ -71,9 +118,15 @@ def show_yen(
     gemini_tts_chars: int = 0,
     month_chirp_before: int = 0,
     on: date | None = None,
+    llm_in_tokens: int = 0,
+    llm_out_tokens: int = 0,
+    llm_provider: str | None = None,
 ) -> dict[str, Any]:
-    """1番組の円内訳。"""
-    llm_y, llm_k = llm_call_yen_estimated(paid_llm_calls)
+    """1番組の円内訳。トークンがあればトークン単価、なければコール推定。"""
+    if llm_in_tokens or llm_out_tokens:
+        llm_y, llm_k = llm_token_yen(llm_in_tokens, llm_out_tokens, provider=llm_provider)
+    else:
+        llm_y, llm_k = llm_call_yen_estimated(paid_llm_calls)
     chirp_y, chirp_k = chirp_yen(chirp_chars, month_other_chars=month_chirp_before)
     gem_y, gem_k = gemini_tts_yen(gemini_tts_chars, on=on)
     total = round(llm_y + chirp_y + gem_y, 2)
