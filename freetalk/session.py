@@ -890,12 +890,14 @@ class FreeTalkSession:
         if not name:
             return None
         compact = re.sub(r"[\s　]+", "", t)
-        # JA: 「さとしです」「ゆうだよ」「みどりって呼んで」「けんとと申します」
+        # JA: 「さとしです」「みどりって呼んで」「けんとと申します」「名前はみどり」
         if re.search(r"[ぁ-んァ-ン一-龥]", compact):
             if re.fullmatch(
-                re.escape(name)
+                r"(?:私は|わたしは|俺は|僕は|ぼくは|名前は|なまえは)?"
+                + re.escape(name)
                 + r"(?:ですよ|です|だよ|だね|だ|でお願いします|"
                 r"って呼んで(?:ください|下さい)?|と呼んで(?:ください|下さい)?|"
+                r"って呼ばれて(?:ます|います)?|"
                 r"といいます|と言います|と申します)?"
                 + r"(?:、?(?:ちなみに|ところで|あと|よろしく(?:お願いします)?))?"
                 + r"[。．.!！…]*",
@@ -903,8 +905,11 @@ class FreeTalkSession:
             ):
                 return name
             return None
-        # EN: I'm X / Call me X / you can call me / my name's
-        if re.search(r"(i(?:'m| am)|call me|you can call me|my name)", t, re.I):
+        # EN: I'm X / Call me X / you can call me / my name's / I go by / It's X here
+        if re.search(
+            r"(i(?:'m| am)|call me|you can call me|i go by|my name|it'?s\s+\w+(\s+here)?)",
+            t, re.I,
+        ):
             return name
         # KO: X예요 / 제 이름은 X / …라고 불러 주세요
         if re.search(r"(입니다|이에요|예요|라고\s*해|불러|제\s*이름은)", t):
@@ -1849,17 +1854,33 @@ class FreeTalkSession:
                 out.append(ch)
         return "".join(out)
 
+    def _show_name_tokens(self) -> set[str]:
+        """番組名（全言語）を正規化して許可。"""
+        names = {
+            "teatender", "tea tender", "ティーテンダー", "てぃーてんだー",
+            "티텐더", "티텐다",
+        }
+        return {self._norm_closing_token(n) for n in names if n}
+
     def _closing_ordinary_ok(self, token: str) -> bool:
-        """挨拶・感謝・time/talk/today・話題語・ありふれた締め語は許可。"""
+        """挨拶・感謝・time/talk/today・番組名／話題題／ゲスト名・ありふれた締め語は許可。"""
         t = self._norm_closing_token(token)
         if not t:
+            return True
+        # 番組名（Tea Tender / ティーテンダー / 티텐더）
+        for sn in self._show_name_tokens():
+            if sn and (t == sn or sn in t or t in sn):
+                return True
+        # ゲスト自身の呼び名
+        gname = self._norm_closing_token(self.guest_name or "")
+        if gname and (t == gname or gname in t or t in gname):
             return True
         allow = {
             # JA
             "きょう", "今日", "ここ", "まで", "ありがとう", "ありがと", "聞いて", "聞い", "時間", "お時間",
             "話", "話題", "番組", "ラジオ", "今日は", "きょうは", "それでは", "じゃあ", "また",
             "うれしい", "嬉しい", "印象", "残り", "残っ", "おしま", "しまし", "いただき", "頂け",
-            "過ごせ", "過ご", "楽しい", "よかっ", "よか",
+            "過ごせ", "過ご", "楽しい", "よかっ", "よか", "ティーテンダー", "てぃーてんだー",
             # EN（短い機能語の部分一致はしない）
             "today", "thanks", "thank", "thankyou", "listening", "care", "time", "talk", "talking",
             "show", "all", "for", "now", "here", "session", "goodbye", "bye", "take", "thats",
@@ -1869,9 +1890,10 @@ class FreeTalkSession:
             "will", "would", "about", "and", "the", "are", "was", "were", "good", "day",
             "evening", "morning", "night", "see", "later", "until", "next", "come",
             "coming", "back", "heard", "hearing", "said", "saying", "words", "story", "stories",
+            "teatender", "tea", "tender",
             # KO
             "오늘", "여기", "고마", "감사", "들어", "줘서", "시간", "마칠", "마무리", "이야기",
-            "화제", "방송", "그럼", "이만", "들을", "함께", "나눈", "대화",
+            "화제", "방송", "그럼", "이만", "들을", "함께", "나눈", "대화", "티텐더",
         }
         if t in allow:
             return True
@@ -1892,7 +1914,7 @@ class FreeTalkSession:
             if wn and (t == wn or (len(wn) >= 3 and (t in wn or wn in t))):
                 return True
         title = self._norm_closing_token(str((self.topic or {}).get("title") or ""))
-        if t and title and len(t) >= 3 and (t in title or title in t):
+        if t and title and len(t) >= 2 and (t in title or title in t):
             return True
         return False
 
@@ -1954,12 +1976,15 @@ class FreeTalkSession:
             for u in self._full_guest_utterances()
             if self._is_quoteable_guest_utterance(u)
         }
+        title_n = self._norm_closing_token(str((self.topic or {}).get("title") or ""))
         for q in quotes:
             qn = self._norm_closing_token(re.sub(r"[。．.!！?？]+$", "", q.strip()))
             if not qn:
                 continue
-            # 短い普通フレーズのみ ordinary 扱い（長文引用はゲスト一致が必要）
-            if len(qn) <= 10 and self._closing_ordinary_ok(q):
+            # 話題タイトル全文／番組名／ゲスト名の引用は許可
+            if self._closing_ordinary_ok(q):
+                continue
+            if title_n and (qn == title_n or title_n in qn or qn in title_n):
                 continue
             if self._is_backchannel_utterance(q) or self._is_negation_utterance(q):
                 return True

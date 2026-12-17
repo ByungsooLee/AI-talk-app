@@ -328,18 +328,48 @@ NAME_NEGATION_RE = re.compile(
     r"없어요|딱히|별로(?:\s*없)?|모르겠어요|생각\s*안\s*나|없는데요|없어요)",
     re.I,
 )
-# 場所・時間・物の短句（呼び名ではない）。ひらがな名そのものはここに入れない。
-NAME_PLACE_TIME_RE = re.compile(
-    r"(駅|公園|学校|会社|店|カフェ|家|うち|部屋|図書館|病院|空港|海|山|"
-    r"朝|昼|夜|今朝|今朝|今日|昨日|明日|週末|午前|午後|"
-    r"station|park|school|office|cafe|home|room|library|morning|evening|night|"
-    r"today|yesterday|tomorrow|weekend|"
-    r"역|공원|학교|회사|카페|집|방|도서관|아침|저녁|밤|오늘|어제|내일)",
+# 場所・時間・物：候補全体がこれと一致するときだけ拒否（部分一致禁止：山本/海斗/朝倉 等を殺さない）。
+NAME_PLACE_TIME_WHOLE = frozenset({
+    "駅", "公園", "学校", "会社", "店", "カフェ", "家", "うち", "部屋", "図書館", "病院", "空港", "海", "山",
+    "朝", "昼", "夜", "今朝", "今日", "昨日", "明日", "週末", "午前", "午後",
+    "station", "park", "school", "office", "cafe", "home", "room", "library",
+    "morning", "evening", "night", "today", "yesterday", "tomorrow", "weekend",
+    "역", "공원", "학교", "회사", "카페", "집", "방", "도서관", "아침", "저녁", "밤", "오늘", "어제", "내일",
+})
+# 助詞・前置詞終わりの短句（「駅で」「朝に」「from park」等）
+NAME_PLACE_TIME_PHRASE_RE = re.compile(
+    r"^.+(で|に|へ|から|まで|에서|으로|로|에|의)$|"
+    r"^(at|in|on|from|to|near)\s+\w+$",
     re.I,
 )
-NAME_PLACE_TIME_END_RE = re.compile(
-    r".{1,10}(で|に|へ|から|まで)$"
+# 動詞・コピュラ終わりの短句
+NAME_PLACE_TIME_PRED_RE = re.compile(
+    r"(行った|行って|来た|来て|した|して|ある|いる|だった|です|ます|"
+    r"went|going|was|were|is|are|"
+    r"갔어|가요|했어요|입니다)$",
+    re.I,
 )
+
+
+def _is_place_time_object_name(bare: str) -> bool:
+    """全体一致・助詞終わり句・述語終わり句だけを場所/時間として拒否。"""
+    b = (bare or "").strip()
+    if not b:
+        return False
+    # 純ひらがなの短い名は場所語チェック対象外（はるな 等）。カタカナ語（カフェ）は対象。
+    if re.fullmatch(r"[ぁ-ん]{2,8}", b):
+        return False
+    low = b.lower()
+    if b in NAME_PLACE_TIME_WHOLE or low in NAME_PLACE_TIME_WHOLE:
+        return True
+    if NAME_PLACE_TIME_PHRASE_RE.match(b) and len(b) <= 12:
+        return True
+    if NAME_PLACE_TIME_PRED_RE.search(b) and len(b) <= 14:
+        # 「山です」のような場所+コピュラ。ただし名乗り「Xです」は extract 側で核を取る。
+        stem = re.sub(r"(です|ます|だよ|だね|이에요|예요|입니다)$", "", b)
+        if stem in NAME_PLACE_TIME_WHOLE or stem.lower() in NAME_PLACE_TIME_WHOLE:
+            return True
+    return False
 
 # フィラー・あいづちの種（長音ゆれ含む）
 NAME_FILLER_RE = re.compile(
@@ -404,7 +434,10 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
     low = bare.lower()
     low_nospace = re.sub(r"\s+", "", low)
 
-    if len(bare) <= 1 or re.fullmatch(r"[A-Za-z]", bare):
+    # ラテン1文字は拒否。ハングル1音節名（준 等）は許可。
+    if re.fullmatch(r"[A-Za-z]", bare):
+        return True
+    if len(bare) <= 1 and not re.fullmatch(r"[가-힣]", bare):
         return True
     if re.search(r"[？?]", raw):
         return True
@@ -415,10 +448,8 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
         return True
     if NAME_NEGATION_RE.search(bare) or NAME_NEGATION_RE.search(raw.strip()):
         return True
-    # 場所・時間・物の短句（「駅で」「朝に」「公園」等）。純ひらがなの短い名は除外。
-    if NAME_PLACE_TIME_RE.search(bare) and not re.fullmatch(r"[ぁ-んァ-ンー]{2,8}", bare):
-        return True
-    if NAME_PLACE_TIME_END_RE.match(bare) and len(bare) <= 10:
+    # 場所・時間・物：全体一致または句のみ（部分一致しない）
+    if _is_place_time_object_name(bare):
         return True
     # フィラーは長音を除いても判定
     filler_probe = re.sub(r"[ー−–]", "", bare)
@@ -538,7 +569,10 @@ def _valid_name_token(name: str, lang: str = "ja") -> str | None:
     含まれていても、それだけで落とさない。
     """
     n = (name or "").strip().strip("「」『』\"'")
-    if not n or len(n) < 2 or re.fullmatch(r"[A-Za-z]", n):
+    if not n or re.fullmatch(r"[A-Za-z]", n):
+        return None
+    # ハングル1音節は許可。それ以外の1文字は拒否。
+    if len(n) < 2 and not (lang == "ko" and re.fullmatch(r"[가-힣]", n)):
         return None
     # 硬上限（一文を名前にしない）
     if lang == "ja" and len(n) > 8:
@@ -549,16 +583,14 @@ def _valid_name_token(name: str, lang: str = "ja") -> str | None:
         return None
     if len(n) > 16:
         return None
-    if n in ("は", "が", "を", "に", "で", "と", "も", "の"):
+    if n in ("は", "が", "を", "に", "で", "と", "も", "의"):
         return None
     # 呼び名そのものが文末述語・丁寧形なら拒否（部分一致のブロックリストは使わない）
     if re.search(r"(です|ます|ました|でした|だよ|だね|あるよ|ないよ)$", n):
         return None
     if NAME_SHORT_REPLY_RE.match(n) or NAME_NEGATION_RE.search(n):
         return None
-    if NAME_PLACE_TIME_RE.search(n) and not re.fullmatch(r"[ぁ-んァ-ンー]{2,8}", n):
-        return None
-    if NAME_PLACE_TIME_END_RE.match(n) and len(n) <= 10:
+    if _is_place_time_object_name(n):
         return None
     if is_not_a_name(n, lang):
         return None
@@ -594,10 +626,10 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     # --- 明示パターンを先に（丁寧接尾があっても核を取る） ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         m = re.search(
-            r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
-            r"([^\s　、。！？!?]{2,16}?)"
+            r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは|名前は|なまえは)?\s*"
+            r"([^\s　、。！？!?]{1,16}?)"
             r"(?:って呼んで(?:ください|下さい)?|と呼んで(?:ください|下さい)?|"
-            r"でお願いします|といいます|と言います|と申します|っていう|"
+            r"って呼ばれて(?:ます|います)?|でお願いします|といいます|と言います|と申します|っていう|"
             r"ですよ|です|だよ|だね|だ)"
             + _ja_trail,
             t,
@@ -606,9 +638,17 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
             got = _valid_name_token(m.group(1), "ja")
             if got:
                 return got
+        m = re.search(
+            r"(?:名前は|なまえは)\s*([^\s　、。！？!?]{1,12})",
+            t,
+        )
+        if m:
+            got = _valid_name_token(m.group(1), "ja")
+            if got:
+                return got
         # 「…って呼んで」が文中
         m = re.search(
-            r"([^\s　、。！？!?]{2,12})(?:って呼んで|と呼んで|と申します)",
+            r"([^\s　、。！？!?]{1,12})(?:って呼んで|と呼んで|と申します|って呼ばれて)",
             t,
         )
         if m:
@@ -617,37 +657,39 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
                 return got
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
-        m = re.search(
-            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{2,12})\s*"
-            r"(?:입니다|이에요|예요|이야|"
-            r"(?:이)?라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)|"
-            r"로\s*불러\s*(?:요|주세요)?)"
-            + _ko_trail,
-            t,
-        )
-        if m:
-            got = _valid_name_token(m.group(1), "ko")
-            if got:
-                return got
-        m = re.search(
-            r"제\s*이름은\s*([가-힣A-Za-z0-9]{2,12})",
-            t,
-        )
-        if m:
-            got = _valid_name_token(m.group(1), "ko")
-            if got:
-                return got
+        # 이라고 を先に（준이라고 → 준）。라고 を先にすると「준이」+「라고」で誤抽出する。
+        for pat in (
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"이라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)",
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)",
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"(?:입니다|이에요|예요|이야|로\s*불러\s*(?:요|주세요)?)",
+            r"([가-힣A-Za-z0-9]{1,12})\s*이라고\s*(?:불러\s*(?:요|주세요)?|해\s*주)",
+            r"([가-힣A-Za-z0-9]{1,12})\s*라고\s*(?:불러\s*(?:요|주세요)?|해\s*주)",
+            r"제\s*이름은\s*([가-힣A-Za-z0-9]{1,12})",
+        ):
+            m = re.search(pat + _ko_trail, t)
+            if not m:
+                m = re.search(pat, t)
+            if m:
+                got = _valid_name_token(m.group(1), "ko")
+                if got:
+                    return got
 
     m = re.search(
-        r"(?:i(?:'m| am)|call me|you can call me|my name(?:'s| is))\s+"
-        r"([A-Za-z][A-Za-z0-9_\-]{0,20})"
+        r"(?:i(?:'m| am)|call me|you can call me|i go by|my name(?:'s| is)|"
+        r"it'?s)\s+([A-Za-z][A-Za-z0-9_\-]{0,20})"
+        r"(?:\s+here)?"
         + _en_trail,
         low,
     )
     if m:
         raw = re.search(
-            r"(?:I(?:'m| am)|[Cc]all me|[Yy]ou can call me|[Mm]y name(?:'s| is))\s+"
-            r"([A-Za-z][A-Za-z0-9_\-]{0,20})",
+            r"(?:I(?:'m| am)|[Cc]all me|[Yy]ou can call me|[Ii] go by|"
+            r"[Mm]y name(?:'s| is)|[Ii]t'?s)\s+"
+            r"([A-Za-z][A-Za-z0-9_\-]{0,20})"
+            r"(?:\s+[Hh]ere)?",
             t,
         )
         got = _valid_name_token((raw.group(1) if raw else m.group(1)), "en")
@@ -678,7 +720,7 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
         compact_ko = _strip_punct(t.strip())
-        if 2 <= len(compact_ko) <= 8 and not re.search(r"[?？.]", t):
+        if 1 <= len(compact_ko) <= 8 and not re.search(r"[?？.]", t):
             got = _valid_name_token(compact_ko, "ko")
             if got:
                 return got

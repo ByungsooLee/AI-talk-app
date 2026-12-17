@@ -2,25 +2,36 @@
  "lang": "en",
  "lottery": false,
  "topic_id": "e2e_en_spare_key",
- "persona": "Short answers. Spare key.",
+ "persona": "English, yes/no and one-word choices; silence once",
  "steps": [
   {
-   "say": "Call me Pat",
-   "tag": "name",
-   "expect": {
-    "name": "Pat"
-   }
+   "say": "Sam",
+   "tag": "name"
   },
   {
-   "say": "yeah",
-   "tag": "short",
+   "say": "yes",
+   "tag": "yes",
    "expect": {
     "echo_ignored": false
    }
   },
   {
-   "say": "I leave a spare key with my neighbor",
-   "tag": "detail"
+   "say": "same",
+   "tag": "choice_same",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "silence": true,
+   "rounds": 2
+  },
+  {
+   "say": "different",
+   "tag": "choice_diff",
+   "expect": {
+    "echo_ignored": false
+   }
   },
   {
    "wrap": true

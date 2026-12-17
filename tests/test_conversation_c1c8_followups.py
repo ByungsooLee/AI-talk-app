@@ -616,9 +616,21 @@ class BundledTopicLookupTests(unittest.TestCase):
 
 
 class ClosingInventCorpusTests(unittest.TestCase):
-    """普通の ja/en/ko 締めはほぼ通す（目標: 不合格 <10%）。"""
+    """普通の ja/en/ko 締めはほぼ通す（目標: 不合格 <10%、コーパス ≥30）。
+
+    番組名・話題タイトル・ゲスト名を含む普通の締めも許可する。
+    """
+
+    TOPIC = {
+        "id": "t_corpus",
+        "title": "机のマグカップに刺さった鉛筆",
+        "summary": "",
+        "viewpoints": [], "questions": [], "tags": [], "neta": [],
+        "source": "notion",
+    }
 
     CORPUS = [
+        # JA ordinary
         "きょうはお時間をいただき、ありがとう。ここまでにします。",
         "話を聞けてうれしかったです。きょうはここまで。聞いてくれて、ありがとう。",
         "それでは、きょうはここまでにしましょう。ありがとう。",
@@ -627,6 +639,14 @@ class ClosingInventCorpusTests(unittest.TestCase):
         "お時間をいただきありがとう。じゃあ、ここまで。",
         "今日はここまでです。聞いてくれてありがとう。",
         "それではおしまいです。ありがとう。",
+        "ここまでにしますね。また今度。",
+        "きょうはお預かりした話を大事にします。ありがとう。",
+        # JA show / topic / guest
+        "ティーテンダーの時間、ありがとう。きょうはここまで。",
+        "Tea Tender、きょうもありがとう。ここまで。",
+        "きょうの話題「机のマグカップに刺さった鉛筆」を聞けてよかったです。",
+        "みどりさん、きょうはありがとう。ここまで。",
+        # EN ordinary + show
         "That's all for today. Thanks for listening.",
         "Thanks for your time today. Take care.",
         "I'll wrap up here. Thanks for talking with me.",
@@ -635,18 +655,36 @@ class ClosingInventCorpusTests(unittest.TestCase):
         "I'll leave it there for today. Thank you.",
         "Appreciate the time. That's all for now.",
         "Thanks for sharing your time today.",
+        "Thanks for being here on Tea Tender today.",
+        "Tea Tender wrapping up — thanks for listening.",
+        "Thanks for Midori's time today. Bye for now.",
+        # KO ordinary + show
         "오늘은 여기까지예요. 들어 줘서 고마워요.",
         "시간 내 줘서 고마워요. 여기서 마칠게요.",
         "오늘 이야기 고마워요. 이만 마칠게요.",
         "그럼 여기서 마칠게요. 고마워요.",
         "오늘 시간 고마워요. 들어 줘서 감사해요.",
         "여기서 마무리할게요. 고마워요.",
+        "티텐더와 함께한 시간, 고마워요. 이만 마칠게요.",
     ]
 
     def test_ordinary_closings_pass_under_10_percent(self):
-        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
-        s.turns.append({"role": "listener", "text": "部活の帰りにウォークマンで聴いてた"})
-        rejected = [c for c in self.CORPUS if s._closing_invents_ungrounded_facts(c)]
+        self.assertGreaterEqual(len(self.CORPUS), 30)
+        # JA/EN/KO を同じコーパスで見る。ゲスト名は言語別に差し替えて合算。
+        guest_by_lang = {"ja": "みどり", "en": "Midori", "ko": "미도리"}
+        rejected = []
+        for c in self.CORPUS:
+            if re.search(r"[가-힣]", c):
+                lang = "ko"
+            elif re.search(r"[ぁ-んァ-ン一-龥]", c):
+                lang = "ja"
+            else:
+                lang = "en"
+            s = FreeTalkSession(self.TOPIC, lang=lang, llm="mock", lottery=False, cost_mode="free")
+            s.guest_name = guest_by_lang[lang]
+            s.turns.append({"role": "listener", "text": "部活の帰りにウォークマンで聴いてた"})
+            if s._closing_invents_ungrounded_facts(c):
+                rejected.append(c)
         rate = len(rejected) / len(self.CORPUS)
         self.assertLess(
             rate, 0.10,
@@ -752,24 +790,74 @@ class UnclearQuoteSurfaceTests(unittest.TestCase):
 
 
 class PlaceTimeNameRejectTests(unittest.TestCase):
-    def test_place_time_phrases_rejected_hiragana_kept(self):
-        for raw in ("駅で", "朝に", "公園", "カフェで", "夜まで", "today", "학교"):
-            self.assertIsNone(lottery_topics.extract_guest_name(raw, "ja"), raw)
-            self.assertTrue(lottery_topics.is_not_a_name(raw, "ja"), raw)
-        self.assertEqual(lottery_topics.extract_guest_name("はるな", "ja"), "はるな")
-        self.assertEqual(lottery_topics.extract_guest_name("みどり", "ja"), "みどり")
+    def test_place_time_whole_only_keeps_names_with_place_chars(self):
+        # 全体一致・助詞句だけ拒否。部分一致で山本/海斗/朝倉 等を落とさない。
+        keep = [
+            ("山本", "ja"), ("海斗", "ja"), ("朝倉", "ja"), ("夜叉", "ja"), ("家康", "ja"),
+            ("はるな", "ja"), ("みどり", "ja"),
+            ("Parker", "en"), ("Nightingale", "en"),
+            ("준", "ko"), ("산", "ko"), ("바다", "ko"),
+        ]
+        for raw, lang in keep:
+            self.assertEqual(lottery_topics.extract_guest_name(raw, lang), raw, raw)
+            self.assertFalse(lottery_topics.is_not_a_name(raw, lang), raw)
+
+        reject = [
+            ("駅で", "ja"), ("朝に", "ja"), ("公園", "ja"), ("カフェで", "ja"), ("夜まで", "ja"),
+            ("山", "ja"), ("海", "ja"), ("朝", "ja"), ("夜", "ja"), ("家", "ja"),
+            ("park", "en"), ("home", "en"), ("night", "en"), ("Park", "en"),
+            ("today", "en"), ("학교", "ko"), ("집", "ko"), ("밤", "ko"),
+        ]
+        for raw, lang in reject:
+            self.assertIsNone(lottery_topics.extract_guest_name(raw, lang), raw)
+            self.assertTrue(lottery_topics.is_not_a_name(raw, lang), raw)
+
+    def test_one_syllable_korean_names_accepted(self):
+        for raw in ("준", "산", "강", "윤"):
+            self.assertEqual(lottery_topics.extract_guest_name(raw, "ko"), raw, raw)
+            self.assertFalse(lottery_topics.is_not_a_name(raw, "ko"), raw)
 
     def test_late_intro_phrasings_ja_en_ko(self):
         cases = [
+            ("みどりです", "ja", "みどり"),
             ("みどりって呼んで", "ja", "みどり"),
             ("けんとと申します", "ja", "けんと"),
+            ("名前はゆう", "ja", "ゆう"),
+            ("なまえははるなです", "ja", "はるな"),
             ("You can call me Sam", "en", "Sam"),
             ("My name's Alex", "en", "Alex"),
-            ("준이라고 불러 주세요", "ko", "준이"),
+            ("I go by Riley", "en", "Riley"),
+            ("It's Pat here", "en", "Pat"),
+            ("Call me Drew", "en", "Drew"),
+            ("준이라고 불러 주세요", "ko", "준"),
             ("제 이름은 민수예요", "ko", "민수"),
+            ("하늘이에요", "ko", "하늘"),
+            ("민수라고 해 주세요", "ko", "민수"),
         ]
         for raw, lang, want in cases:
             self.assertEqual(lottery_topics.extract_guest_name(raw, lang), want, raw)
+
+        s_ja = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        self.assertEqual(s_ja._try_late_name("みどりって呼んで"), "みどり")
+        self.assertEqual(s_ja._try_late_name("けんとと申します"), "けんと")
+        self.assertEqual(s_ja._try_late_name("名前はゆう"), "ゆう")
+        self.assertIsNone(s_ja._try_late_name("はい"))
+        self.assertIsNone(s_ja._try_late_name("わかりました"))
+        self.assertIsNone(s_ja._try_late_name("部活の帰りに聴いてた"))
+
+        s_en = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        self.assertEqual(s_en._try_late_name("You can call me Sam"), "Sam")
+        self.assertEqual(s_en._try_late_name("My name's Alex"), "Alex")
+        self.assertEqual(s_en._try_late_name("I go by Riley"), "Riley")
+        self.assertEqual(s_en._try_late_name("It's Pat here"), "Pat")
+        self.assertIsNone(s_en._try_late_name("yeah"))
+        self.assertIsNone(s_en._try_late_name("I was listening to music"))
+
+        s_ko = FreeTalkSession(SONG, lang="ko", llm="mock", lottery=False, cost_mode="free")
+        self.assertEqual(s_ko._try_late_name("준이라고 불러 주세요"), "준")
+        self.assertEqual(s_ko._try_late_name("제 이름은 민수예요"), "민수")
+        self.assertIsNone(s_ko._try_late_name("네"))
+        self.assertIsNone(s_ko._try_late_name("알겠습니다"))
 
 
 class BracketSanitizeTests(unittest.TestCase):

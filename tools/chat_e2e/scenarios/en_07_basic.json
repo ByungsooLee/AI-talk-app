@@ -2,7 +2,7 @@
  "lang": "en",
  "lottery": false,
  "topic_id": "e2e_en_coat_buttons",
- "persona": "English, cooperative. Coat buttons.",
+ "persona": "English, cooperative",
  "steps": [
   {
    "say": "I'm Sam",
@@ -12,11 +12,11 @@
    }
   },
   {
-   "say": "My winter coat lost a button last year",
+   "say": "I used to play Late Bus on loop in high school.",
    "tag": "detail1"
   },
   {
-   "say": "I replaced it with a mismatched one from a spare tin",
+   "say": "Mostly on the ride home from practice.",
    "tag": "detail2"
   },
   {

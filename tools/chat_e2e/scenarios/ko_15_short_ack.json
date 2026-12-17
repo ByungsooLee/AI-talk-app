@@ -2,25 +2,28 @@
  "lang": "ko",
  "lottery": false,
  "topic_id": "e2e_ko_eraser_crumbs",
- "persona": "짧은 긍정.",
+ "persona": "한국어 짧은 대답(네/있어요)만. 노래 아닌 화제.",
  "steps": [
   {
-   "say": "서연이에요",
+   "say": "저는 하늘이에요",
    "tag": "name",
    "expect": {
-    "name": "서연"
+    "name": "하늘"
    }
   },
   {
-   "say": "같아요",
-   "tag": "ack",
+   "say": "네",
+   "tag": "short_ne",
    "expect": {
     "echo_ignored": false
    }
   },
   {
-   "say": "시험 전에 지우개 가루가 많아져요",
-   "tag": "detail"
+   "say": "있어요",
+   "tag": "short_isso",
+   "expect": {
+    "echo_ignored": false
+   }
   },
   {
    "wrap": true

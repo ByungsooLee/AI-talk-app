@@ -2,7 +2,7 @@
  "lang": "en",
  "lottery": false,
  "topic_id": "e2e_en_spare_key",
- "persona": "English two-choice answers only after host offers a seeded choice. Test-only topic.",
+ "persona": "English two-choice answers only after host offers a seeded choice. Non-song topic.",
  "steps": [
   {
    "say": "Call me Drew",
@@ -12,12 +12,12 @@
    }
   },
   {
-   "say": "I leave a spare key with my neighbor",
+   "say": "I always pack a spare charger",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
     "must_pickup": [
-     "key"
+     "charger"
     ],
     "host_not_contains": [
      "playlist",
@@ -37,7 +37,7 @@
    }
   },
   {
-   "seed_host": "More like leaving it with someone, or hiding it yourself?",
+   "seed_host": "More like packing light, or bringing extras just in case?",
    "tag": "offer_choice_2"
   },
   {

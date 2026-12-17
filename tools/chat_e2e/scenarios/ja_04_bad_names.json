@@ -2,26 +2,30 @@
  "lang": "ja",
  "lottery": false,
  "topic_id": "e2e_ja_ice_glass",
- "persona": "悪い名乗りを弾く。",
+ "persona": "名前でない返事(はい/分かりました/ええと)→最終的に名乗る or 既定名",
  "steps": [
   {
    "say": "はい",
-   "tag": "bad_name"
-  },
-  {
-   "say": "わかりました",
-   "tag": "bad_name2"
-  },
-  {
-   "say": "はるかです",
-   "tag": "name",
+   "tag": "ack",
    "expect": {
-    "name": "はるか"
+    "name": null
    }
   },
   {
-   "say": "氷の音、静かな部屋だとよく聞こえる",
-   "tag": "detail"
+   "say": "分かりました",
+   "tag": "ack2"
+  },
+  {
+   "say": "それで、何を話すの？",
+   "tag": "question_back"
+  },
+  {
+   "say": "ええと",
+   "tag": "filler"
+  },
+  {
+   "say": "よく聴いてた曲はあるよ",
+   "tag": "answer"
   },
   {
    "wrap": true

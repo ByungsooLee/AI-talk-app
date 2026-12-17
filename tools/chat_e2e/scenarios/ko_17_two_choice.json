@@ -2,7 +2,7 @@
  "lang": "ko",
  "lottery": false,
  "topic_id": "e2e_ko_eraser_crumbs",
- "persona": "한국어 이택 답은 호스트가 이택을 낸 뒤에만. 테스트 전용 화제.",
+ "persona": "한국어 이택 답은 호스트가 이택을 낸 뒤에만. 노래 아닌 화제.",
  "steps": [
   {
    "say": "하늘이에요",
@@ -12,12 +12,12 @@
    }
   },
   {
-   "say": "지우개 가루를 손으로 쓸어요",
+   "say": "빵 부스러기 과자가 생각나요",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
     "must_pickup": [
-     "지우개"
+     "과자"
     ],
     "host_not_contains": [
      "노래",
@@ -37,12 +37,12 @@
    }
   },
   {
-   "seed_host": "손으로 쓰는 편이에요, 아니면 후 하고 부는 편이에요?",
+   "seed_host": "집에서 먹던 편이에요, 아니면 가게에서 사 먹던 편이에요?",
    "tag": "offer_choice_2"
   },
   {
-   "say": "손이요",
-   "tag": "choice_hand",
+   "say": "집이요",
+   "tag": "choice_home",
    "expect": {
     "echo_ignored": false
    }

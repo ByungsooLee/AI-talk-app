@@ -2,27 +2,25 @@
  "lang": "ko",
  "lottery": false,
  "topic_id": "e2e_ko_bus_window",
- "persona": "부정 위주.",
+ "persona": "짧은 부정만. 노래 아닌 화제. 없는 내용을 지어내지 않기.",
  "steps": [
   {
-   "say": "준이에요",
+   "say": "지민이에요",
    "tag": "name",
    "expect": {
-    "name": "준이"
+    "name": "지민"
    }
   },
   {
    "say": "딱히 없어요",
-   "tag": "neg1",
+   "tag": "neg",
    "expect": {
-    "echo_ignored": false
-   }
-  },
-  {
-   "say": "모르겠어요",
-   "tag": "neg2",
-   "expect": {
-    "echo_ignored": false
+    "echo_ignored": false,
+    "host_not_contains": [
+     "카페라떼",
+     "산책로 노래",
+     "플레이리스트"
+    ]
    }
   },
   {

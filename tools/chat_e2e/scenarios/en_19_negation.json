@@ -5,24 +5,33 @@
  "persona": "English negation-only replies. Non-song. No invented content.",
  "steps": [
   {
-   "say": "I'm Kim",
+   "say": "I'm Casey",
    "tag": "name",
    "expect": {
-    "name": "Kim"
+    "name": "Casey"
    }
   },
   {
-   "say": "not really",
-   "tag": "neg1",
+   "say": "Nothing really comes to mind",
+   "tag": "neg",
    "expect": {
-    "echo_ignored": false
+    "echo_ignored": false,
+    "host_not_contains": [
+     "charger playlist",
+     "coffee latte",
+     "walkman"
+    ]
    }
   },
   {
-   "say": "nothing in particular",
+   "say": "Still nothing in particular",
    "tag": "neg2",
    "expect": {
-    "echo_ignored": false
+    "echo_ignored": false,
+    "host_not_contains": [
+     "playlist",
+     "latte"
+    ]
    }
   },
   {

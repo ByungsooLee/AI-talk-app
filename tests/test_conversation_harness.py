@@ -41,7 +41,7 @@ class StructuralNameJudgeTests(unittest.TestCase):
         self.assertEqual(lottery_topics.extract_guest_name("みどりって呼んで", "ja"), "みどり")
         self.assertEqual(lottery_topics.extract_guest_name("みどりでお願いします", "ja"), "みどり")
         self.assertEqual(lottery_topics.extract_guest_name("Call me Alex", "en"), "Alex")
-        self.assertEqual(lottery_topics.extract_guest_name("준이라고 불러 주세요", "ko"), "준이")
+        self.assertEqual(lottery_topics.extract_guest_name("준이라고 불러 주세요", "ko"), "준")
 
     def test_llm_parse_none(self):
         self.assertIsNone(lottery_topics.parse_llm_name_reply("NONE"))
