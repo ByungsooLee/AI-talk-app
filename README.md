@@ -46,7 +46,22 @@ python3 app.py --port 8768 --llm gemini    # 返事に Gemini 無料枠（GEMINI
 - `PORT`：待ち受けポート（既定 `8765`。`--port` で上書き可。Render は自動で注入）
 
 ### 無料／ガチ（有料）の切替
-`/play` の ⚙ で LLM・声を「無料時」「ガチ時」それぞれ選べます（端末の localStorage）。番組開始時または途中の「ガチ」トグルで切替でき、会話は消えません。キーが無い・日次上限・月予算（目安）に達したときは自動で無料側へ落ちます。残枠は `/api/usage` と画面の「AI残枠」に出ます（推定。Groq の rate-limit ヘッダがあるときだけ実測）。
+`/play` の ⚙ で LLM・声を「開発・テスト（無料キー）」「本番ゲスト（有料キー）」それぞれ選べます（端末の localStorage）。両キー併用は手動切替です（自動で有料へ上がりません）。番組開始時または途中の「ガチ」トグルで切替でき、会話は消えません。キーが無い・日次上限・月予算（目安）に達したときは無料側へ落ちます。残枠は `/api/usage` と画面の「AI残枠」に出ます（推定。Groq の rate-limit ヘッダがあるときだけ実測）。
+
+## Chirp 3 HD Algieba 聞き比べ
+
+有料 TTS の既定は **Chirp 3 HD Algieba**（ja / en / ko）。Gemini TTS の **dandy_algieba** は ⚙ で A/B 聞き比べ用に残せます（実音声の一括生成はしない・手動の「▶ 試す」のみ）。
+
+1. `/play` を開き、右上の **⚙** を開く。
+2. キーレーンを **本番ゲスト（有料キー）**（または両キー併用）にし、声（有料）を **Chirp 3 HD（既定 Algieba）** にする。
+3. 「Chirp 3 HD の声」で **Algieba** が選ばれていることを確認し、▶ 試す（サンプル文は言語ごと）。
+4. 比較用に声を **Gemini TTS** にし、スタイル **ダンディー（Algieba）** で同じサンプルを ▶ 試す。
+5. Chirp は speakingRate のみ（SSML スタイルなし）。既定レートは約 **0.95**（Gemini／端末のテンポとは別）。
+
+サンプル文（`VOICE_COMPARE_LINES`）:
+- ja: きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。
+- en: This is Tea Tender. Tell me one short thought of yours.
+- ko: 오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.
 
 ## Renderで自分専用URLにする（無料）
 

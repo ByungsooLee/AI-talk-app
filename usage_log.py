@@ -290,6 +290,19 @@ def _commit_chirp_month_unlocked(chars: int) -> None:
     _chirp_month_chars += max(0, int(chars))
 
 
+def chirp_free_monthly_remaining() -> dict:
+    """Chirp 月次無料枠（1M 文字）の残量。プロセス内カウンタベースの目安。"""
+    with _lock:
+        used, free = _chirp_month_state_unlocked()
+    rem = max(0, int(free) - int(used))
+    return {
+        "used": int(used),
+        "free_monthly": int(free),
+        "remaining": rem,
+        "label": "Chirp無料枠（月1M文字・プロセス内目安）",
+    }
+
+
 def get_or_create(session_id: str) -> SessionAcc | None:
     sid = (session_id or "").strip()
     if not sid:

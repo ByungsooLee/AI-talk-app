@@ -182,6 +182,8 @@ class FreeTalkSession:
         self._unclear_flagged_utterances: list[str] = []  # 誤認識確認中のゲスト発話
         self._pending_template_override: str | None = None
         self._closing_regen_used = False
+        # ゲスト事実（未確認を断定しない）
+        self.guest_facts: list[dict] = []  # {surface, status: confirmed|unconfirmed|denied}
         # 冒頭おみくじ
         self.lottery_enabled = True if lottery is None else bool(lottery)
         try:
@@ -195,6 +197,8 @@ class FreeTalkSession:
         # 開口：名乗り → 第一質問
         self.opening_stage = "await_name" if self.lottery_enabled else "off"  # await_name|done|off
         self.guest_name: str | None = None
+        self.name_state = "unasked"  # unasked|candidate|confirmed|rejected
+        self._name_candidate: str | None = None
         self.name_nudged = False
         self.invite_nudge_count = 0
         self._nudge_lines_used: list[str] = []
@@ -506,6 +510,62 @@ class FreeTalkSession:
         if compact.lower() in shorts or s.strip().lower() in shorts:
             return True
         return len(compact) <= 3
+
+    def last_host_question(self) -> str:
+        """直近のホスト質問（host_questions[-1]）。無ければ空。"""
+        if not self.host_questions:
+            return ""
+        return str(self.host_questions[-1] or "")
+
+    def short_reply_to_last_question(self, text: str | None = None) -> bool:
+        """短い承認／選択答えを、直前のホスト質問への返答として扱うか。"""
+        return bool(self.last_host_question()) and self._is_short_reply(text)
+
+    def _conversation_state_fields(self) -> dict:
+        """パック／計測用の会話状態スナップショット。"""
+        return {
+            "name_state": self.name_state,
+            "name_candidate": self._name_candidate,
+            "guest_facts": list(self.guest_facts),
+            "last_host_question": self.last_host_question(),
+            "short_reply_to_last_question": self.short_reply_to_last_question(),
+        }
+
+    def _set_name_candidate(self, name: str) -> None:
+        self._name_candidate = (name or "").strip() or None
+        self.name_state = "candidate"
+
+    def confirm_guest_name(self, name: str | None = None) -> str | None:
+        """候補を確定名にする。candidate → confirmed。"""
+        n = (name if name is not None else self._name_candidate) or ""
+        n = n.strip()
+        if not n:
+            return None
+        self.guest_name = n
+        self._name_candidate = n
+        self.name_state = "confirmed"
+        return n
+
+    def reject_name_offer(self, raw: str | None = None) -> None:
+        """はい／分かった等は名前ではない → rejected。"""
+        self._name_candidate = None
+        self.name_state = "rejected"
+        if raw:
+            # 計測・デバッグ用に表面を残さない（名前扱いにしない）
+            pass
+
+    def _upsert_guest_fact(self, surface: str, status: str) -> None:
+        """guest_facts を surface 単位で更新。status: confirmed|unconfirmed|denied。"""
+        s = (surface or "").strip()
+        if not s or status not in ("confirmed", "unconfirmed", "denied"):
+            return
+        for row in self.guest_facts:
+            if row.get("surface") == s:
+                row["status"] = status
+                return
+        self.guest_facts.append({"surface": s, "status": status})
+        if len(self.guest_facts) > 40:
+            self.guest_facts = self.guest_facts[-40:]
 
     def _receive_phrase(self, text: str | None = None) -> str:
         """受け取り用にゲストの一言から短いフレーズを1つ（全文オウム返ししない）。"""
@@ -1128,6 +1188,8 @@ class FreeTalkSession:
                     "source": "warmup",
                 }
         self.opening_stage = "await_name"
+        self.name_state = "unasked"
+        self._name_candidate = None
         return self._opening_radio_pack()
 
     def next_chunk(self, listener: str | None = None, *, silence: bool = False,
@@ -1189,16 +1251,25 @@ class FreeTalkSession:
                     return self._name_nudge_pack()
                 # 2回目の沈黙 → 名前なしで話題へ（『あなた、ですね』は言わない）
                 self._use_default_guest_name()
+                if self.name_state == "unasked":
+                    self.name_state = "rejected"
                 return self._first_question_pack()
             if just_heard:
-                name = self._resolve_guest_name(self._last_listener())
+                raw_name = self._last_listener()
+                name = self._resolve_guest_name(raw_name)
                 if name:
-                    self.guest_name = name
+                    self._set_name_candidate(name)
+                    self.confirm_guest_name(name)
                     return self._first_question_pack()
+                # はい／分かった等は名前ではない
+                if lottery_topics.is_not_a_name(raw_name, self.lang):
+                    self.reject_name_offer(raw_name)
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
                 self._use_default_guest_name()
+                if self.name_state not in ("confirmed", "rejected"):
+                    self.name_state = "rejected"
                 return self._first_question_pack()
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
@@ -1207,7 +1278,8 @@ class FreeTalkSession:
         if just_heard and self.opening_stage == "done" and self._name_is_unset():
             late = self._try_late_name(self._last_listener())
             if late:
-                self.guest_name = late
+                self._set_name_candidate(late)
+                self.confirm_guest_name(late)
 
         wm_early = self.wrap_mode(just_heard_listener=just_heard)
 
@@ -1413,7 +1485,19 @@ class FreeTalkSession:
             ),
             "last_listener": last_listener,
             "short_reply": self._is_short_reply(last_listener),
+            "last_host_question": self.last_host_question(),
+            "short_reply_to_last_question": self.short_reply_to_last_question(last_listener),
+            "short_reply_bind_rule": (
+                "If short_reply_to_last_question is true, treat the guest answer as binding to "
+                "last_host_question (ack/choice). Do not re-ask that question; advance from it."
+            ),
             "receive_phrase": self._receive_phrase(last_listener),
+            "name_state": self.name_state,
+            "guest_facts": list(self.guest_facts),
+            "guest_facts_rule": (
+                "Never assert guest_facts with status unconfirmed as fact. "
+                "Only confirmed may be treated as known. denied must not be reused as premise."
+            ),
             "confirmed_guest_words": list(self._stt_confirmed_terms),
             "rejected_stt_words": list(self._rejected_stt_terms),
             "preferred_guest_words": list(self._preferred_guest_terms),
@@ -2409,6 +2493,8 @@ class FreeTalkSession:
             term = self._stt_pending_confirm
             if term and term not in self._stt_confirmed_terms:
                 self._stt_confirmed_terms.append(term)
+            if term:
+                self._upsert_guest_fact(term, "confirmed")
             self._stt_pending_confirm = None
             return
         patterns = (
@@ -2455,6 +2541,10 @@ class FreeTalkSession:
                     bad, good = g1, g2
             bad = (bad or "")[:40]
             good = (good or "")[:40]
+            if bad:
+                self._upsert_guest_fact(bad, "denied")
+            if good:
+                self._upsert_guest_fact(good, "confirmed")
             if bad and bad not in self._rejected_stt_terms:
                 self._rejected_stt_terms.append(bad)
             if good and good not in self._preferred_guest_terms:
@@ -2653,6 +2743,7 @@ class FreeTalkSession:
         whole = bool(guest) and (surface == guest or unclear.strip() == guest)
         if quotes_ok and not whole:
             self._stt_pending_confirm = surface
+            self._upsert_guest_fact(surface, "unconfirmed")
             if guest and guest not in self._unclear_flagged_utterances:
                 self._unclear_flagged_utterances.append(guest)
             return {**chunk, "unclear_word": surface}, extra
@@ -2661,6 +2752,7 @@ class FreeTalkSession:
         if llm_text and re.search(r"[？?]", llm_text):
             soft = self._fix_quoted_surfaces_to_guest(llm_text, guest)
             self._stt_pending_confirm = surface
+            self._upsert_guest_fact(surface, "unconfirmed")
             if guest and guest not in self._unclear_flagged_utterances:
                 self._unclear_flagged_utterances.append(guest)
             return {
@@ -2672,6 +2764,7 @@ class FreeTalkSession:
         # 空／無効なときだけ単語引用の確認問い（定型）
         fixed = self._stt_confirm_question(surface)
         self._stt_pending_confirm = surface
+        self._upsert_guest_fact(surface, "unconfirmed")
         if guest and guest not in self._unclear_flagged_utterances:
             self._unclear_flagged_utterances.append(guest)
         self._mark_template_override("unclear_word_template")
@@ -3019,6 +3112,7 @@ class FreeTalkSession:
                 "ai_sfx": decision,
                 "hum": self._last_hum_decision,
             },
+            **self._conversation_state_fields(),
             **self._timing_fields(),
         }
         if commit:
@@ -3042,6 +3136,7 @@ class FreeTalkSession:
             self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
             self._remember_host_questions(host_text)
         pack["host_questions_asked"] = list(self.host_questions)
+        pack.update(self._conversation_state_fields())
         if pack.get("phase") == "closing":
             self.done = True
             pack["done"] = True

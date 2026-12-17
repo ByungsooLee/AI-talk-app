@@ -55,6 +55,15 @@ _state: dict[str, Any] = {
 }
 
 
+def _chirp_remaining_safe() -> dict | None:
+    """Chirp 月次無料残。usage_log が無い／失敗時は None（UI は欠落を許容）。"""
+    try:
+        import usage_log as _ulog
+        return _ulog.chirp_free_monthly_remaining()
+    except Exception:
+        return None
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -600,6 +609,7 @@ def snapshot() -> dict:
                 "TEATENDER_PAID_MONTHLY_BUDGET_JPY": PAID_MONTHLY_BUDGET_JPY,
                 "TEATENDER_APP_MONTHLY_BUDGET_JPY": APP_MONTHLY_BUDGET_JPY,
             },
+            "chirp_free_monthly_remaining": _chirp_remaining_safe(),
             "dashboards": [
                 {"label": "Google AI Studio（Usage / Rate limit / Billing）",
                  "url": "https://aistudio.google.com"},
