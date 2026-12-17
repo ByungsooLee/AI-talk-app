@@ -431,7 +431,7 @@ class Frontend(unittest.TestCase):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         for k in ('id="setProfile"', 'id="setVoice"', 'id="setupLang"', 'id="setupTopic"',
                   'id="talkBtn"', 'id="text"', 'id="notionSync"', 'id="setAutoMic"',
-                  'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setDuration"', 'id="llmFree"',
+                  'id="setPushToTalk"', 'id="setVoiceBarge"', 'id="setSens"', 'id="setWindow"', 'id="setDuration"', 'id="llmFree"',
                   'id="llmPaid"', 'id="ttsFree"', 'id="ttsPaid"', 'id="setupCostMode"', 'id="sessionPaid"',
                   'id="tryLab"', 'id="tryStopAll"', 'id="llmTryCards"', 'id="voiceTryCards"',
                   'id="measureDownload"', 'id="latencyBadge"',

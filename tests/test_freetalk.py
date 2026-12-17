@@ -197,6 +197,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("ティーテンダー", SYSTEM_PROMPT)
         self.assertIn("[ja after-name GOOD]", SYSTEM_PROMPT)
         self.assertIn('Do NOT write "teatender の時間です"', SYSTEM_PROMPT)
+        self.assertIn("SPEECH RECOGNITION", SYSTEM_PROMPT)
         self.assertIn("[ja insight GOOD", SYSTEM_PROMPT)
         self.assertIn("[ja guest-named song GOOD]", SYSTEM_PROMPT)
         self.assertIn("wrap_hint", SYSTEM_PROMPT)
