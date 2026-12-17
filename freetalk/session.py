@@ -911,15 +911,19 @@ class FreeTalkSession:
             t, re.I,
         ):
             return name
-        # EN: It's NAME / NAME here（固有名は先頭大文字のまま判定）
+        # EN: It's NAME / NAME here（後続節付き可。固有名は extract 側で判定済み）
         if re.search(
-            r"(it'?s\s+[A-Z][a-zA-Z0-9_\-]+(?:\s+here)?|"
+            r"(it'?s\s+[A-Za-z][a-zA-Z0-9_\-]+(?:\s+here)?|"
             r"\b[A-Z][a-zA-Z0-9_\-]{1,20}\s+here\b)",
             t,
+            re.I,
         ):
             return name
-        # KO: X예요 / 제 이름은 X / …라고 불러 주세요（집이요 等の短答は extract 側で拒否）
-        if re.search(r"(입니다|이에요|예요|라고\s*해|불러|제\s*이름은)", t):
+        # KO: X예요 / X요（민수요）/ 제 이름은 X / …라고 불러 주세요
+        # 집이요 等の場所短答は extract 側で拒否済み
+        if re.search(r"(입니다|이에요|예요|이라고|라고\s*해|불러|제\s*이름은)", t):
+            return name
+        if lottery_topics._ko_yo_stem(t) and not lottery_topics._is_ko_short_yo_answer(t):
             return name
         if len(compact) <= len(name) + 2:
             return name
@@ -2058,7 +2062,8 @@ class FreeTalkSession:
                 return f"'{titled.group(1)}'. Which bit stuck with you back then?"
             if short:
                 bit = phrase or "that"
-                return f"{bit}. Does it feel the same as before, or different for you now?"
+                # 内容語を二択の中に残す（先頭エコーを strip されても欠けない）
+                return f"Does {bit} feel the same as before, or different for you now?"
             if phrase:
                 return f"{phrase}. What made that change for you?"
             return "What was different for you there?"
@@ -2067,7 +2072,7 @@ class FreeTalkSession:
                 return f"'{titled.group(1)}'요. 그때 남았던 부분은 어디예요?"
             if short:
                 bit = phrase or "그거"
-                return f"{bit}요. 예전과 같아요, 아니면 지금 다른 느낌이에요?"
+                return f"{bit}, 예전과 같아요, 아니면 지금 다른 느낌이에요?"
             if phrase:
                 return f"{phrase}요. 그게 달라진 이유는, 당신에게는 뭐예요?"
             return "당신에게는 뭐가 달랐어요?"
@@ -2222,16 +2227,42 @@ class FreeTalkSession:
                 return rest
         m = re.match(r"^([\"'“]?[A-Za-z][^.?!]{0,40}?)[.]\s+(.+\?.*)$", raw)
         if m and self._head_echoes_guest_or_topic(m.group(1)):
+            head = m.group(1).strip().strip("\"'“”")
             rest = m.group(2).strip()
             if rest:
+                # 二択から内容語が消えるなら先頭のゲスト語を残す
+                if self._either_or_drops_content(head, rest):
+                    return raw
                 return rest
         # KO: 짧은 반복 + 질문（좋아요. 같은 일반 상투는 ゲスト語と重なるときだけ）
         m = re.match(r"^([^.?？]{1,24})(요|군요|네요)\.\s*(.+)$", raw)
         if m and re.search(r"[？?]", m.group(3) or ""):
             head = m.group(1) + m.group(2)
+            rest = m.group(3).strip()
             if self._head_echoes_guest_or_topic(m.group(1)) or self._head_echoes_guest_or_topic(head):
-                return m.group(3).strip()
+                if self._either_or_drops_content(m.group(1), rest):
+                    return raw
+                return rest
         return raw
+
+    def _either_or_drops_content(self, head: str, rest: str) -> bool:
+        """二択質問からゲスト内容語が落ちるかを見る。"""
+        h = (head or "").strip().strip("\"'“”")
+        r = (rest or "").strip()
+        if not h or not r:
+            return False
+        if not re.search(
+            r"(\bor\b|それとも|아니면|同じ|違う|same|different|같아요|다른)",
+            r, re.I,
+        ):
+            return False
+        # 内容語が rest に残っていれば OK
+        nouns = self._guest_content_noun_surfaces(h) or [h]
+        for n in nouns:
+            if n and n.lower() in r.lower():
+                return False
+        # that/it/これ だけで二択 → 内容欠落
+        return True
 
     def _strip_extra_questions(self, text: str) -> str:
         """1ターン1質問。2つ目以降の疑問文を落とす。括弧の途中切れは出さない。"""
@@ -2594,7 +2625,20 @@ class FreeTalkSession:
             if guest and guest not in self._unclear_flagged_utterances:
                 self._unclear_flagged_utterances.append(guest)
             return {**chunk, "unclear_word": surface}, extra
-        # 検証失敗 → 単語だけを引用した確認問い
+        # LLM が既に有効な問いを出しているなら定型で置き換えない（ソフト修正のみ）
+        llm_text = (text or "").strip()
+        if llm_text and re.search(r"[？?]", llm_text):
+            soft = self._fix_quoted_surfaces_to_guest(llm_text, guest)
+            self._stt_pending_confirm = surface
+            if guest and guest not in self._unclear_flagged_utterances:
+                self._unclear_flagged_utterances.append(guest)
+            return {
+                **chunk,
+                "text": soft,
+                "invite": True if chunk.get("invite") is None else chunk.get("invite"),
+                "unclear_word": surface,
+            }, extra
+        # 空／無効なときだけ単語引用の確認問い（定型）
         fixed = self._stt_confirm_question(surface)
         self._stt_pending_confirm = surface
         if guest and guest not in self._unclear_flagged_utterances:
@@ -2775,19 +2819,15 @@ class FreeTalkSession:
         text = self._sanitize_speech_brackets(text)
         llm_ok = from_llm and (self.last_ai or {}).get("state") in ("ok", None)
         if phase != "closing":
-            # 通常の LLM ok 出力は定型で置き換えない。無効／空（state!=ok）のときだけ定型。
-            if not llm_ok:
-                text, neg_over = self._constrain_after_guest_negation(text)
-                if neg_over and from_llm:
-                    self._mark_template_override("template_override")
-                text, stt_over = self._constrain_stt_premise(text)
-                if stt_over and from_llm:
-                    self._mark_template_override("template_override")
-            else:
-                # ok 時は語のすり替わりなどソフト修正のみ（state は ok のまま）
-                text, _ = self._constrain_stt_premise(text)
+            # 否定制約・繰り返し回避は LLM ok でも維持。定型マークは state!=ok のときだけ。
+            text, neg_over = self._constrain_after_guest_negation(text)
+            if neg_over and from_llm and not llm_ok:
+                self._mark_template_override("template_override")
+            text, stt_over = self._constrain_stt_premise(text)
+            if stt_over and from_llm and not llm_ok:
+                self._mark_template_override("template_override")
             text = self._sanitize_speech_brackets(text)
-            # ゲストがホストに聞いたとき: LLM の有効出力はそのまま使う。
+            # ゲストがホストに聞いたとき: 無効 LLM のみ定型でかわす
             if (
                 not llm_ok
                 and self._guest_asked_about_host()
@@ -2795,8 +2835,7 @@ class FreeTalkSession:
             ):
                 text = self._deflect_host_self_ask()
                 self._mark_template_override("template_override")
-            if not llm_ok:
-                text = self._avoid_repeat_host_line(text)
+            text = self._avoid_repeat_host_line(text)
         if phase == "closing":
             if not from_llm:
                 if not (text or "").strip():

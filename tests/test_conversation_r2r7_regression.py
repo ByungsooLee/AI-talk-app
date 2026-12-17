@@ -84,12 +84,14 @@ class NoInventedPreferenceTests(unittest.TestCase):
 class MisheardWordConfirmOnlyTests(unittest.TestCase):
     """R4/R5: 誤認識語は確認質問にだけ出し、訂正後は再確認しない。"""
 
-    def test_misheard_surface_only_in_confirm_question(self):
+    def test_misheard_keeps_llm_question_without_template(self):
+        """R10: 誤認識でも LLM の問いは定型で置き換えない。"""
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
         s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
+        llm_line = "頭部の音、落ち着きますよね。どんな感じですか？"
         chunk = {
-            "text": "頭部の音、落ち着きますよね。どんな感じですか？",
+            "text": llm_line,
             "phase": "react", "invite": True, "unclear_word": "頭部",
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }
@@ -97,10 +99,9 @@ class MisheardWordConfirmOnlyTests(unittest.TestCase):
             chunk, user="{}", phase="react", style_info={},
             label_base="x", res={}, paid=False,
         )
-        self.assertEqual(extra.get("state"), "unclear_word_template")
-        self.assertIn("『頭部』", out["text"])
-        self.assertIn("合ってますか", out["text"])
-        self.assertNotIn("落ち着きますよね", out["text"])
+        self.assertNotIn("state", extra)
+        self.assertEqual(out["text"], llm_line)
+        self.assertIn("落ち着きますよね", out["text"])
 
     def test_confirmed_word_never_reconfirmed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
@@ -282,19 +283,32 @@ class SubstringNameKeepTests(unittest.TestCase):
 
 
 class OkLlmNotReplacedByTemplateTests(unittest.TestCase):
-    """R9: LLM state=ok の通常反応は定型で置き換えない。"""
+    """R10: ok LLM は unclear 定型で消さない。否定・繰り返しネットは維持。"""
 
-    def test_ok_reaction_kept_despite_negation_heuristic(self):
+    def test_ok_open_either_or_kept_and_state_ok(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.turns.append({"role": "listener", "text": "特にない"})
         s.last_ai = {"state": "ok", "provider": "gemini", "calls": 1, "max_calls": 30}
         llm_line = "近いものか、まだ特にないままか、どちらですか？"
-        # 否定後でも ok なら定型差し替えしない（ヒューリスティック定型にしない）
         pack = s._emit_host(
             llm_line, phase="react", invite=True, from_llm=True,
             reason="", summary_update="",
         )
         self.assertEqual(pack.get("text"), llm_line)
+        self.assertEqual((pack.get("ai") or {}).get("state"), "ok")
+
+    def test_ok_still_applies_negation_constraint(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "特にない"})
+        s.last_ai = {"state": "ok", "provider": "gemini", "calls": 1, "max_calls": 30}
+        # 否定後の決めつけ型は開いた二択へ（ok でもネット維持）
+        bad = "やっぱり部活のほうが残りやすいですか？"
+        pack = s._emit_host(
+            bad, phase="react", invite=True, from_llm=True,
+            reason="", summary_update="",
+        )
+        self.assertNotEqual(pack.get("text"), bad)
+        self.assertIn("どちらですか", pack.get("text") or "")
         self.assertEqual((pack.get("ai") or {}).get("state"), "ok")
 
 

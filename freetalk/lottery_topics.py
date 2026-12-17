@@ -328,7 +328,7 @@ NAME_NEGATION_RE = re.compile(
     r"없어요|딱히|별로(?:\s*없)?|모르겠어요|생각\s*안\s*나|없는데요|없어요)",
     re.I,
 )
-# 場所・時間・物：候補全体がこれと一致するときだけ拒否（部分一致禁止：山本/海斗/朝倉 等を殺さない）。
+# 場所・時間の核（全体一致用）。人名の部分一致はしない（山本/海斗/朝倉 等）。
 NAME_PLACE_TIME_WHOLE = frozenset({
     "駅", "公園", "学校", "会社", "店", "カフェ", "家", "うち", "部屋", "図書館", "病院", "空港", "海", "山",
     "朝", "昼", "夜", "今朝", "今日", "昨日", "明日", "週末", "午前", "午後",
@@ -336,12 +336,37 @@ NAME_PLACE_TIME_WHOLE = frozenset({
     "morning", "evening", "night", "tonight", "today", "yesterday", "tomorrow", "weekend",
     "역", "공원", "학교", "회사", "카페", "집", "방", "도서관", "아침", "저녁", "밤", "오늘", "어제", "내일",
 })
-# 助詞・前置詞終わりの短句（「駅で」「朝に」「from park」等）
-NAME_PLACE_TIME_PHRASE_RE = re.compile(
-    r"^.+(で|に|へ|から|まで|에서|으로|로|에|의)$|"
-    r"^(at|in|on|from|to|near)\s+\w+$",
+# 曜日・月（閉じた語類。単語リスト特別扱いではなく形態クラス）
+NAME_WEEKDAY_MONTH_RE = re.compile(
+    r"^(?:"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"(?:月|火|水|木|金|土|日)曜日?|"
+    r"(?:一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月)|"
+    r"(?:월|화|수|목|금|토|일)요일|"
+    r"(?:1|2|3|4|5|6|7|8|9|10|11|12)\s*월"
+    r")$",
     re.I,
 )
+# 時間・時刻の構造（3時 / 10 o'clock / 오전 9시）
+NAME_TIME_STRUCT_RE = re.compile(
+    r"(?:\d{1,2}\s*(?:時|分|시|분|:)|"
+    r"\d{1,2}\s*(?:o'?clock|am|pm)\b|"
+    r"(?:午前|午後|아침|저녁|밤)\s*\d|"
+    r"\b(?:am|pm)\s*\d)",
+    re.I,
+)
+# 助詞・前置詞終わり／連体の場所・物フレーズ（駅で / 駅の近く / 鉛筆の音 / from park）
+NAME_PLACE_TIME_PHRASE_RE = re.compile(
+    r"^.+(で|に|へ|から|まで|에서|으로|로|에)$|"
+    r"^.+の(近く|上|中|下|前|後|音|声|味|光|色|中で|そば)$|"
+    r"^.+의(근처|위|안|소리|맛)$|"
+    r"^(at|in|on|from|to|near|the|a|an|my)\s+\w+$|"
+    r"^.+\s+(station|park|school|office|cafe|home|room|library|morning|night|desk|pencil|key)$",
+    re.I,
+)
+# 「XのY」連体（駅の近く / 朝の電車 / 机の上）— 呼び名に「の」はほぼ無い
+NAME_NO_COMPOUND_RE = re.compile(r"^.{1,8}の.{1,8}$")
 # 動詞・コピュラ終わりの短句
 NAME_PLACE_TIME_PRED_RE = re.compile(
     r"(行った|行って|来た|来て|した|して|ある|いる|だった|です|ます|"
@@ -358,12 +383,26 @@ NAME_EN_ITS_NOT_NAME = frozenset({
     "morning", "evening", "night", "tonight", "today", "tomorrow", "home", "school",
     "work", "time", "true", "false", "right", "wrong", "possible", "impossible",
 })
-# KO: 名詞+이요/요 の短答（집이요 / 과자요）。이름이에요 系は別パターン。
-NAME_KO_SHORT_YO_RE = re.compile(r"^([가-힣A-Za-z]{1,12})(?:이)?요$")
+# KO: 名詞+이요 / 名詞+요。이요 を先に試す（집이요 → 집。요 を先にすると 집이 になる）。
+NAME_KO_SHORT_YO_RE = re.compile(r"^([가-힣A-Za-z]{1,12})(?:이요|요)$")
+
+
+def _ko_yo_stem(text: str) -> str | None:
+    t = _strip_punct((text or "").strip())
+    if not t:
+        return None
+    # 長い語尾を先に（| だと短い 요 で先に成功してしまう）
+    m = re.match(r"^([가-힣A-Za-z]{1,12})이요$", t)
+    if m:
+        return m.group(1)
+    m = re.match(r"^([가-힣A-Za-z]{1,12})요$", t)
+    if m:
+        return m.group(1)
+    return None
 
 
 def _is_place_time_object_name(bare: str) -> bool:
-    """全体一致・助詞終わり句・述語終わり句だけを場所/時間として拒否。"""
+    """場所・時間・物フレーズを構造で拒否（個別単語の特例ではなく句・語類で判定）。"""
     b = (bare or "").strip()
     if not b:
         return False
@@ -371,31 +410,52 @@ def _is_place_time_object_name(bare: str) -> bool:
     # 全体一致はひらがな名より先（うち/あさ 等の場所語を落とす。はるな は WHOLE に無い）
     if b in NAME_PLACE_TIME_WHOLE or low in NAME_PLACE_TIME_WHOLE:
         return True
+    if NAME_WEEKDAY_MONTH_RE.match(b) or NAME_WEEKDAY_MONTH_RE.match(low):
+        return True
+    if NAME_TIME_STRUCT_RE.search(b):
+        return True
+    # カタカナ複合が場所核で始まる（カフェラテ 等）
+    if re.fullmatch(r"[ァ-ヶー]{3,16}", b):
+        for w in NAME_PLACE_TIME_WHOLE:
+            if re.fullmatch(r"[ァ-ヶー]+", w) and b.startswith(w) and len(b) > len(w):
+                return True
     # 純ひらがなの短い名は句・述語チェック対象外（はるな 等）。カタカナ語（カフェ）は対象。
     if re.fullmatch(r"[ぁ-ん]{2,8}", b):
         return False
     # KO 短答「집이요」「아침이요」: 語幹が場所/時間なら拒否
-    m_yo = NAME_KO_SHORT_YO_RE.match(b)
-    if m_yo:
-        stem = m_yo.group(1)
-        if stem in NAME_PLACE_TIME_WHOLE or stem.lower() in NAME_PLACE_TIME_WHOLE:
-            return True
-    if NAME_PLACE_TIME_PHRASE_RE.match(b) and len(b) <= 12:
+    stem = _ko_yo_stem(b)
+    if stem and (
+        stem in NAME_PLACE_TIME_WHOLE
+        or stem.lower() in NAME_PLACE_TIME_WHOLE
+        or NAME_WEEKDAY_MONTH_RE.match(stem)
+        or NAME_TIME_STRUCT_RE.search(stem)
+    ):
+        return True
+    # 「XのY」連体・助詞終わり・前置詞句
+    if NAME_NO_COMPOUND_RE.match(b) and len(b) <= 14:
+        return True
+    if NAME_PLACE_TIME_PHRASE_RE.match(b) and len(b) <= 24:
         return True
     if NAME_PLACE_TIME_PRED_RE.search(b) and len(b) <= 14:
         # 「山です」のような場所+コピュラ。ただし名乗り「Xです」は extract 側で核を取る。
         stem = re.sub(r"(です|ます|だよ|だね|이에요|예요|입니다)$", "", b)
-        if stem in NAME_PLACE_TIME_WHOLE or stem.lower() in NAME_PLACE_TIME_WHOLE:
+        if (
+            stem in NAME_PLACE_TIME_WHOLE
+            or stem.lower() in NAME_PLACE_TIME_WHOLE
+            or NAME_WEEKDAY_MONTH_RE.match(stem or "")
+        ):
             return True
     return False
 
 
 def _is_en_proper_name_token(token: str) -> bool:
-    """It's X / X here 用: 先頭大文字の固有名っぽい語だけ。形容詞・天候は不可。"""
+    """It's X / X here 用: 先頭大文字の固有名っぽい語だけ。形容詞・天候・曜日は不可。"""
     t = (token or "").strip().strip(".,!?")
     if not t or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{0,20}", t):
         return False
     if t.lower() in NAME_EN_ITS_NOT_NAME or t.lower() in NAME_PLACE_TIME_WHOLE:
+        return False
+    if NAME_WEEKDAY_MONTH_RE.match(t):
         return False
     # 固有名: 先頭大文字（Pat / Sam）。全部小文字の形容詞は拒否。
     if not t[0].isupper():
@@ -404,18 +464,25 @@ def _is_en_proper_name_token(token: str) -> bool:
 
 
 def _is_ko_short_yo_answer(text: str) -> bool:
-    """『집이요』『과자요』など名詞+이요/요の短答（名乗りではない）。"""
+    """場所・時間語幹の『집이요』『아침이요』だけ短答。『민수요』等の名乗りは残す。"""
     t = _strip_punct((text or "").strip())
     if not t:
         return False
     # 明示名乗り（이에요/예요/입니다/라고）は短答扱いしない
     if re.search(r"(입니다|이에요|예요|이라고|라고|이름은)", t):
         return False
-    m = NAME_KO_SHORT_YO_RE.match(t)
-    if not m:
+    stem = _ko_yo_stem(t)
+    if not stem:
         return False
-    # 1音節名+이요（준이요）も短答寄り → 拒否。이름은 패턴は上で除外済み。
-    return True
+    # 場所・時間・曜日語幹のみ短答。人名らしい音節は名乗り候補として残す。
+    if (
+        stem in NAME_PLACE_TIME_WHOLE
+        or stem.lower() in NAME_PLACE_TIME_WHOLE
+        or NAME_WEEKDAY_MONTH_RE.match(stem)
+        or NAME_TIME_STRUCT_RE.search(stem)
+    ):
+        return True
+    return False
 
 # フィラー・あいづちの種（長音ゆれ含む）
 NAME_FILLER_RE = re.compile(
@@ -538,9 +605,10 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
             if s in ("はい", "うん", "ええ", "そう", "네", "예", "응", "어") and len(bare) > len(stem) + 1:
                 continue
             return True
-    # 文・断片：空白区切り（Call me X 等の EN パターン以外）／動詞っぽい語尾
+    # 文・断片：空白区切り（Call me / It's NAME 等の EN パターン以外）／動詞っぽい語尾
+    # low は小文字化済みなので it's 判定は [a-z] 側で（[A-Z] は決してマッチしない）
     if re.search(r"[\s　]", raw.strip()) and not re.search(
-        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s)", low
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s|it'?s\s+[a-z]|\bhere\b)", low
     ):
         return True
     if NAME_FRAGMENT_RE.search(bare) or NAME_FRAGMENT_START_RE.match(bare):
@@ -649,6 +717,8 @@ def _valid_name_token(name: str, lang: str = "ja") -> str | None:
         return None
     if lang == "en" and n.lower() in NAME_EN_ITS_NOT_NAME:
         return None
+    if NAME_WEEKDAY_MONTH_RE.match(n):
+        return None
     if is_not_a_name(n, lang):
         return None
     if NAME_FRAGMENT_RE.search(n):
@@ -675,10 +745,17 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     if len(t) > 48:
         return None
 
-    # 末尾フィラー（ちなみに / by the way 等）は核抽出の邪魔なので許容
-    _ja_trail = r"(?:[、,]?\s*(?:ちなみに|ところで|あと|よろしく(?:お願いします)?)?)?[。．.!！…]*$"
-    _en_trail = r"(?:\s*[,.]?\s*(?:by the way|anyway|just saying|though)?)?[.!?…]*$"
-    _ko_trail = r"(?:\s*[,.]?\s*(?:그런데|아무튼|참고로)?)?[.!?…]*$"
+    # 末尾フィラー／後続節（It's Pat, and … / みどりです、ちなみに）は核の後に許容
+    _ja_trail = (
+        r"(?:[、,]?\s*(?:ちなみに|ところで|あと|よろしく(?:お願いします)?|"
+        r".{0,40})?)?[。．.!！…]*$"
+    )
+    _en_trail = (
+        r"(?:\s*[,.]?\s*(?:by the way|anyway|just saying|though|"
+        r"(?:and|but|so)\b.{0,60}|nice to meet you[^.]{0,40}"
+        r")?)?[.!?…]*$"
+    )
+    _ko_trail = r"(?:\s*[,.]?\s*(?:그런데|아무튼|참고로|.{0,40})?)?[.!?…]*$"
 
     # --- 明示パターンを先に（丁寧接尾があっても核を取る） ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
@@ -752,9 +829,10 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         if got:
             return got
 
-    # EN: It's NAME / It's NAME here — 先頭大文字の固有名のみ（it's cold 等は拒否）
+    # EN: It's NAME / It's NAME here — 後続節付きも可。固有名のみ（it's cold / Monday 等は拒否）
     m_its = re.search(
-        r"[Ii]t'?s\s+([A-Za-z][A-Za-z0-9_\-]{0,20})(?:\s+[Hh]ere)?" + _en_trail,
+        r"[Ii]t'?s\s+([A-Za-z][A-Za-z0-9_\-]{0,20})(?:\s+[Hh]ere)?"
+        r"(?:\s*[,.].*|\s+(?:and|but|so)\b.*)?[.!?…]*$",
         t,
     )
     if m_its and _is_en_proper_name_token(m_its.group(1)):
@@ -762,9 +840,10 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         if got:
             return got
 
-    # EN: NAME here（Alex here）
+    # EN: NAME here（Alex here / Alex here, …）
     m_here = re.search(
-        r"^[\s]*(?:[Ii]t'?s\s+)?([A-Z][a-zA-Z0-9_\-]{1,20})\s+[Hh]ere" + _en_trail,
+        r"^[\s]*(?:[Ii]t'?s\s+)?([A-Z][a-zA-Z0-9_\-]{1,20})\s+[Hh]ere"
+        r"(?:\s*[,.].*)?[.!?…]*$",
         t,
     )
     if m_here and _is_en_proper_name_token(m_here.group(1)):
@@ -783,8 +862,9 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         return None
     if re.search(r"(です|ます|ました|でした|あるよ|ないよ|だよ|だね)[。．.!！…]*$", t):
         return None
+    # low は小文字化済み → it's の後は [a-z]（[A-Z] は死条件になる）
     if re.search(r"[\s　]", t) and not re.search(
-        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s|it'?s\s+[A-Z]|\bhere\b)", low,
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s|it'?s\s+[a-z]|\bhere\b)", low,
     ):
         return None
 
@@ -800,6 +880,12 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         compact_ko = _strip_punct(t.strip())
         if _is_ko_short_yo_answer(compact_ko):
             return None
+        # 민수요 / 하늘이요 — 語幹だけを名にする（場所語幹は上で拒否済み）
+        stem = _ko_yo_stem(compact_ko)
+        if stem and not re.search(r"[?？.]", t):
+            got = _valid_name_token(stem, "ko")
+            if got:
+                return got
         if 1 <= len(compact_ko) <= 8 and not re.search(r"[?？.]", t):
             got = _valid_name_token(compact_ko, "ko")
             if got:

@@ -450,7 +450,8 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
         self.assertEqual(s._stt_pending_confirm, "頭部")
         self.assertNotIn("state", extra)
 
-    def test_unclear_word_gate_falls_back_to_code_confirm_no_extra_llm(self):
+    def test_unclear_word_gate_keeps_llm_question_no_template(self):
+        """R10: LLM が既に問いを出していれば定型で置き換えない。"""
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
         s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
@@ -461,8 +462,9 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
             return {"text": "{}", "tin": 1, "tout": 1}, {}
 
         s._request_chunk = fake_request  # type: ignore
+        llm_line = "頭部の音、落ち着きますよね。どんな感じですか？"
         chunk = {
-            "text": "頭部の音、落ち着きますよね。どんな感じですか？",
+            "text": llm_line,
             "phase": "react", "invite": True, "unclear_word": "頭部",
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }
@@ -473,10 +475,26 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
         )
         self.assertEqual(calls["n"], 0)
         self.assertEqual(s.calls, before)
+        self.assertEqual(out["text"], llm_line)
+        self.assertNotIn("state", extra)
+        self.assertIn("頭部の音がしてるよ", s._unclear_flagged_utterances)
+
+    def test_unclear_word_gate_template_only_when_llm_empty(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.opening_stage = "done"
+        s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
+        chunk = {
+            "text": "",
+            "phase": "react", "invite": True, "unclear_word": "頭部",
+            "summary_update": "", "sfx": "none", "sfx_reason": "",
+        }
+        out, extra = s._apply_unclear_word_gate(
+            chunk, user="{}", phase="react", style_info={},
+            label_base="x", res={}, paid=False,
+        )
         self.assertIn("『頭部』", out["text"])
         self.assertIn("合ってますか", out["text"])
         self.assertEqual(extra.get("state"), "unclear_word_template")
-        self.assertIn("頭部の音がしてるよ", s._unclear_flagged_utterances)
 
     def test_confirmed_word_never_reconfirmed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
@@ -775,8 +793,9 @@ class UnclearQuoteSurfaceTests(unittest.TestCase):
         self.assertNotEqual(surface, guest)
         self.assertLessEqual(len(surface), 16)
         self.assertTrue(surface in guest)
+        # 空 LLM のときだけ定型。引用は単語で、ゲスト全文は出さない。
         chunk = {
-            "text": "いま全文を繰り返しますか？",
+            "text": "",
             "phase": "react", "invite": True, "unclear_word": guest,
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }
@@ -805,14 +824,27 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
         reject = [
             ("駅で", "ja"), ("朝に", "ja"), ("公園", "ja"), ("カフェで", "ja"), ("夜まで", "ja"),
             ("山", "ja"), ("海", "ja"), ("朝", "ja"), ("夜", "ja"), ("家", "ja"), ("うち", "ja"),
+            ("駅の近く", "ja"), ("朝の電車", "ja"), ("鉛筆の音", "ja"), ("机の上", "ja"), ("今日の朝", "ja"),
+            ("カフェラテ", "ja"),
             ("park", "en"), ("home", "en"), ("night", "en"), ("Park", "en"), ("Tonight", "en"),
-            ("today", "en"), ("학교", "ko"), ("집", "ko"), ("밤", "ko"),
-            ("집이요", "ko"), ("과자요", "ko"), ("아침이요", "ko"),
+            ("today", "en"), ("Monday", "en"), ("Friday", "en"), ("It's Monday", "en"),
+            ("학교", "ko"), ("집", "ko"), ("밤", "ko"),
+            ("집이요", "ko"), ("아침이요", "ko"),
             ("It's cold", "en"), ("It's rainy", "en"), ("it's nice", "en"),
         ]
         for raw, lang in reject:
             self.assertIsNone(lottery_topics.extract_guest_name(raw, lang), raw)
             self.assertTrue(lottery_topics.is_not_a_name(raw, lang), raw)
+
+        # 曜日・場所フレーズは拒否、名前+요 の名乗りは採用
+        for raw, lang, want in (
+            ("민수요", "ko", "민수"),
+            ("하늘이요", "ko", "하늘"),
+            ("준이요", "ko", "준"),
+            ("It's Pat here, and I like music", "en", "Pat"),
+            ("It's Alex, nice to meet you", "en", "Alex"),
+        ):
+            self.assertEqual(lottery_topics.extract_guest_name(raw, lang), want, raw)
 
     def test_one_syllable_korean_names_accepted(self):
         for raw in ("준", "산", "강", "윤"):
@@ -831,6 +863,8 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
             ("I go by Riley", "en", "Riley"),
             ("It's Pat here", "en", "Pat"),
             ("It's Pat", "en", "Pat"),
+            ("It's Pat here, and I like music", "en", "Pat"),
+            ("It's Alex, nice to meet you", "en", "Alex"),
             ("Pat here", "en", "Pat"),
             ("Alex here", "en", "Alex"),
             ("Call me Drew", "en", "Drew"),
@@ -838,6 +872,9 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
             ("제 이름은 민수예요", "ko", "민수"),
             ("하늘이에요", "ko", "하늘"),
             ("민수라고 해 주세요", "ko", "민수"),
+            ("민수요", "ko", "민수"),
+            ("하늘이요", "ko", "하늘"),
+            ("준이요", "ko", "준"),
         ]
         for raw, lang, want in cases:
             self.assertEqual(lottery_topics.extract_guest_name(raw, lang), want, raw)
@@ -855,17 +892,42 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
         self.assertEqual(s_en._try_late_name("My name's Alex"), "Alex")
         self.assertEqual(s_en._try_late_name("I go by Riley"), "Riley")
         self.assertEqual(s_en._try_late_name("It's Pat here"), "Pat")
+        self.assertEqual(s_en._try_late_name("It's Pat here, and I like music"), "Pat")
         self.assertEqual(s_en._try_late_name("Alex here"), "Alex")
         self.assertIsNone(s_en._try_late_name("It's cold"))
+        self.assertIsNone(s_en._try_late_name("It's Monday"))
         self.assertIsNone(s_en._try_late_name("yeah"))
         self.assertIsNone(s_en._try_late_name("I was listening to music"))
 
         s_ko = FreeTalkSession(SONG, lang="ko", llm="mock", lottery=False, cost_mode="free")
         self.assertEqual(s_ko._try_late_name("준이라고 불러 주세요"), "준")
         self.assertEqual(s_ko._try_late_name("제 이름은 민수예요"), "민수")
+        self.assertEqual(s_ko._try_late_name("민수요"), "민수")
+        self.assertEqual(s_ko._try_late_name("하늘이요"), "하늘")
         self.assertIsNone(s_ko._try_late_name("집이요"))
         self.assertIsNone(s_ko._try_late_name("네"))
         self.assertIsNone(s_ko._try_late_name("알겠습니다"))
+
+
+class EitherOrKeepsContentTests(unittest.TestCase):
+    def test_strip_parrot_keeps_content_in_either_or(self):
+        s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "a spare charger"})
+        raw = "Spare charger. Does that feel the same as before, or different for you now?"
+        out = s._strip_parrot_opener(raw)
+        self.assertIn("charger", out.lower())
+        self.assertTrue(re.search(r"\bor\b", out, re.I))
+
+    def test_mock_react_embeds_content_in_either_or(self):
+        s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s.opening_stage = "done"
+        # 短答扱いにして二択モックへ
+        s.turns.append({"role": "listener", "text": "same"})
+        with patch.object(s, "_receive_phrase", return_value="spare charger"):
+            with patch.object(s, "_is_short_reply", return_value=True):
+                line = s._mock_react()
+        self.assertIn("charger", line.lower())
+        self.assertRegex(line, r"(?i)same.*or.*different|or.*different")
 
 
 class BracketSanitizeTests(unittest.TestCase):
