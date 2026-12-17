@@ -12,14 +12,24 @@ sys.path.insert(0, str(ROOT))
 from freetalk.prompts import SYSTEM_PROMPT  # noqa: E402
 
 
+def _tokenize_hint(s: str) -> list[str]:
+    """play.js tokenizeHint（カタカナ／漢字連続。「ー」で割らない）。"""
+    raw = re.findall(
+        r"[ァ-ヶー]{2,}|[一-龥]{2,}[ぁ-ん]{0,3}|[一-龥][ぁ-ん]{2,3}|[A-Za-z0-9]{2,}|[ぁ-ん]{3,}",
+        s or "",
+    )
+    out = []
+    for w in raw:
+        w = re.sub(r"(の|は|が|を|に|と|も|で|へ|や|から|まで)$", "", w)
+        if len(w) >= 2:
+            out.append(w)
+    return out
+
+
 def _score_stt_alt(transcript: str, confidence: float | None, hint_text: str) -> float:
     """play.js scoreSttAlt と揃えた純 Python 版（テスト用）。"""
     conf = 0.5 if confidence is None else float(confidence)
-    hints = [
-        w
-        for w in re.sub(r"[、。！？!?,.「」『』（）()\s・…\-ー]", " ", (hint_text or "").lower()).split()
-        if len(w) >= 2
-    ]
+    hints = [w.lower() for w in _tokenize_hint(hint_text)]
     norm = re.sub(r"\s+", "", (transcript or "").lower())
     boost = 0.0
     for w in hints:
@@ -45,11 +55,16 @@ class SttAccuracyFrontendContract(unittest.TestCase):
         cls.html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         cls.css = (ROOT / "static" / "play.css").read_text(encoding="utf-8")
 
-    def test_keeps_browser_stt_only(self):
+    def test_keeps_browser_stt_default_and_optional_live(self):
         self.assertIn("window.SpeechRecognition || window.webkitSpeechRecognition", self.js)
-        self.assertNotIn("LiveSTTAdapter", self.js)
-        self.assertNotIn("/api/stt", self.js)
         self.assertNotIn("whisper", self.js.lower())
+        # Gemini Live は設定で選択可（既定は端末認識）
+        self.assertIn("stt_engine", self.js)
+        self.assertIn("gemini_live", self.js)
+        live_js = (ROOT / "static" / "stt_live.js").read_text(encoding="utf-8")
+        self.assertIn("/api/stt/token", live_js)
+        self.assertIn("端末の認識（無料）", self.html)
+        self.assertIn("Gemini Live認識", self.html)
 
     def test_max_alternatives_and_lang(self):
         self.assertIn("STT_MAX_ALTS = 3", self.js)

@@ -213,6 +213,15 @@
         <label class="chk"><input type="checkbox" id="setAutoMic"> 話しかけを自動で聞き取る</label>
         <label class="chk"><input type="checkbox" id="setPushToTalk"> 押して話す（iPhoneで安定）</label>
         <p class="hint">オンにすると🎙を押している間だけ聞き取ります（離すと確定）</p>
+        <label class="field">認識エンジン
+          <select id="setSttEngine">
+            <option value="device">端末の認識（無料）</option>
+            <option value="gemini_live">Gemini Live認識（無料枠・音声がGoogleの改善に使われます）</option>
+          </select>
+        </label>
+        <p class="hint">Gemini Liveは無料枠の音声がGoogleの製品改善に使われる場合があります。失敗時は端末の認識に戻します。</p>
+        <label class="chk"><input type="checkbox" id="setWebAudioVoice"> AIの声をWeb Audioで再生（iPhone向け・既定オン）</label>
+        <p class="hint">HTMLAudioの代わりに同じAudioContextで再生し、割り込み時にGainで素早く止めます</p>
         <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み（既定オン）</label>
         <p class="hint">ホスト発話中に約0.3秒以上話せば止めます。スピーカー漏れは感度で調整（下げると鈍く）</p>
         <p class="hint">外ではイヤホンを使うと聞き取りが安定します</p>
@@ -314,6 +323,7 @@
   </footer>
 </div>
 <script src="/static/mixer.js"></script>
+<script src="/static/stt_live.js"></script>
 <script src="/static/play.js"></script>
 </body>
 </html>
