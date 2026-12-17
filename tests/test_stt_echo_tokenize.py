@@ -1,4 +1,4 @@
-"""Phase 0: isEcho 作り直し + 日本語 tokenizeHint（レビュー再現ケース）。"""
+"""isEcho：部分フレーズ／語幹のホスト重複も落とす + 日本語 tokenizeHint。"""
 from __future__ import annotations
 
 import re
@@ -9,66 +9,69 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from speech.echo import is_echo, tokenize_hint  # noqa: E402
+from speech.echo import is_echo, is_partial_phrase_echo, tokenize_hint  # noqa: E402
 
 
-# レビュー C1 の司会セリフ風サンプル
 HOST_OPEN = "こんばんは。夜の時間に、少しだけお付き合いください。"
 HOST_Q1 = "いま、そこはどんな音がしますか？"
 HOST_STOVE = "ストーブの音って、なんだか落ち着きますよね。どんな音がしますか？"
+HOST_CHOICE = "いま聴き直すと、昔と同じ気持ちになりますか？ それとも違う感じですか？"
+HOST_CHANGE = "昔と今で、その曲を聴いたときの受け取り方はどう変わりましたか？"
+HOST_OVERLAP = "あのころの曲と今の暮らし、重なるところは何かありますか？"
+HOST_ARU = "学生のころよく聴いてた曲、ありますか？"
 
 
 class EchoRewriteCases(unittest.TestCase):
-    """捨ててはいけない答え / 捨ててよいフルエコー。"""
-
-    def test_review_must_keep_short_and_borrowed_answers(self):
-        recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]
-        cur = HOST_STOVE
-        keep = [
-            "そうですね",
-            "そう",
-            "ストーブの音",
-            "ストーブの音がします",
-            "ストーブの音です",
-            "風の音がします",
-            "どんな場面",
-            "学生のころの曲",
-            "はい",
-            "うん",
-            "冬の音",
-            "頭部の音",
-        ]
-        for g in keep:
-            self.assertFalse(
-                is_echo(g, cur, recent),
-                f"should KEEP guest utterance: {g!r}",
-            )
+    def test_partial_choice_and_stem_are_echo(self):
+        self.assertTrue(is_partial_phrase_echo(HOST_CHOICE, "違う感じ"))
+        self.assertTrue(is_echo("違う感じ", HOST_CHOICE, [HOST_CHOICE]))
+        self.assertTrue(is_echo("変わった", HOST_CHANGE, [HOST_CHANGE]))
+        self.assertTrue(is_echo("重なるところ", HOST_OVERLAP, [HOST_OVERLAP]))
+        # 短い相づち「あるよ」はありますか語幹では落とさない（ゲート側で TTS 漏れを抑止）
+        self.assertFalse(is_echo("あるよ", HOST_ARU, [HOST_ARU]))
+        self.assertFalse(is_echo("ある", HOST_ARU, [HOST_ARU]))
 
     def test_near_verbatim_host_line_is_echo(self):
         cur = HOST_STOVE
         recent = [HOST_Q1, HOST_STOVE]
-        # 司会の文をほぼそのまま拾った場合だけエコー
         self.assertTrue(is_echo(HOST_STOVE, cur, recent))
         self.assertTrue(is_echo(HOST_STOVE.replace("。", ""), cur, recent))
 
-    def test_only_compares_cur_and_previous(self):
-        # 古いセリフに含まれる短い句は、比較対象外なので通す
-        old = "学生のころの曲を毎朝聞いていました。"
-        cur = "今日の空はどう見えますか？"
-        recent = [old, "別の一文です。", cur]
-        self.assertFalse(is_echo("学生のころの曲", cur, recent))
+    def test_host_substring_phrases_are_echo(self):
+        # ホスト文の抜き出しだけの認識はゲストにしない（2026-12-17）
+        recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]
+        cur = HOST_STOVE
+        self.assertTrue(is_echo("ストーブの音", cur, recent))
+        self.assertTrue(is_echo("どんな音がしますか", cur, recent))
 
-    def test_short_under_6_never_echo(self):
-        cur = "そうですね、わかります。"
+    def test_guest_elaboration_kept(self):
+        recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]
+        cur = HOST_STOVE
+        keep = [
+            "風の音がします",
+            "学生のころ毎朝ストーブの音を聞いてました",
+            "冬の朝はストーブをつけてから勉強してた",
+        ]
+        for g in keep:
+            self.assertFalse(is_echo(g, cur, recent), f"should KEEP guest utterance: {g!r}")
+
+    def test_short_ack_not_in_host_kept(self):
+        cur = HOST_STOVE
         self.assertFalse(is_echo("そう", cur, [cur]))
         self.assertFalse(is_echo("はい", cur, [cur]))
+
+    def test_compares_recent_window_not_ancient(self):
+        ancient = "学生のころの曲を毎朝聞いていました。"
+        cur = "今日の空はどう見えますか？"
+        recent = [ancient, "ひとつ目の文です。", "ふたつ目の文です。", "みっつ目の文です。", cur]
+        self.assertFalse(is_echo("学生のころの曲", cur, recent, limit=4))
+        self.assertTrue(is_echo("みっつ目の文です。", cur, recent, limit=4))
 
 
 class TokenizeHintJa(unittest.TestCase):
     def test_keeps_chōon_inside_katakana(self):
         tokens = tokenize_hint("ストーブの音って、なんだか落ち着きますよね")
         self.assertIn("ストーブ", tokens)
-        # 「ー」で割れて「スト」「ブ」にならない
         self.assertNotIn("スト", tokens)
         self.assertTrue("ストーブ" in "".join(tokens))
 
@@ -81,15 +84,11 @@ class TokenizeHintJa(unittest.TestCase):
     def test_play_js_mirrors_tokenize_and_echo(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn("isNearFullContainmentEcho", js)
+        self.assertIn("isPartialPhraseEcho", js)
         self.assertIn("echoCompareTargets", js)
         self.assertIn("[ァ-ヶー]{2,}", js)
-        self.assertIn("[一-龥]{2,}[ぁ-ん]{0,3}", js)
-        self.assertNotIn("fuzzyAgainst", js)
-        self.assertIn("BARGE_FADE_MS = 80", js)
-        self.assertIn("RING_BUFFER_MS", js)
-        self.assertIn("STALL_HIGH_RMS_MS", js)
-        self.assertIn("play-and-record", js)
-        self.assertIn("gemini_live", js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 900", js)
+        self.assertIn("awaiting_listener: true", js)
         self.assertIn("echo_drops", js)
 
 

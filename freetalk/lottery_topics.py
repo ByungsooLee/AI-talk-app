@@ -233,17 +233,28 @@ def topic_easy_question(lang: str, title: str) -> str:
 
 
 def topic_open_lines(lang: str, title: str, name: str = "") -> str:
-    """名乗りの直後：話題を一文で示し、話題についてのやさしい質問を1つ。"""
+    """名乗りの直後：口語で話題を示し、すぐやさしい質問を1つ（答えやすい具体）。"""
     title = (title or "").strip()
     name = (name or "").strip()
+    # 中立既定呼びは「さん」を付けない
     if lang == "en":
         ack = f"{name}. " if name else ""
-        return f"{ack}Today's topic is '{title}'. {topic_easy_question(lang, title)}"
+        return f"{ack}Today's topic is: {title}. {topic_easy_question(lang, title)}"
     if lang == "ko":
-        ack = f"{name} 님, " if name else ""
-        return f"{ack}오늘의 화제는 『{title}』예요. {topic_easy_question(lang, title)}"
-    ack = f"{name}さん、ですね。" if name else ""
-    return f"{ack}今日の話題は『{title}』です。{topic_easy_question(lang, title)}"
+        if name and name != default_guest_name("ko"):
+            ack = f"{name} 님, "
+        elif name:
+            ack = f"{name}, "
+        else:
+            ack = ""
+        return f"{ack}오늘의 화제는, {title}. {topic_easy_question(lang, title)}"
+    if name and name != default_guest_name("ja"):
+        ack = f"{name}さん、ですね。"
+    elif name:
+        ack = f"{name}、ですね。"
+    else:
+        ack = ""
+    return f"{ack}きょうの話は、{title}。{topic_easy_question(lang, title)}"
 
 
 def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
@@ -257,50 +268,161 @@ def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
     if lang == "en":
         return f"{name}. Nice to meet you. {q}"
     if lang == "ko":
-        return f"{name} 님, 반갑습니다. {q}"
+        honor = " 님" if name != default_guest_name("ko") else ""
+        return f"{name}{honor}, 반갑습니다. {q}"
+    if name == default_guest_name("ja"):
+        return f"{name}、ですね。{q}"
     return f"{name}さん、ですね。{q}"
 
 
 def name_nudge(lang: str) -> str:
-    """名乗りが取れなかったときの短い再確認。"""
+    """名乗りが取れなかったときの短い再確認（一言で）。"""
     if lang == "en":
-        return "What should I call you?"
+        return "In one word — what should I call you?"
     if lang == "ko":
-        return "어떻게 부르면 될까요?"
-    return "なんて呼べばいいですか？"
+        return "호칭을 한마디로 알려 주세요."
+    return "呼び名を一言で教えてください。"
 
 
-# 名乗りとして採用しない短応答（はい／分かった 等）
-NAME_ACK_BLOCKLIST = frozenset({
+def default_guest_name(lang: str = "ja") -> str:
+    """2回名乗れなかったときの中立な呼び方（ゲストの言葉からは作らない）。"""
+    if lang == "en":
+        return "friend"
+    if lang == "ko":
+        return "당신"
+    return "あなた"
+
+
+# 完全一致・語幹一致の種（丁寧形は構造ルール側で落とす）
+NAME_ACK_STEMS = frozenset({
     # ja
-    "はい", "うん", "ええ", "あっそ", "分かった", "わかった", "了解", "りょうかい",
-    "いいよ", "いいです", "そうです", "そう", "おねがい", "お願い", "よろしく",
-    "だいじょうぶ", "大丈夫", "なし", "スキップ",
-    # en
+    "はい", "うん", "ええ", "あっそ", "分かっ", "わかっ", "わかり", "分かり",
+    "了解", "りょうかい", "りょーかい", "いいよ", "いいです", "そうです", "そう",
+    "おねがい", "お願い", "よろしく", "だいじょうぶ", "大丈夫", "なし", "スキップ",
+    "オッケー", "おっけー", "オーケー", "はいはい", "えええ",
+    # en stems / phrases (lower)
     "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "hi", "hello", "hey",
-    "no", "nope", "pass", "skip", "fine", "alright", "all right",
+    "no", "nope", "pass", "skip", "fine", "alright", "gotit", "gottit", "thanks",
+    "thankyou", "please", "right", "cool", "great",
     # ko
-    "네", "예", "응", "어", "알았어", "알겠어요", "좋아요", "괜찮아요", "없어요",
+    "네", "예", "응", "어", "알았", "알겠", "좋아", "괜찮", "없어", "네네",
 })
+
+# フィラー・あいづちの種（長音ゆれ含む）
+NAME_FILLER_RE = re.compile(
+    r"^(えー+|あー+|あのー?|えっと+|えーっと+|えーと+|うーん+|まぁ+|まあ+|ん+|うー+|"
+    r"えーとその|その[ー]*|"
+    r"um+|uh+|erm+|hmm+|well+|so+|like+|"
+    r"그+|음+|어+|저+)$",
+    re.I,
+)
+# 丁寧・述語終わり（名前ではない）。よ/ね 等の終助詞付きも落とす
+NAME_POLITE_END_RE = re.compile(
+    r"(ます|ました|ません|ましたか|ますか|です|でした|ですね|ですよ|でしょうか|"
+    r"ございます|ください|下さい|お願いします|お願いし|"
+    r"이에요|예요|입니다|습니다|세요|"
+    r"\b(is|are|was|were|am|do|does|did|will|would|can|could|please)\b)"
+    r"[よねわっ]*\s*$",
+    re.I,
+)
+# 文・断片っぽい語尾／接続（「とか よく聞いてた」等）
+NAME_FRAGMENT_RE = re.compile(
+    r"(てた|てる|してた|してる|だった|だったよ|聞いてた|思って|見てた|わかんない|"
+    r"わからない|分からない)$"
+)
+NAME_FRAGMENT_START_RE = re.compile(r"^(とか|って|でも|それで|じゃあ|じゃあさ|で$|が$|を$)")
+NAME_GREETING_RE = re.compile(
+    r"^(こんにちは|こんばんは|おはよう|はじめまして|よろしく|"
+    r"hello|hi|hey|good\s*(morning|evening|afternoon)|"
+    r"안녕|안녕하세요|반갑습니다)[\s。．.!！?？]*$",
+    re.I,
+)
+
+# LLM 名乗り抽出（無料キーがあるときのみ）。返答は名前1語か NONE。
+NAME_LLM_SYSTEM = (
+    "You extract a guest nickname for a radio host. "
+    "Reply with ONLY the nickname, or the word NONE. "
+    "NONE if the text is acknowledgement, filler, polite sentence, greeting, question, "
+    "or not a name (examples: 分かりました, OK, sure, got it, 알겠습니다, はいはい). "
+    "If they say a name pattern (Xです / Xって呼んで / Call me X / X라고 불러), return just X. "
+    "No honorifics, no quotes, no explanation."
+)
 
 
 def _normalize_name_candidate(text: str) -> str:
     return re.sub(r"[\s　]+", "", (text or "").strip()).strip("「」『』\"'")
 
 
-def is_name_acknowledgement(text: str) -> bool:
-    """分かった／はい／OK など、名前ではない短応答か。"""
+def _strip_punct(text: str) -> str:
+    return re.sub(r"[。．\.！!？?\s　、,]+$", "", (text or "").strip())
+
+
+def is_not_a_name(text: str, lang: str = "ja") -> bool:
+    """構造ルール：承認・丁寧形・挨拶・疑問・文っぽい発話は名前ではない。
+
+    完全一致リストだけではなく、ます/ました/です などで終わる丁寧形や
+    「分かりました」のような語幹付きも落とす（2026-12-17 実害）。
+    """
     raw = (text or "").strip()
     if not raw:
         return True
-    compact = _normalize_name_candidate(raw).lower()
-    if compact in NAME_ACK_BLOCKLIST:
+    compact = _normalize_name_candidate(raw)
+    bare = _strip_punct(compact)
+    low = bare.lower()
+    low_nospace = re.sub(r"\s+", "", low)
+
+    if len(bare) <= 1 or re.fullmatch(r"[A-Za-z]", bare):
         return True
-    # 句読点だけ違う場合
-    bare = re.sub(r"[。．\.！!？?\s　]+$", "", compact)
-    if bare.lower() in NAME_ACK_BLOCKLIST:
+    if re.search(r"[？?]", raw):
+        return True
+    if NAME_GREETING_RE.match(bare) or NAME_GREETING_RE.match(raw.strip()):
+        return True
+    # フィラーは長音を除いても判定
+    filler_probe = re.sub(r"[ー−–]", "", bare)
+    if (
+        NAME_FILLER_RE.match(bare) or NAME_FILLER_RE.match(low)
+        or NAME_FILLER_RE.match(filler_probe) or NAME_FILLER_RE.match(filler_probe.lower())
+    ):
+        return True
+    # 丁寧・述語終わり
+    if NAME_POLITE_END_RE.search(bare) or NAME_POLITE_END_RE.search(raw.strip()):
+        return True
+    # EN multi-word acknowledgements
+    if re.fullmatch(
+        r"(got\s*it|thank\s*you|all\s*right|sounds?\s*good|i\s*see|i\s*understand|"
+        r"no\s*problem|of\s*course|go\s*ahead)",
+        low,
+    ):
+        return True
+    # KO polite / ack
+    if re.search(r"(습니다|세요|이에요|예요)$", bare) or bare in ("네", "예", "응", "알겠습니다"):
+        return True
+    # 語幹・ブロックリスト（前方一致・完全一致）
+    for stem in NAME_ACK_STEMS:
+        s = stem.lower()
+        if low == s or low_nospace == s.replace(" ", "") or low.startswith(s) or low_nospace.startswith(s.replace(" ", "")):
+            # 「はい」だけは短い一致に限定（「はいばら」等の名前を壊さない）
+            if s in ("はい", "うん", "ええ", "そう", "네", "예", "응", "어") and len(bare) > len(stem) + 1:
+                continue
+            return True
+    # 文・断片：空白区切り（Call me X 等の EN パターン以外）／動詞っぽい語尾
+    if re.search(r"[\s　]", raw.strip()) and not re.search(
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s)", low
+    ):
+        return True
+    if NAME_FRAGMENT_RE.search(bare) or NAME_FRAGMENT_START_RE.match(bare):
+        return True
+    # 文っぽい：助詞が多い／長い
+    if len(bare) > 16:
+        return True
+    if lang == "ja" and len(re.findall(r"[はがをにでもへとや]", bare)) >= 2 and len(bare) >= 6:
         return True
     return False
+
+
+def is_name_acknowledgement(text: str) -> bool:
+    """後方互換エイリアス。構造ルール is_not_a_name に委譲。"""
+    return is_not_a_name(text, "ja")
 
 
 def invite_nudge(lang: str) -> str:
@@ -335,16 +457,26 @@ def read_topic_line(lang: str, title: str) -> str:
     return f"きょうの話題は、「{title}」です。あなたにとって、まず何が浮かびますか？"
 
 
+def _valid_name_token(name: str, lang: str = "ja") -> str | None:
+    """抽出した核が呼び名として使えるか。ダメなら None。"""
+    n = (name or "").strip().strip("「」『』\"'")
+    if not n or len(n) < 2 or re.fullmatch(r"[A-Za-z]", n):
+        return None
+    if is_not_a_name(n, lang):
+        return None
+    if n in ("は", "が", "を", "に", "で", "と", "も", "の"):
+        return None
+    return n[:24]
+
+
 def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     """ゲストの名乗りから呼び名を取る。取れなければ None。
 
-    方針: 安価なルール＋ブロックリスト。LLM がある場合は session 側で先に試し、
-    ここはフォールバック。分かった／はい／OK 等は名前にしない。長文も拒否。
+    明示パターン（〇〇です／Call me X 等）を先に試し、残りは構造ルールで落とす。
+    「みどりです」は核「みどり」を返す。「分かりました」は全体が丁寧形なので None。
     """
     t = (text or "").strip()
     if not t:
-        return None
-    if is_name_acknowledgement(t):
         return None
     low = t.lower()
     skip = (
@@ -353,49 +485,36 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     )
     if re.search(skip, t, re.I) and len(t) < 24:
         return None
-    # 長文・複文は名乗り以外とみなす
-    if len(t) > 24 or t.count("。") + t.count(".") + t.count("!") + t.count("？") + t.count("?") > 0:
-        # ただし「〇〇です。」のような短い名乗りは下のパターンで拾う
-        if len(t) > 28:
-            return None
+    if len(t) > 28:
+        return None
 
+    # --- 明示パターンを先に（丁寧接尾があっても核を取る） ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         m = re.search(
             r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
             r"([^\s　、。！？!?]{2,16}?)"
-            r"(?:です|だよ|だね|ですよ|といいます|と言います|っていう|って呼んで|と呼んで|でお願いします|で$)",
+            r"(?:って呼んで|と呼んで|でお願いします|といいます|と言います|っていう|"
+            r"ですよ|です|だよ|だね|で$)",
             t,
         )
         if m:
-            name = m.group(1).strip("「」『』\"'")
-            if name and len(name) >= 2 and not is_name_acknowledgement(name) and not re.fullmatch(r"[A-Za-z]", name):
-                return name[:24]
-        # 短い一言はそのまま名前候補（承認語・疑問・1文字は除外）
-        compact = _normalize_name_candidate(t)
-        # 「Dです」のような誤認識も、接尾を除いた核が短ければ却下
-        core = re.sub(
-            r"(ですよ|です|だよ|だね|といいます|と言います|っていう|って呼んで|と呼んで|でお願いします|で)$",
-            "",
-            compact,
-        )
-        if 2 <= len(core) <= 12 and not re.search(r"[？?。]", t) and not is_name_acknowledgement(core):
-            if core not in ("は", "が", "を", "に", "で", "と", "も") and not re.fullmatch(r"[A-Za-z]", core):
-                return core[:24]
+            got = _valid_name_token(m.group(1), "ja")
+            if got:
+                return got
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
         m = re.search(
-            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{2,12})\s*(?:입니다|이에요|예요|이야|라고\s*해|로\s*불러)",
+            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{2,12})\s*"
+            r"(?:입니다|이에요|예요|이야|"
+            r"(?:이)?라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)|"
+            r"로\s*불러\s*(?:요|주세요)?)",
             t,
         )
         if m:
-            name = m.group(1).strip()
-            if name and not is_name_acknowledgement(name):
-                return name[:24]
-        compact_ko = t.strip()
-        if 2 <= len(compact_ko) <= 12 and not re.search(r"[?？.]", t) and not is_name_acknowledgement(t):
-            return compact_ko[:24]
+            got = _valid_name_token(m.group(1), "ko")
+            if got:
+                return got
 
-    # EN / Latin
     m = re.search(
         r"(?:i(?:'m| am)|call me|my name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
         low,
@@ -405,27 +524,45 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
             r"(?:I(?:'m| am)|[Cc]all me|[Mm]y name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
             t,
         )
-        name = (raw.group(1) if raw else m.group(1))[:24]
-        if name and not is_name_acknowledgement(name):
-            return name
-    # ラテン名は2文字以上（単独 "D" などは誤認識として却下）
+        got = _valid_name_token((raw.group(1) if raw else m.group(1)), "en")
+        if got:
+            return got
+
+    # --- パターンに当たらない全体が「名前ではない」なら終了 ---
+    if is_not_a_name(t, lang):
+        return None
+
+    # --- 裸の短い呼び名 ---
+    if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
+        compact = _normalize_name_candidate(t)
+        if 2 <= len(compact) <= 12 and not re.search(r"[？?。]", t):
+            got = _valid_name_token(compact, "ja")
+            if got and not re.search(r"(ます|ました|です|でした)$", got):
+                return got
+
+    if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
+        compact_ko = _strip_punct(t.strip())
+        if 2 <= len(compact_ko) <= 12 and not re.search(r"[?？.]", t):
+            got = _valid_name_token(compact_ko, "ko")
+            if got:
+                return got
+
     if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9_\-]{0,19}", t.strip()):
-        if not is_name_acknowledgement(t.strip()):
-            return t.strip()[:24]
-    # パターンに当たらない長い一文は名前ではない（スペースなし日本語など）
-    compact_final = _normalize_name_candidate(t)
-    if len(compact_final) > 12:
-        return None
-    core_final = re.sub(
-        r"(ですよ|です|だよ|だね|といいます|と言います|っていう)$",
-        "",
-        compact_final,
-    )
-    # 1文字・ラテン1文字は誤認識として却下
-    if len(core_final) < 2 or re.fullmatch(r"[A-Za-z]", core_final):
-        return None
-    words = t.split()
-    if 1 <= len(words) <= 2 and len(t) <= 16 and not t.endswith("?"):
-        if not is_name_acknowledgement(t):
-            return core_final[:24]
+        got = _valid_name_token(t.strip(), "en")
+        if got:
+            return got
     return None
+
+
+def parse_llm_name_reply(raw: str) -> str | None:
+    """LLM の名乗り返答を正規化。NONE / 空 / 拒否語 → None。"""
+    t = (raw or "").strip().strip("「」『』\"'")
+    if not t:
+        return None
+    low = t.lower()
+    if low in ("none", "null", "n/a", "no", "なし", "無し", "해당없음"):
+        return None
+    # 一文丸ごとの返答は捨てる
+    if len(t) > 24 or " " in t and len(t.split()) > 2:
+        return None
+    return _valid_name_token(t, "ja") or _valid_name_token(t, "en") or _valid_name_token(t, "ko")

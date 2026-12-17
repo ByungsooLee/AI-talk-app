@@ -112,6 +112,7 @@ class HumSessionTests(unittest.TestCase):
             hum=True, hum_pick="2", clock=now,
         )
         sess.start()
+        sess.next_chunk(listener="みどり")  # 名乗りを終えてから促し／鼻歌
         # 第一質問待ち → 促し
         nudge = sess.next_chunk(silence=True)
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in (nudge.get("text") or ""))
@@ -143,10 +144,12 @@ class HumSessionTests(unittest.TestCase):
             hum=False, hum_pick="1", clock=now,
         )
         sess.start()
+        sess.next_chunk(listener="みどり")
         sess.next_chunk(silence=True)  # nudge
         clock["t"] = 50.0
         pack = sess.next_chunk(silence=True)
         self.assertFalse((pack.get("hum") or {}).get("played"))
+        self.assertTrue(pack.get("keep_waiting") or pack.get("awaiting_listener"))
 
 
 class HumUiTests(unittest.TestCase):

@@ -117,7 +117,9 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         q = s.next_chunk(listener="ゆき")
         self.assertEqual(s.guest_name, "ゆき")
         self.assertIn(self.snap["title"], q["text"])
-        self.assertIn("今日の話題", q["text"])
+        self.assertTrue(
+            "今日の話題" in q["text"] or "きょうの話" in q["text"] or "きょうの話題" in q["text"]
+        )
         self.assertNotIn("どんな音", q["text"])
         self.assertEqual(s.opening_stage, "done")
 

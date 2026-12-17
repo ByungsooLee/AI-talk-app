@@ -17,8 +17,8 @@ from freetalk.prompts import DEFAULT_INVITE_WAIT_SEC, SYSTEM_PROMPT  # noqa: E40
 class NameCaptureTests(unittest.TestCase):
     def test_rejects_acknowledgements(self):
         for raw in (
-            "分かった", "はい", "うん", "OK", "ok", "いいよ", "yes", "okay",
-            "네", "알았어", "Yeah", "了解",
+            "分かった", "分かりました", "はい", "うん", "OK", "ok", "いいよ", "yes", "okay",
+            "네", "알았어", "Yeah", "了解", "えーっと", "とか よく聞いてた",
         ):
             self.assertTrue(lottery_topics.is_name_acknowledgement(raw), raw)
             self.assertIsNone(lottery_topics.extract_guest_name(raw, "ja"), raw)
@@ -40,13 +40,14 @@ class NameCaptureTests(unittest.TestCase):
         nudge = s.next_chunk(listener="分かった")
         self.assertEqual(s.opening_stage, "await_name")
         self.assertIsNone(s.guest_name)
-        self.assertIn("なんて呼べば", nudge["text"])
-        # 再確認後も名前なし → 話題へ（捏造しない）
+        self.assertIn("呼び名を一言で", nudge["text"])
+        # 再確認後も名前なし → 中立既定呼びで話題へ（捏造しない）
         q = s.next_chunk(listener="いいよ")
         self.assertEqual(s.opening_stage, "done")
-        self.assertIsNone(s.guest_name)
+        self.assertEqual(s.guest_name, "あなた")
         self.assertIn(snap["title"], q["text"])
         self.assertNotIn("分かったさん", q["text"])
+        self.assertNotIn("いいよさん", q["text"])
 
 
 class OpeningSplitAndTopicTests(unittest.TestCase):
@@ -80,10 +81,11 @@ class OpeningSplitAndTopicTests(unittest.TestCase):
         s.start()
         q = s.next_chunk(listener="みどり")
         self.assertIn(songish["title"], q["text"])
-        self.assertIn("今日の話題", q["text"])
+        self.assertTrue("今日の話題" in q["text"] or "きょうの話" in q["text"] or "きょうの話題" in q["text"])
         self.assertNotIn("どんな音", q["text"])
         if "歌" in songish["title"] or "曲" in songish["title"]:
             self.assertIn("聴いてた曲", q["text"])
+        self.assertIn("？", q["text"])
 
     def test_warmup_falls_back_to_ambient(self):
         warmup = {
@@ -142,10 +144,11 @@ class SampleOpeningTranscriptTests(unittest.TestCase):
         self.assertEqual(sample["host_opening"][0], "ティーテンダー。")
         self.assertIn("十分くらいのラジオ", sample["host_opening"][1])
         self.assertIn("偽名でも本名でも", sample["host_opening"][2])
-        self.assertIn("なんて呼べば", sample["host_clarify"])
+        self.assertIn("呼び名を一言で", sample["host_clarify"])
         self.assertIn("思春期の歌", sample["host_topic"])
         self.assertIn("聴いてた曲", sample["host_topic"])
         self.assertNotIn("分かったさん", sample["host_topic"])
+        self.assertIn("きょうの話", sample["host_topic"])
 
 
 if __name__ == "__main__":

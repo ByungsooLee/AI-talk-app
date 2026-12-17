@@ -10,6 +10,7 @@ from typing import Any
 import llm_provider
 import reply_guard
 import topics
+from speech import echo as speech_echo
 from .harness import Rule, compose
 from .prompts import (
     SYSTEM_PROMPT, PHASES, FIXED_CLOSING, FIXED_OPENING_HINT,
@@ -801,11 +802,45 @@ class FreeTalkSession:
         return pack
 
     def _resolve_guest_name(self, raw: str) -> str | None:
-        """名乗り抽出。承認語・長文は null。追加APIなしのルール＋ブロックリスト。"""
+        """名乗り抽出。構造ルール →（曖昧時のみ）無料 LLM → ダメなら None。
+
+        ルールで拒否できる承認・丁寧形は LLM に回さない。有料キーは使わない。
+        """
         text = (raw or "").strip()
-        if not text or lottery_topics.is_name_acknowledgement(text):
+        if not text:
             return None
-        return lottery_topics.extract_guest_name(text, self.lang)
+        name = lottery_topics.extract_guest_name(text, self.lang)
+        if name:
+            return name
+        if lottery_topics.is_not_a_name(text, self.lang):
+            return None
+        return self._llm_extract_guest_name(text)
+
+    def _llm_extract_guest_name(self, text: str) -> str | None:
+        """無料 LLM があるときだけ、名前 or NONE を厳密に聞く。失敗時は None。"""
+        client = None
+        # 有料課金を避ける：無料 gemini キーのみ
+        if llm_provider.llm_key_present("gemini"):
+            try:
+                client = llm_provider.make_llm_client("gemini", http=self._http)
+            except Exception:
+                client = None
+        if client is None or not getattr(client, "key_present", False):
+            return None
+        try:
+            res = client.generate(
+                lottery_topics.NAME_LLM_SYSTEM,
+                f"lang={self.lang}\nutterance: {(text or '')[:80]}",
+                max_tokens=24,
+                json_mode=False,
+            )
+            return lottery_topics.parse_llm_name_reply((res or {}).get("text") or "")
+        except Exception:
+            return None
+
+    def _use_default_guest_name(self) -> None:
+        """2回目も名前にならないとき、ゲスト文言から捏造せず中立呼びに固定。"""
+        self.guest_name = lottery_topics.default_guest_name(self.lang)
 
     def _first_question_pack(self) -> dict:
         self.opening_stage = "done"
@@ -834,8 +869,83 @@ class FreeTalkSession:
             summary_update=self.summary or "invite_nudge", commit=True,
         )
         pack["invite_nudge"] = True
+        pack["keep_waiting"] = True
         pack["guest_name"] = self.guest_name
         return pack
+
+    def _keep_waiting_pack(self) -> dict:
+        """沈黙継続：ゲストの代わりに答えず、待ち続けるだけ。"""
+        ai = dict(self.last_ai or {}, state="keep_waiting", provider=self._llm_name)
+        pack = {
+            "kind": "chunk",
+            "text": "",
+            "events": [],
+            "phase": self.phase if self.phase in ("invite", "react", "opening") else "invite",
+            "invite": True,
+            "awaiting_listener": True,
+            "keep_waiting": True,
+            "wait_sec": DEFAULT_INVITE_WAIT_SEC,
+            "lang": self.lang,
+            "stt_lang": STT_LANG[self.lang],
+            "chunk_index": self.chunk_index,
+            "calls": self.calls,
+            "max_calls": self.max_calls,
+            "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
+            "ai": ai,
+            "done": False,
+            "summary": self.summary or "keep_waiting",
+            "mode": "freetalk",
+            "guest_name": self.guest_name,
+            "opening_stage": self.opening_stage,
+            "invite_nudge": False,
+            "host_questions_asked": list(self.host_questions),
+            "ai_sfx": None,
+            **self._timing_fields(),
+        }
+        return pack
+
+    def _recent_host_speeches(self) -> list[str]:
+        return speech_echo.recent_host_texts(self.turns, limit=speech_echo.ECHO_COMPARE_LIMIT)
+
+    def _listener_is_host_echo(self, text: str) -> bool:
+        """認識文が直近ホスト発話の部分／語幹と重なればエコー（ゲストターンにしない）。"""
+        raw = (text or "").strip()
+        if not raw:
+            return False
+        hosts = self._recent_host_speeches()
+        if not hosts:
+            return False
+        return speech_echo.is_echo(raw, hosts[0], hosts[1:])
+
+    def _pack_echo_ignored(self, heard: str) -> dict:
+        """エコー拒否：履歴に listener を残さず、招待待ちのまま。"""
+        ai = dict(self.last_ai or {}, state="echo_ignored", provider=self._llm_name)
+        return {
+            "kind": "chunk",
+            "text": "",
+            "events": [],
+            "phase": self.phase or "invite",
+            "invite": True,
+            "awaiting_listener": True,
+            "keep_waiting": True,
+            "wait_sec": DEFAULT_INVITE_WAIT_SEC,
+            "lang": self.lang,
+            "stt_lang": STT_LANG[self.lang],
+            "chunk_index": self.chunk_index,
+            "calls": self.calls,
+            "max_calls": self.max_calls,
+            "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
+            "ai": ai,
+            "done": False,
+            "summary": self.summary,
+            "mode": "freetalk",
+            "guest_name": self.guest_name,
+            "opening_stage": self.opening_stage,
+            "echo_ignored": True,
+            "echo_heard": (heard or "")[:80],
+            "host_questions_asked": list(self.host_questions),
+            **self._timing_fields(),
+        }
 
     def _try_hum_pack(self) -> dict | None:
         """促しのあとも沈黙 → 鼻歌1本。話題は変えず待ち続ける。"""
@@ -930,6 +1040,9 @@ class FreeTalkSession:
         listener = (listener or "").strip()[:500]
         just_heard = False
         if listener:
+            # ホスト自身の TTS／部分フレーズはゲストターンにしない（バブル無しの捏造も防ぐ）
+            if self._listener_is_host_echo(listener):
+                return self._pack_echo_ignored(listener)
             self.invite_nudge_count = 0
             # 同一発話の二重送信：ホストが既に返したあと同じ文は LLM を呼ばない
             fp = re.sub(r"\s+", " ", listener)
@@ -937,9 +1050,12 @@ class FreeTalkSession:
                     and self.turns[-2].get("role") == "listener"
                     and re.sub(r"\s+", " ", str(self.turns[-2].get("text") or "")) == fp
                     and self.turns[-1].get("role") == "host"):
-                return self._pack_noop_after_dup()
+                # 名乗り待ち中の同一承認語は二重送信ではなく「二回目の失敗」として進める
+                if self.opening_stage != "await_name":
+                    return self._pack_noop_after_dup()
+                just_heard = True
             # まだホスト未返答で同じ listener が再送された場合は追記しない
-            if (self.turns and self.turns[-1].get("role") == "listener"
+            elif (self.turns and self.turns[-1].get("role") == "listener"
                     and re.sub(r"\s+", " ", str(self.turns[-1].get("text") or "")) == fp):
                 just_heard = True
                 force_phase = "react"
@@ -964,34 +1080,39 @@ class FreeTalkSession:
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
-                # 2回目の沈黙 → 名前なしで話題へ
+                # 2回目の沈黙 → 中立呼びで話題へ（ゲスト文言からは作らない）
+                self._use_default_guest_name()
                 return self._first_question_pack()
             if just_heard:
                 name = self._resolve_guest_name(self._last_listener())
                 if name:
                     self.guest_name = name
                     return self._first_question_pack()
-                # 分かった／はい 等 → 一度だけ「なんて呼べばいいですか？」
+                # 承認・丁寧形など → 一度だけ「呼び名を一言で…」
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
-                # 再確認後も名前なし → 話題へ進む（名前を捏造しない）
+                # 再確認後も名前なし → 中立既定呼びで話題へ（捏造しない）
+                self._use_default_guest_name()
                 return self._first_question_pack()
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
 
         wm_early = self.wrap_mode(just_heard_listener=just_heard)
-        if silence and self.phase in ("invite", "opening") and not just_heard:
-            if wm_early == "none" and not self.wrap_requested:
-                if self.invite_nudge_count == 0:
-                    return self._invite_nudge_pack()
-                # 促しのあとも沈黙 → まず鼻歌（話題は変えない）。だめならゆるく続ける
-                hum_pack = self._try_hum_pack()
-                if hum_pack:
-                    return hum_pack
-                force_phase = force_phase or "develop"
-            else:
-                force_phase = force_phase or "develop"
+        # 沈黙：促しは一度だけ。ゲストの代わりに答えない（develop / prefetch へ進まない）
+        # soft/firm の時間締めや明示 wrap は下の生成パスへ通す
+        if (
+            silence and not just_heard
+            and self.phase in ("invite", "opening", "react")
+            and wm_early == "none"
+            and not self.wrap_requested
+        ):
+            if self.invite_nudge_count == 0:
+                return self._invite_nudge_pack()
+            hum_pack = self._try_hum_pack()
+            if hum_pack:
+                return hum_pack
+            return self._keep_waiting_pack()
 
         # 呼び出し上限は安全網のみ（通常の10分枠では到達しにくい）
         if self.calls >= self.max_calls:

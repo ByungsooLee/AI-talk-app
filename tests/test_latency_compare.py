@@ -21,7 +21,8 @@ class HostQuestionsTests(unittest.TestCase):
 
     def test_extract_and_pass_host_questions(self):
         s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
-        r = s.start()
+        s.start()
+        s.next_chunk("みどり")  # 名乗り後の話題質問が host_questions に載る
         self.assertTrue(s.host_questions)
         # 生成ペイロードに載ることを _generate の user JSON 経由で確認
         captured = {}
@@ -54,6 +55,7 @@ class HostQuestionsTests(unittest.TestCase):
     def test_duplicate_listener_does_not_double_llm(self):
         s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         s.start()
+        s.next_chunk("みどり")  # 名乗りを終えてから本編
         calls0 = s.calls
         s.next_chunk("ある")
         calls1 = s.calls
@@ -79,7 +81,8 @@ class HostQuestionsTests(unittest.TestCase):
 
     def test_measurement_fields_on_pack(self):
         s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
-        r = s.start()
+        s.start()
+        r = s.next_chunk("みどり")  # 名乗り後のパックに measurement
         self.assertIn("measurement", r)
         self.assertEqual(r["measurement"]["label"], "計測")
         self.assertIn("host_questions_asked", r)
