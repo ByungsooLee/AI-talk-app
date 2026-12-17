@@ -1,6 +1,6 @@
 """エコー判定・日本語ヒント分割（play.js と揃えた純 Python 版）。
 
-C3 (conversation-review-v2): 文字列エコーは「ほぼ全文一致」だけ。
+C3: ほぼ全文一致 + サーバー安全網（連続部分文字列 ≥8 / 英語は3語以上）。
 短い答えは絶対に文字列で捨てない。選択肢（A それとも B）は保護する。
 """
 from __future__ import annotations
@@ -14,9 +14,19 @@ _HINT_TOKEN = re.compile(
 _TRAIL_PARTICLE = re.compile(r"(の|は|が|を|に|と|も|で|へ|や|から|まで)$")
 
 ECHO_COMPARE_LIMIT = 4
-# C3: ほぼ全文一致だけ（10文字以上・ホストの80%以上）
+# C3: ほぼ全文一致（10文字以上・ホストの80%以上）
 NEAR_FULL_MIN_LEN = 10
 NEAR_FULL_MIN_RATIO = 0.80
+# サーバー安全網: ホスト文との連続部分一致
+SUBSTR_ECHO_MIN_LEN = 8
+SUBSTR_ECHO_MIN_WORDS_EN = 3
+
+# 短い本物の答え（絶対に文字列で捨てない）
+SHORT_KEEP = frozenset({
+    "ある", "あるよ", "あります", "ない", "ないよ", "うん", "ええ", "はい", "そう",
+    "同じ", "別", "yes", "yeah", "yep", "ok", "okay", "sure", "same", "different",
+    "no", "nope", "네", "응", "있어요", "없어요", "비슷해요", "다른",
+})
 
 
 def norm_echo(s: str) -> str:
@@ -98,6 +108,11 @@ def is_protected_choice_answer(heard: str, hosts: list[str]) -> bool:
     return False
 
 
+def is_short_keep_answer(heard: str) -> bool:
+    compact = re.sub(r"[\s。．！？!?、,「」\"']+", "", (heard or "").strip()).lower()
+    return compact in SHORT_KEEP
+
+
 def is_near_full_containment_echo(
     host: str,
     guest: str,
@@ -114,6 +129,29 @@ def is_near_full_containment_echo(
     return (len(g) / max(1, len(h))) >= min_ratio
 
 
+def is_contiguous_substr_echo(host: str, guest: str) -> bool:
+    """ホスト文と正規化後の連続部分が ≥8 文字（英語は単語3つ以上）重なる。"""
+    raw_g = (guest or "").strip()
+    if not raw_g or is_short_keep_answer(raw_g):
+        return False
+    h = norm_echo(host)
+    g = norm_echo(guest)
+    if not h or not g:
+        return False
+    # ゲスト全体がホストに含まれる（TTS 漏れの典型）
+    if len(g) >= SUBSTR_ECHO_MIN_LEN and g in h:
+        return True
+    # 英語: ゲストの単語列がホストに連続で含まれる（3語以上）
+    g_words = re.findall(r"[a-z0-9']+", (guest or "").lower())
+    h_words = re.findall(r"[a-z0-9']+", (host or "").lower())
+    if len(g_words) >= SUBSTR_ECHO_MIN_WORDS_EN and len(h_words) >= SUBSTR_ECHO_MIN_WORDS_EN:
+        gw = " ".join(g_words)
+        hw = " ".join(h_words)
+        if gw in hw:
+            return True
+    return False
+
+
 def is_echo(
     heard: str,
     cur_speech: str,
@@ -121,15 +159,19 @@ def is_echo(
     *,
     limit: int = ECHO_COMPARE_LIMIT,
 ) -> bool:
-    """ほぼ全文一致のみ。短い答えは捨てない。選択肢は保護。"""
+    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・選択肢は捨てない。"""
+    if is_short_keep_answer(heard):
+        return False
     g = norm_echo(heard)
-    if not g or len(g) < NEAR_FULL_MIN_LEN:
+    if not g:
         return False
     hosts = echo_compare_targets(cur_speech, recent_speech, limit=limit)
     if is_protected_choice_answer(heard, hosts):
         return False
     for host in hosts:
-        if is_near_full_containment_echo(host, heard):
+        if len(g) >= NEAR_FULL_MIN_LEN and is_near_full_containment_echo(host, heard):
+            return True
+        if is_contiguous_substr_echo(host, heard):
             return True
     return False
 

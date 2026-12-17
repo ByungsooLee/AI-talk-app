@@ -1,0 +1,13 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "4361ab59d3b6814da20fef3ef1478a8d",
+ "persona": "한국어 아침 선택 — few-shot과 다른 문장",
+ "expect_name": "민수",
+ "steps": [
+  {"say": "저는 민수예요", "tag": "name", "expect": {"name": "민수"}},
+  {"say": "아침에 커피보다 물을 먼저 마셔요", "tag": "habit"},
+  {"say": "그게 하루를 가볍게 해요", "tag": "detail"},
+  {"wrap": true}
+ ]
+}

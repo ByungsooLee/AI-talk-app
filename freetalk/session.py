@@ -167,6 +167,9 @@ class FreeTalkSession:
         self.guest_name: str | None = None
         self.name_nudged = False
         self.invite_nudge_count = 0
+        self._nudge_lines_used: list[str] = []
+        self._pending_llm_retry = False
+        self._llm_wait_streak = 0
         self.awaiting_guest = True  # C1: 質問後はゲストが話すまで待つ
         self._topic_title_spoken: str | None = None  # C6: en/ko 翻訳キャッシュ
         # AI 効果音ゲート
@@ -476,6 +479,14 @@ class FreeTalkSession:
         return out
 
     def _guest_crumb(self) -> str:
+        """締め・コールバック用。ゲストが実際に言った短い句だけ（捏造しない）。"""
+        words = self._guest_words()
+        if words:
+            # より具体的な句を優先（長めのものを後ろから）
+            for w in reversed(words):
+                if 2 <= len(w) <= 28:
+                    return w[:48]
+            return words[-1][:48]
         for t in reversed(self.turns):
             if t.get("role") == "listener":
                 s = str(t.get("text") or "").strip()
@@ -484,7 +495,10 @@ class FreeTalkSession:
         return ""
 
     def _last_listener(self) -> str:
-        return self._guest_crumb()
+        for t in reversed(self.turns):
+            if t.get("role") == "listener":
+                return str(t.get("text") or "").strip()
+        return ""
 
     def _guest_words(self) -> list[str]:
         """コールバック用に、ゲスト発話から短いフレーズを最大6個。"""
@@ -852,13 +866,38 @@ class FreeTalkSession:
         return g == lottery_topics.default_guest_name(self.lang)
 
     def _try_late_name(self, raw: str) -> str | None:
-        """開口後でも短い名乗りパターンなら名前を採用（C5）。"""
+        """開口後でも短い名乗りパターンなら名前を採用（C5）。
+
+        is_not_a_name を先に呼ぶと「さとしです」が丁寧形で落ちるので、
+        名乗り段階と同じく extract_guest_name を先に使う。
+        ただし話題文（「朝の通勤中ですね」等）を名前にしないよう、
+        名前＋短い接尾だけの発話に限る。
+        """
         t = (raw or "").strip()
         if not t or len(t) > 15:
             return None
-        if lottery_topics.is_not_a_name(t, self.lang):
+        name = lottery_topics.extract_guest_name(t, self.lang)
+        if not name:
             return None
-        return lottery_topics.extract_guest_name(t, self.lang)
+        compact = re.sub(r"[\s　]+", "", t)
+        # JA: 「さとしです」「ゆうだよ」等。『〜ですね』付きの話題文は除外。
+        if re.search(r"[ぁ-んァ-ン一-龥]", compact):
+            if re.fullmatch(
+                re.escape(name)
+                + r"(?:ですよ|です|だよ|だね|だ|でお願いします|って呼んで|と呼んで|といいます|と言います)?"
+                + r"[。．.!！]?",
+                compact,
+            ):
+                return name
+            return None
+        # EN / KO: extract が取れた短い名乗りだけ
+        if self.lang == "en" and re.search(r"(i(?:'m| am)|call me|my name)", t, re.I):
+            return name
+        if self.lang == "ko" and re.search(r"(입니다|이에요|예요|라고\s*해|불러)", t):
+            return name
+        if len(compact) <= len(name) + 2:
+            return name
+        return None
 
     def _spoken_topic_title(self) -> str:
         """C6: en/ko では日本語題を一度だけ無料LLMで翻訳。失敗時は空（テンプレへ）。"""
@@ -931,7 +970,9 @@ class FreeTalkSession:
 
     def _invite_nudge_pack(self) -> dict:
         self.invite_nudge_count = max(self.invite_nudge_count, 1)
-        text = lottery_topics.invite_nudge(self.lang)
+        text = lottery_topics.invite_nudge(self.lang, used=self._nudge_lines_used)
+        if text not in self._nudge_lines_used:
+            self._nudge_lines_used.append(text)
         ai = dict(self.last_ai or {}, state="invite_nudge", provider=self._llm_name)
         pack = self._build_pack(
             text, phase="invite", invite=True, ai=ai,
@@ -1115,7 +1156,10 @@ class FreeTalkSession:
             # ホスト自身の TTS／部分フレーズはゲストターンにしない（バブル無しの捏造も防ぐ）
             if self._listener_is_host_echo(listener):
                 return self._pack_echo_ignored(listener)
+            # 促し回数はゲスト発話でリセット（文面は _nudge_lines_used で重複回避）
             self.invite_nudge_count = 0
+            self._pending_llm_retry = False
+            self._llm_wait_streak = 0
             # 同一発話の二重送信：ホストが既に返したあと同じ文は LLM を呼ばない
             fp = re.sub(r"\s+", " ", listener)
             if (len(self.turns) >= 2
@@ -1272,14 +1316,13 @@ class FreeTalkSession:
             return chunk, ai
 
         if self.clock() < self._cooldown_until:
-            # C4-7: 混雑時は台本で進めず、短い待ち一言だけ
-            chunk = {
-                "text": self._wait_please_line(), "phase": "invite", "invite": True,
-                "summary_update": self.summary or "wait", "sfx": "none", "sfx_reason": "cooldown",
-            }
-            ai = {"provider": self._llm_name, "state": "keep_waiting", "reason": "cooldown",
+            # 混雑時: awaiting にせず待ち一言（連続なら定型質問で再開）
+            chunk = self._wait_or_resume_chunk(reason="cooldown")
+            state = "ok" if chunk.get("invite") else "llm_retry"
+            ai = {"provider": self._llm_name, "state": state, "reason": "cooldown",
                   "calls": self.calls, "max_calls": self.max_calls,
-                  "label": "AI: 待ち（混雑）", "paid": self.paid}
+                  "label": "AI: 待ち（混雑）" if state == "llm_retry" else "AI: 再開",
+                  "paid": self.paid}
             self.last_ai = ai
             return chunk, ai
 
@@ -1345,6 +1388,8 @@ class FreeTalkSession:
             except Exception:
                 pass
             self._llm_fail_streak = 0
+            self._pending_llm_retry = False
+            self._llm_wait_streak = 0
             raw = res.get("text") or ""
             chunk = self._parse_chunk(raw, fallback_phase=phase)
             chunk["text"] = self._clean_speech(chunk["text"])
@@ -1418,18 +1463,43 @@ class FreeTalkSession:
                 self._client = llm_provider.make_llm_client(self._llm_name, http=self._http, model=self._model)
             else:
                 self.note_llm_failure(e.reason)
-            # C4-7: 失敗時はロボット台本ではなく短い待ち一言
+            # 無料キーのみ: クールダウン外ならその場で1回バックオフ再試行
+            if (
+                not self._llm_is_paid
+                and self._llm_name == "gemini"
+                and self.clock() >= self._cooldown_until
+                and e.reason != "cap"
+            ):
+                try:
+                    res2, style2 = self._request_chunk(user, phase)
+                    raw2 = res2.get("text") or ""
+                    chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
+                    chunk2["text"] = self._clean_speech(chunk2["text"])
+                    if chunk2["text"]:
+                        self._pending_llm_retry = False
+                        self._llm_wait_streak = 0
+                        ai = {**style2, "provider": self._llm_name, "state": "ok", "calls": self.calls,
+                              "max_calls": self.max_calls,
+                              "label": "AI: " + label_base, "model": res2.get("model"),
+                              "latency_ms": res2.get("latency_ms"), "paid": False,
+                              "retried": True}
+                        self.last_ai = ai
+                        return chunk2, ai
+                except llm_provider.LLMUnavailable:
+                    pass
+            # 失敗時は awaiting にせず待ち／定型再開（止まらない）
             if self._llm_name == "mock":
                 chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
                 state = "fallback"
                 label = "AI: モック"
             else:
-                chunk = {
-                    "text": self._wait_please_line(), "phase": "invite", "invite": True,
-                    "summary_update": self.summary or "wait", "sfx": "none", "sfx_reason": e.reason,
-                }
-                state = "keep_waiting"
-                label = "AI: 待ち（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason)
+                chunk = self._wait_or_resume_chunk(reason=e.reason)
+                state = "ok" if chunk.get("invite") else "llm_retry"
+                label = (
+                    "AI: 再開"
+                    if chunk.get("invite")
+                    else "AI: 待ち（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason)
+                )
             ai = {"provider": self._llm_name, "state": state, "reason": e.reason,
                   "calls": self.calls, "max_calls": self.max_calls,
                   "label": label, "paid": self._llm_is_paid}
@@ -1444,13 +1514,11 @@ class FreeTalkSession:
             m = re.search(r"\{.*\}", raw or "", re.S)
             if not m:
                 # C4/R13: 生テキスト・JSON断片を読み上げない
-                return {"text": self._wait_please_line(), "phase": "invite", "invite": True,
-                        "summary_update": self.summary}
+                return self._wait_or_resume_chunk(reason="bad_json")
             try:
                 j = json.loads(m.group(0))
             except ValueError:
-                return {"text": self._wait_please_line(), "phase": "invite", "invite": True,
-                        "summary_update": self.summary}
+                return self._wait_or_resume_chunk(reason="bad_json")
         text = self._clean_speech(str(j.get("text") or ""))
         phase = j.get("phase") if j.get("phase") in PHASES else fallback_phase
         invite = bool(j.get("invite")) if "invite" in j else phase in ("invite", "opening")
@@ -1526,18 +1594,20 @@ class FreeTalkSession:
         return base
 
     def _soft_closing(self) -> str:
-        crumb = self._guest_crumb()
+        """締めはコードでゲスト原文の欠片だけ拾う（LLMの決めつけ事実を入れない）。"""
+        words = self._guest_words()
+        crumb = (words[-1] if words else "")[:48]
         lang = self.lang
         if lang == "en":
             if crumb:
-                return f"You mentioned {crumb}. I'll hold onto that. That's all for today — thanks for listening."
+                return f"You said “{crumb}.” I'll hold onto that. That's all for today — thanks for listening."
             return "That's all for today. Thanks for listening. Take care."
         if lang == "ko":
             if crumb:
-                return f"{crumb}, 그 이야기 기억할게요. 오늘은 여기까지예요. 들어 줘서 고마워요."
+                return f"「{crumb}」라고 해 주셨죠. 기억할게요. 오늘은 여기까지예요. 들어 줘서 고마워요."
             return "오늘은 여기까지예요. 들어 줘서 고마워요."
         if crumb:
-            return f"{crumb}、という話が出てきましたね。きょうはここまで。聞いてくれて、ありがとう。"
+            return f"「{crumb}」という言葉が出てきましたね。きょうはここまで。聞いてくれて、ありがとう。"
         return "きょうはここまで。聞いてくれて、ありがとう。"
 
     def _safety_closing(self) -> str:
@@ -1677,28 +1747,76 @@ class FreeTalkSession:
         return "しばらく日本語で話しますね。"
 
     # ---- pack / emit ----
+    def _head_echoes_guest_or_topic(self, head: str) -> bool:
+        """先頭句がゲスト語・話題語の繰り返しなら口ぐせ候補。"""
+        h = re.sub(r"[\s「」\"'‘’]+", "", (head or "").strip().lower())
+        if len(h) < 2:
+            return False
+        pool = [self._last_listener(), *(self._guest_words() or [])]
+        title = str((self.topic or {}).get("title") or "")
+        if self._topic_title_spoken:
+            pool.append(self._topic_title_spoken)
+        pool.append(title)
+        for src in pool:
+            s = re.sub(r"[\s「」\"'‘’]+", "", (src or "").strip().lower())
+            if not s:
+                continue
+            if h in s or s in h:
+                return True
+            # 英単語列の重なり
+            hw = re.findall(r"[a-z0-9']+", head.lower())
+            sw = re.findall(r"[a-z0-9']+", (src or "").lower())
+            if len(hw) >= 1 and hw and all(any(w == x or w in x or x in w for x in sw) for w in hw[:3]):
+                return True
+        return False
+
     def _strip_parrot_opener(self, text: str) -> str:
-        """C4: 先頭の『X、ですね/ですか』を決定的に除去（追加LLMなし）。"""
+        """C4: 先頭の口ぐせ／ゲスト語の繰り返しを決定的に除去（追加LLMなし）。"""
         raw = (text or "").strip()
         if not raw:
             return raw
-        # JA
+        # JA: 「X、ですね/ですか」
         m = re.match(r"^([^。？?]{1,14})、(ですね|ですか|なんですね|なんですか)。\s*", raw)
         if m:
             rest = raw[m.end():].strip()
             if rest and re.search(r"[？?]", rest):
                 return rest
-        # EN
+        # EN: "X, I see." / "X. What…"（短い名詞句の繰り返し）
         m = re.match(r"^([A-Z][^.?]{0,25})[,.]\s*(I see|Right|Okay)\.\s*", raw)
         if m:
             rest = raw[m.end():].strip()
             if rest and "?" in rest:
                 return rest
-        # KO
-        m = re.match(r"^([^.?？]{1,14})(요|군요|네요)\.\s*", raw)
-        if m and re.search(r"[？?]", raw[m.end():]):
-            return raw[m.end():].strip()
+        m = re.match(r"^([\"'“]?[A-Za-z][^.?!]{0,40}?)[.]\s+(.+\?.*)$", raw)
+        if m and self._head_echoes_guest_or_topic(m.group(1)):
+            rest = m.group(2).strip()
+            if rest:
+                return rest
+        # KO: 짧은 반복 + 질문（좋아요. 같은 일반 상투는 ゲスト語と重なるときだけ）
+        m = re.match(r"^([^.?？]{1,24})(요|군요|네요)\.\s*(.+)$", raw)
+        if m and re.search(r"[？?]", m.group(3) or ""):
+            head = m.group(1) + m.group(2)
+            if self._head_echoes_guest_or_topic(m.group(1)) or self._head_echoes_guest_or_topic(head):
+                return m.group(3).strip()
         return raw
+
+    def _strip_extra_questions(self, text: str) -> str:
+        """1ターン1質問。2つ目以降の疑問文を落とす。"""
+        parts = [p.strip() for p in re.split(r"(?<=[。．.!?！？])\s*", text or "") if p and p.strip()]
+        if not parts:
+            return text or ""
+        out: list[str] = []
+        saw_q = False
+        for p in parts:
+            is_q = ("？" in p) or ("?" in p)
+            if is_q and saw_q:
+                continue
+            if is_q:
+                saw_q = True
+            out.append(p)
+        if not out:
+            return parts[0]
+        return "".join(out) if self.lang == "ja" else " ".join(out)
 
     def _strip_closing_questions(self, text: str) -> str:
         """C7: 締め文から疑問文を落とす。"""
@@ -1709,12 +1827,59 @@ class FreeTalkSession:
         # 全部質問なら礼だけ
         return self._soft_closing()
 
+    def _strip_invented_closing_facts(self, text: str) -> str:
+        """締めにゲスト未使用の断定が混ざっていたらコード締めに差し替え。"""
+        raw = (text or "").strip()
+        if not raw:
+            return self._soft_closing()
+        guest_blob = " ".join(self._guest_words()) + " " + self._last_listener()
+        guest_norm = re.sub(r"[\s　、。．！!？?「」\"']+", "", guest_blob)
+        # 典型の決めつけ締めパターン
+        if re.search(r"(そばにあった|ばかり流して|していたんですね|だったんですね)", raw):
+            # その核がゲスト発話に無ければ差し替え
+            for needle in ("ラジオ", "radio", "라디오"):
+                if needle in raw and needle not in guest_blob and needle not in guest_norm:
+                    return self._soft_closing()
+        return raw
+
     def _wait_please_line(self) -> str:
         if self.lang == "en":
             return "One moment — please wait a second."
         if self.lang == "ko":
             return "잠깐만 기다려 주세요."
         return "少し待ってくださいね。"
+
+    def _resume_after_llm_fail_line(self) -> str:
+        """LLM 復旧できないときの短い定型質問（会話を止めない）。"""
+        if self.lang == "en":
+            return "Sorry about that pause. What comes to mind for you right now?"
+        if self.lang == "ko":
+            return "잠깐 멈췄어요. 지금 떠오르는 건 뭐예요?"
+        return "少し待ちました。いま、思い浮かぶことはありますか？"
+
+    def _wait_or_resume_chunk(self, *, reason: str) -> dict:
+        """失敗時: awaiting にせず待ち一言。連続失敗なら定型質問で再開。"""
+        self._llm_wait_streak = (self._llm_wait_streak or 0) + 1
+        self._pending_llm_retry = True
+        if self._llm_wait_streak >= 2:
+            self._pending_llm_retry = False
+            self._llm_wait_streak = 0
+            return {
+                "text": self._resume_after_llm_fail_line(),
+                "phase": "invite",
+                "invite": True,
+                "summary_update": self.summary or "resume_after_wait",
+                "sfx": "none",
+                "sfx_reason": reason,
+            }
+        return {
+            "text": self._wait_please_line(),
+            "phase": "develop",
+            "invite": False,  # awaiting_guest にしない
+            "summary_update": self.summary or "wait",
+            "sfx": "none",
+            "sfx_reason": reason,
+        }
 
     def _compute_awaiting_guest(self, text: str, *, invite: bool, phase: str) -> bool:
         if phase == "closing" or self.done:
@@ -1730,8 +1895,10 @@ class FreeTalkSession:
     def _emit_host(self, text, *, phase, invite, from_llm, reason="", summary_update="",
                    sfx=None, sfx_reason="", from_guest: bool = False) -> dict:
         text = self._strip_parrot_opener(text or "")
+        text = self._strip_extra_questions(text)
         if phase == "closing":
-            text = self._strip_closing_questions(text)
+            # 締めの拾い語はコードでゲスト原文から。LLM締めの決めつけを潰す。
+            text = self._soft_closing()
             invite = False
         ai = dict(self.last_ai)
         if reason and ai.get("state") != "ok":

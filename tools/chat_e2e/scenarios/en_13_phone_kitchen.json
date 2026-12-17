@@ -1,0 +1,13 @@
+{
+ "lang": "en",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
+ "persona": "English habit answer — no noun-parrot opener",
+ "expect_name": "Sam",
+ "steps": [
+  {"say": "I'm Sam", "tag": "name", "expect": {"name": "Sam"}},
+  {"say": "I leave my phone in another room when I cook", "tag": "habit"},
+  {"say": "The kitchen feels quieter", "tag": "detail"},
+  {"wrap": true}
+ ]
+}

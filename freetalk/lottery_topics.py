@@ -429,12 +429,37 @@ def is_name_acknowledgement(text: str) -> bool:
     return is_not_a_name(text, "ja")
 
 
-def invite_nudge(lang: str) -> str:
-    if lang == "en":
-        return "Take your time. Start with whatever comes to mind."
-    if lang == "ko":
-        return "천천히 괜찮아요. 떠오르는 것부터 말해 주세요."
-    return "ゆっくりで大丈夫です。思い浮かんだことからで。"
+INVITE_NUDGE_LINES = {
+    "ja": (
+        "ゆっくりで大丈夫です。思い浮かんだことからで。",
+        "急がなくて大丈夫です。一言でも大丈夫です。",
+        "思いついたところからで大丈夫ですよ。",
+        "まだで大丈夫です。浮かんだら教えてください。",
+    ),
+    "en": (
+        "Take your time. Start with whatever comes to mind.",
+        "No rush — even one short line is fine.",
+        "Whenever you're ready, start with what pops up.",
+        "It's okay to pause. Share whatever comes first.",
+    ),
+    "ko": (
+        "천천히 괜찮아요. 떠오르는 것부터 말해 주세요.",
+        "서두르지 않아도 돼요. 한 마디만 해도 괜찮아요.",
+        "생각난 것부터 말해 주셔도 돼요.",
+        "기다려도 괜찮아요. 떠오르면 알려 주세요.",
+    ),
+}
+
+
+def invite_nudge(lang: str, used: list[str] | None = None) -> str:
+    """促し文。同じ文を繰り返さないよう、未使用の候補から選ぶ。"""
+    lines = INVITE_NUDGE_LINES.get(lang) or INVITE_NUDGE_LINES["ja"]
+    used_set = set(used or [])
+    for line in lines:
+        if line not in used_set:
+            return line
+    # 全部使い切ったら先頭へ（通常は番組内でここまで来ない）
+    return lines[0]
 
 
 def warn_lottery_line(lang: str) -> str:

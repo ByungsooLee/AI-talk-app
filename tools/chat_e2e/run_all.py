@@ -16,7 +16,8 @@ for sc in sorted((HERE / "scenarios").glob("*.json")):
         p = subprocess.run([sys.executable, str(HERE / "chat_e2e.py"), str(sc), "--out", str(out)] + judge,
                            cwd=str(HERE), capture_output=True, text=True, timeout=400)
         d = json.loads((out / (sc.stem + ".json")).read_text())
-        fails = [k for k, v in d["auto"].items() if v is False]
+        # 先頭 _ のキーは参考値（合否に入れない）
+        fails = [k for k, v in d["auto"].items() if v is False and not str(k).startswith("_")]
         j = d.get("judge") or {}
         rows.append((sc.stem, r + 1, fails, j.get("pass"), j.get("scores")))
         bad = bad or bool(fails)

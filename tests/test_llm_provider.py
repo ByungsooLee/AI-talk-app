@@ -394,7 +394,10 @@ class AppTests(unittest.TestCase):
         self.assertEqual(res["ai"]["label"], "AI: 台本のみ（未許可）")
 
     def test_default_llm_is_never_xai(self):
-        self.assertEqual(app.AppState().llm, "mock")
+        # キー有無で mock/gemini は変わるが、既定が xAI になることはない
+        default_llm = app.AppState().llm
+        self.assertNotEqual(default_llm, "xai")
+        self.assertIn(default_llm, ("mock", "gemini"))
         self.assertEqual(app.AppState(llm="xai").llm, "xai")      # 明示したときだけ
         self.assertEqual(app.AppState(llm="nonsense").llm, "mock")
 
