@@ -29,7 +29,7 @@ class BargeInFrontendContract(unittest.TestCase):
 
     def test_vad_min_duration_and_fade(self):
         self.assertIn("BARGE_VAD_MS = 300", self.js)
-        self.assertIn("BARGE_FADE_MS = 250", self.js)
+        self.assertIn("BARGE_FADE_MS = 80", self.js)
         self.assertIn("fadeMs: BARGE_FADE_MS", self.js)
         self.assertIn("echoCancellation: true", self.js)
         self.assertIn("noiseSuppression: true", self.js)
@@ -70,18 +70,21 @@ class SttPerSceneModeReport(unittest.TestCase):
     def test_all_scene_modes_share_same_stt_stack(self):
         """
         シーンプリセット（practice/daily/gachi/device/custom）は
-        cost_mode / LLM / TTS のみ変え、STT は共通:
-          - エンジン: ブラウザ Web Speech API (SpeechRecognition)
+        cost_mode / LLM / TTS のみ変え、STT エンジンは⚙の共通設定:
+          - 既定: ブラウザ Web Speech API (SpeechRecognition)
+          - 任意: Gemini Live（無料枠）— シーン別には切り替えない
           - 言語ヒント: UI 言語に追従 (ja-JP / en-US / ko-KR)
-          - サンプルレート: Web Speech API 側（アプリは指定しない）
           - マイク制約 (VAD/getUserMedia): echoCancellation/noiseSuppression/autoGainControl=true
         """
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn('const STT = { ja: "ja-JP", en: "en-US", ko: "ko-KR" }', js)
         self.assertIn("window.SpeechRecognition || window.webkitSpeechRecognition", js)
-        # シーン定義に STT エンジン差分が無い
-        self.assertNotIn("stt_engine", js)
+        # STT エンジンはシーンプリセットではなく⚙（stt_engine）で選ぶ
+        self.assertIn("stt_engine", js)
         self.assertNotIn("stt_provider", js)
+        for p in ("practice", "daily", "gachi", "device", "custom"):
+            # シーン定義ブロックにエンジン強制が無いこと（文字列の素朴チェック）
+            self.assertNotIn(f'id: "{p}",\n      stt', js)
         for lang, hint in (("ja", "ja-JP"), ("en", "en-US"), ("ko", "ko-KR")):
             s = FreeTalkSession(
                 topics.load_snapshot()["topics"][0],

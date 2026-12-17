@@ -14,6 +14,8 @@ from typing import Any
 # ---- caps / prices (env 上書き可) ----
 FREE_DAILY_LLM_CALLS = int(os.environ.get("TEATENDER_FREE_DAILY_LLM_CALLS") or 1500)
 FREE_DAILY_TTS_REQUESTS = int(os.environ.get("TEATENDER_FREE_DAILY_TTS_REQUESTS") or 500)
+# Gemini Transcribe Live 1 セッション（無料キー・目安。公式 RPD は Not set）
+FREE_DAILY_STT_SESSIONS = int(os.environ.get("TEATENDER_FREE_DAILY_STT_SESSIONS") or 200)
 PAID_DAILY_LLM_CALLS = int(os.environ.get("TEATENDER_PAID_DAILY_LLM_CALLS") or 300)
 PAID_DAILY_TTS_CHARS = int(os.environ.get("TEATENDER_PAID_DAILY_TTS_CHARS") or 20000)
 PAID_MONTHLY_BUDGET_JPY = int(os.environ.get("TEATENDER_PAID_MONTHLY_BUDGET_JPY") or 1500)
@@ -26,7 +28,7 @@ _lock = threading.Lock()
 _state: dict[str, Any] = {
     "day": "",
     "month": "",
-    "free": {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0},
+    "free": {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0, "stt_sessions": 0},
     "paid": {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0,
              "month_llm_calls": 0, "month_tts_chars": 0},
     # provider → real remaining from rate-limit headers (optional)
@@ -53,7 +55,7 @@ def _roll(now: datetime | None = None) -> None:
     d, m = _day_key(now), _month_key(now)
     if _state["day"] != d:
         _state["day"] = d
-        _state["free"] = {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0}
+        _state["free"] = {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0, "stt_sessions": 0}
         _state["paid"]["llm_calls"] = 0
         _state["paid"]["llm_tokens"] = 0
         _state["paid"]["tts_requests"] = 0
@@ -69,7 +71,7 @@ def reset_for_tests() -> None:
     with _lock:
         _state["day"] = ""
         _state["month"] = ""
-        _state["free"] = {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0}
+        _state["free"] = {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0, "stt_sessions": 0}
         _state["paid"] = {"llm_calls": 0, "llm_tokens": 0, "tts_requests": 0, "tts_chars": 0,
                           "month_llm_calls": 0, "month_tts_chars": 0}
         _state["ratelimit"] = {}
@@ -183,6 +185,24 @@ def record_tts(paid: bool, provider: str, chars: int) -> None:
             _state["paid"]["month_tts_chars"] = int(_state["paid"].get("month_tts_chars") or 0) + n
 
 
+def can_use_stt_session(provider: str = "gemini_live") -> tuple[bool, str]:
+    """無料 Gemini Live STT セッション枠（有料キーには切り替えない）。"""
+    with _lock:
+        _roll()
+        if _is_exhausted_unlocked(provider):
+            return False, "quota"
+        used = int(_state["free"].get("stt_sessions") or 0)
+        if used >= FREE_DAILY_STT_SESSIONS:
+            return False, "daily_cap"
+        return True, ""
+
+
+def record_stt_session(provider: str = "gemini_live") -> None:
+    with _lock:
+        _roll()
+        _state["free"]["stt_sessions"] = int(_state["free"].get("stt_sessions") or 0) + 1
+
+
 def _paid_yen_unlocked() -> float:
     calls = int(_state["paid"].get("month_llm_calls") or 0)
     chars = int(_state["paid"].get("month_tts_chars") or 0)
@@ -204,6 +224,8 @@ def snapshot() -> dict:
 
         free_llm_rem = rem(FREE_DAILY_LLM_CALLS, free["llm_calls"])
         free_tts_rem = rem(FREE_DAILY_TTS_REQUESTS, free["tts_requests"])
+        free_stt_used = int(free.get("stt_sessions") or 0)
+        free_stt_rem = rem(FREE_DAILY_STT_SESSIONS, free_stt_used)
         paid_llm_rem = rem(PAID_DAILY_LLM_CALLS, paid["llm_calls"])
         paid_tts_rem = rem(PAID_DAILY_TTS_CHARS, paid["tts_chars"])
 
@@ -228,10 +250,13 @@ def snapshot() -> dict:
                 "llm_tokens_used": free["llm_tokens"],
                 "tts_requests_used": free["tts_requests"],
                 "tts_chars_used": free["tts_chars"],
+                "stt_sessions_used": free_stt_used,
                 "llm_calls_cap": FREE_DAILY_LLM_CALLS,
                 "tts_requests_cap": FREE_DAILY_TTS_REQUESTS,
+                "stt_sessions_cap": FREE_DAILY_STT_SESSIONS,
                 "llm_calls_remaining": free_llm_rem,
                 "tts_requests_remaining": free_tts_rem,
+                "stt_sessions_remaining": free_stt_rem,
                 "kind": "estimated",
                 "caps_unverified": True,
                 "caps_note": "未検証の目安（env で実限に合わせて変更可）",
@@ -274,6 +299,7 @@ def snapshot() -> dict:
             "caps": {
                 "TEATENDER_FREE_DAILY_LLM_CALLS": FREE_DAILY_LLM_CALLS,
                 "TEATENDER_FREE_DAILY_TTS_REQUESTS": FREE_DAILY_TTS_REQUESTS,
+                "TEATENDER_FREE_DAILY_STT_SESSIONS": FREE_DAILY_STT_SESSIONS,
                 "TEATENDER_PAID_DAILY_LLM_CALLS": PAID_DAILY_LLM_CALLS,
                 "TEATENDER_PAID_DAILY_TTS_CHARS": PAID_DAILY_TTS_CHARS,
                 "TEATENDER_PAID_MONTHLY_BUDGET_JPY": PAID_MONTHLY_BUDGET_JPY,

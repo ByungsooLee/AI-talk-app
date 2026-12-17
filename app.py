@@ -514,6 +514,44 @@ class AppState:
     def usage_status(self, body=None):
         return usage.snapshot()
 
+    def stt_token(self, body=None):
+        """Gemini Transcribe Live 用の単回一時トークン（無料 GEMINI_API_KEY のみ）。"""
+        from speech.stt_live import SttTokenError, free_gemini_key, mint_ephemeral_token
+
+        body = body or {}
+        lang = str(body.get("lang") or "ja").strip().lower()
+        if lang not in ("ja", "en", "ko"):
+            lang = "ja"
+        vocab = body.get("vocabulary") or body.get("vocab") or []
+        if not isinstance(vocab, list):
+            vocab = []
+        vocab = [str(w)[:64] for w in vocab if str(w or "").strip()][:64]
+        if not free_gemini_key():
+            raise RuntimeError("no_key")
+        ok, reason = usage.can_use_stt_session("gemini_live")
+        if not ok:
+            raise RuntimeError(reason)
+        try:
+            token = mint_ephemeral_token(lang=lang, vocabulary=vocab)
+        except SttTokenError as e:
+            if e.reason == "rate_limit":
+                usage.mark_exhausted("gemini_live")
+            raise RuntimeError(e.reason) from e
+        usage.record_stt_session("gemini_live")
+        # キーは絶対に含めない
+        return {
+            "ok": True,
+            "engine": "gemini_live",
+            "model": token["model"],
+            "token": token["token"],
+            "ws_url": token["ws_url"],
+            "lang": token["lang"],
+            "expire_time": token["expire_time"],
+            "uses": token["uses"],
+            "note": token.get("note") or "",
+            "usage": usage.snapshot(),
+        }
+
     def llm_status(self):
         gm = llm_provider.GeminiClient(model=self.gemini_model)
         opts = llm_provider.llm_options_for_status(live_ok=self.live is not None)
@@ -988,7 +1026,8 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/llm_scenarios": state.freetalk_llm_scenarios,
                       "/api/freetalk/llm_try": state.freetalk_llm_try,
                       "/api/freetalk/lottery_redraw": state.freetalk_lottery_redraw,
-                      "/api/usage": state.usage_status}
+                      "/api/usage": state.usage_status,
+                      "/api/stt/token": state.stt_token}
             fn = routes.get(self.path)
             if not fn:
                 return self._send(404, {"error": "not found"})

@@ -2,6 +2,7 @@
 (() => {
   const Mixer = (() => {
     let ctx = null, master = null, sfxBus = null, sfxDuck = null, bgmBus = null, bgmDuck = null, bgmTone = null, bgmHP = null, bgm = null;
+    let voiceGain = null, voiceSrc = null, voiceStopTimer = 0;
     const BGM_BASE = 0.9, DUCK_BGM = 0.25, LISTEN_DUCK_BGM = 0.12, DUCK_SFX = 0.7, DUCK_LP_HZ = 900, OPEN_LP_HZ = 18000, DUCK_HP_HZ = 240, OPEN_HP_HZ = 20,
           MELODY_OUT = 0.3, MELODY_IN = 0.8, MELODY_MIN_SILENCE_MS = 1200, GAP_OUT = 0.3, GAP_IN = 0.4,   // すき間BGM（gap_only）は、しゃべり始めで 0.3 秒で消して止める（戻さない）       // しゃべり始めで 0.3 秒で消し、終わって 1.2 秒以上静かなら 0.8 秒で戻す
           FADE_IN = 2.0, FADE_OUT = 1.8;
@@ -24,8 +25,91 @@
       bgmTone = ctx.createBiquadFilter(); bgmTone.type = "lowpass"; bgmTone.frequency.value = OPEN_LP_HZ; bgmTone.Q.value = 0.6;
       bgmHP = ctx.createBiquadFilter(); bgmHP.type = "highpass"; bgmHP.frequency.value = OPEN_HP_HZ; bgmHP.Q.value = 0.707;   // しゃべり中だけ 240Hz まで上げる（普段は 20Hz＝ほぼ素通し）
       bgmBus.connect(bgmTone); bgmTone.connect(bgmHP); bgmHP.connect(bgmDuck); bgmDuck.connect(master);
+      voiceGain = ctx.createGain(); voiceGain.gain.value = 1; voiceGain.connect(master);
       applyMaster(true); applyDuck(true);
       return ctx;
+    }
+    function _ensureVoiceGain() {
+      const c = ensure();
+      if (!c) return null;
+      if (!voiceGain) {
+        voiceGain = c.createGain();
+        voiceGain.gain.value = 1;
+        voiceGain.connect(master);
+      }
+      return voiceGain;
+    }
+    /** AI の声を単一 AudioContext 経由で再生（HTMLAudio 回避・GainNode で即ミュート可）。 */
+    async function playVoiceUrl(url, opts) {
+      const c = ensure(); if (!c || !url) return { ok: false, stop: () => {} };
+      if (c.state === "suspended") await c.resume();
+      const vg = _ensureVoiceGain(); if (!vg) return { ok: false, stop: () => {} };
+      stopVoice(0);
+      let buf;
+      try {
+        const res = await fetch(url);
+        const ab = await res.arrayBuffer();
+        buf = await c.decodeAudioData(ab.slice(0));
+      } catch (_) {
+        return { ok: false, stop: () => {} };
+      }
+      const src = c.createBufferSource();
+      src.buffer = buf;
+      src.connect(vg);
+      voiceSrc = src;
+      vg.gain.cancelScheduledValues(c.currentTime);
+      vg.gain.setValueAtTime(1, c.currentTime);
+      let ended = false;
+      const finish = () => {
+        if (ended) return;
+        ended = true;
+        if (voiceSrc === src) voiceSrc = null;
+        if (opts && opts.onEnded) opts.onEnded();
+      };
+      try { src.onended = finish; } catch (_) {}
+      const t0 = c.currentTime;
+      try { src.start(t0); } catch (_) { finish(); return { ok: false, stop: () => {} }; }
+      if (opts && opts.onStart) opts.onStart();
+      log.push({ type: "voice", t: +t0.toFixed(2), dur: +(buf.duration || 0).toFixed(2) });
+      return {
+        ok: true,
+        duration: buf.duration || 0,
+        stop: (fadeSec) => stopVoice(fadeSec != null ? fadeSec : 0.08),
+      };
+    }
+    function stopVoice(fadeSec) {
+      if (voiceStopTimer) { clearTimeout(voiceStopTimer); voiceStopTimer = 0; }
+      const c = ctx;
+      const src = voiceSrc;
+      const vg = voiceGain;
+      if (!c || !src) {
+        voiceSrc = null;
+        return;
+      }
+      const fade = Math.max(0, Math.min(0.5, fadeSec == null ? 0.08 : +fadeSec));
+      try {
+        const t = c.currentTime;
+        if (vg) {
+          vg.gain.cancelScheduledValues(t);
+          vg.gain.setValueAtTime(vg.gain.value, t);
+          if (fade > 0) {
+            vg.gain.linearRampToValueAtTime(0, t + fade);
+            voiceStopTimer = setTimeout(() => {
+              try { src.stop(); } catch (_) {}
+              if (voiceSrc === src) voiceSrc = null;
+              try { vg.gain.setValueAtTime(1, c.currentTime); } catch (_) {}
+            }, Math.ceil(fade * 1000) + 20);
+            return;
+          }
+          vg.gain.setValueAtTime(0, t);
+        }
+        try { src.stop(); } catch (_) {}
+      } catch (_) {}
+      voiceSrc = null;
+      try { if (vg) vg.gain.setValueAtTime(1, c.currentTime); } catch (_) {}
+    }
+    function voicePlaying() {
+      return !!voiceSrc;
     }
     function applyMaster(now) {
       if (!ctx) return;
@@ -244,7 +328,7 @@
     }
     // 商用曲は絶対に自動再生しない
     function playCommercial() { return false; }
-    return { ensure, playSfx, stopSfx, sfxBusy, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, beginUserTurn, endUserTurn, narration, setVolume, setMuted, preload, state, load,
+    return { ensure, playSfx, stopSfx, sfxBusy, playVoiceUrl, stopVoice, voicePlaying, startBgm, startGap, killGap, stopBgm, segmentDip, duck, restore, beginUserTurn, endUserTurn, narration, setVolume, setMuted, preload, state, load,
              DUCK_BGM, LISTEN_DUCK_BGM,
              get ctx() { return ctx; }, get out() { return master; },
              get vol() { return vol; }, get muted() { return muted; }, playCommercial };
