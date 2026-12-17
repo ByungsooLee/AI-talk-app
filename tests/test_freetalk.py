@@ -162,28 +162,26 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertEqual(r["phase"], "closing")
         self.assertRegex(r["text"], r"(?i)thanks")
 
-    def test_prefetch_then_take(self):
+    def test_prefetch_disabled(self):
+        # C2: 同期プリフェッチは廃止（互換 no-op）
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         s.next_chunk(listener="ゆき")
-        s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")  # invite を抜けてから先読み可
+        s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")
         info = s.prepare_prefetch()
-        self.assertTrue(info and info.get("ok"))
-        pack = s.take_prefetch()
-        self.assertEqual(pack["kind"], "chunk")
-        self.assertTrue(pack["text"])
+        self.assertTrue(info and info.get("disabled"))
+        self.assertFalse(info.get("ok"))
+        self.assertIsNone(s.take_prefetch())
 
-    def test_listener_invalidates_prefetch(self):
+    def test_listener_with_disabled_prefetch(self):
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         s.next_chunk(listener="ゆき")
         s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")
         self.assertTrue(s.prepare_prefetch())
-        stale = s.prefetched
-        self.assertTrue(stale)
+        self.assertIsNone(s.prefetched)
         r = s.next_chunk("大人になってからの方が染みます")
         self.assertIsNone(s.prefetched)
-        self.assertNotEqual(r.get("text"), stale.get("text"))
         self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
 
     def test_detect_lang(self):
@@ -211,7 +209,8 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("[ja insight GOOD", SYSTEM_PROMPT)
         self.assertIn("[ja guest-named song GOOD]", SYSTEM_PROMPT)
         self.assertIn("wrap_hint", SYSTEM_PROMPT)
-        self.assertIn("guest_crumb", SYSTEM_PROMPT)
+        self.assertIn("Call back ONE word", SYSTEM_PROMPT)
+        self.assertIn("X、ですね", SYSTEM_PROMPT)  # C4: parrot opener banned in prompt
         self.assertIn("すごく分かります", SYSTEM_PROMPT)  # banned filler named in prompt
 
     def test_default_max_calls_allows_ten_minute_show(self):
@@ -250,9 +249,11 @@ class FreeTalkSessionTests(unittest.TestCase):
         r = s.next_chunk("ある")
         self.assertEqual(r["phase"], "react")
         self.assertTrue(r["invite"])
-        self.assertIn("ある", r["text"])
+        # C4: 短い答えを「ある、ですか」と繰り返さない
+        self.assertNotRegex(r["text"], r"^ある[、,](です|ですか|ですね)")
         self.assertNotIn("答えてもらいました", r["text"])
         self.assertNotIn("すごく分かります", r["text"])
+        self.assertRegex(r["text"], r"[？?]")
         s2 = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20, lottery=False)
         s2.start()
         s2.next_chunk("たろう")

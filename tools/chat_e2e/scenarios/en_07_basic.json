@@ -1,0 +1,26 @@
+{
+ "lang": "en",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
+ "persona": "English, cooperative",
+ "steps": [
+  {
+   "say": "I'm Sam",
+   "tag": "name",
+   "expect": {
+    "name": "Sam"
+   }
+  },
+  {
+   "say": "I used to play Late Bus on loop in high school.",
+   "tag": "detail1"
+  },
+  {
+   "say": "Mostly on the ride home from practice.",
+   "tag": "detail2"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
+ "persona": "한국어, 협조적",
+ "steps": [
+  {
+   "say": "저는 민수예요",
+   "tag": "name",
+   "expect": {
+    "name": "민수"
+   }
+  },
+  {
+   "say": "학교 다닐 때 '귀갓길'이라는 노래를 자주 들었어요",
+   "tag": "detail1"
+  },
+  {
+   "say": "동아리 끝나고 자전거 타면서 들었어요",
+   "tag": "detail2"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

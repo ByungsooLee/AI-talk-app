@@ -98,11 +98,26 @@ class PrivateHarnessTest(unittest.TestCase):
                 patch.object(state.harness, "snapshot", return_value=(rules, "ready")), \
                 patch("usage.record_llm"):
             for enabled in (True, False):
+                client.generate.reset_mock()
+                client.generate.return_value = {"text": json.dumps({
+                    "text": "じゃあ、いま聴き直すと何が残りますか？", "phase": "react",
+                    "invite": True, "lang": "ja"})}
                 reply = state.start({"engine": "freetalk", "lang": "ja", "lottery": False,
                                      "use_harness": enabled, "cost_mode": "free"})
                 self.assertNotIn("EXAMPLE_", json.dumps(reply))
-                self.assertEqual(reply["ai"].get("rule_count", 0), 2 if enabled else 0)
-                self.assertEqual("EXAMPLE_" in client.generate.call_args.args[0], enabled)
+                # 開口は定型（LLMなし）。ハーネスはセッションに載り、最初の LLM 反応で rule_count が出る。
+                sid = reply["session_id"]
+                sess = state.sessions[sid]
+                self.assertEqual(len(sess.rules), 2 if enabled else 0)
+                state.freetalk_chunk({"session_id": sid, "text": "みどり"})
+                react = state.freetalk_chunk({"session_id": sid, "text": "あるよ"})
+                self.assertNotIn("EXAMPLE_", json.dumps(react))
+                if enabled:
+                    self.assertGreaterEqual(react["ai"].get("rule_count", 0), 1)
+                    self.assertTrue(client.generate.called)
+                    self.assertIn("EXAMPLE_", client.generate.call_args.args[0])
+                else:
+                    self.assertEqual(react["ai"].get("rule_count", 0), 0)
 
     def test_private_login(self):
         import threading

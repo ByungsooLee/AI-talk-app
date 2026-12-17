@@ -1,0 +1,34 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
+ "persona": "名前でない返事(はい/分かりました/ええと)→最終的に名乗る or 既定名",
+ "steps": [
+  {
+   "say": "はい",
+   "tag": "ack",
+   "expect": {
+    "name": null
+   }
+  },
+  {
+   "say": "分かりました",
+   "tag": "ack2"
+  },
+  {
+   "say": "それで、何を話すの？",
+   "tag": "question_back"
+  },
+  {
+   "say": "ええと",
+   "tag": "filler"
+  },
+  {
+   "say": "よく聴いてた曲はあるよ",
+   "tag": "answer"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

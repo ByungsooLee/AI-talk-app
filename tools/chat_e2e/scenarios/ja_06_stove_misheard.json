@@ -1,0 +1,32 @@
+{
+ "lang": "ja",
+ "lottery": true,
+ "topic_id": "random",
+ "persona": "『ストーブ』を『頭部』と誤認識した文。ホストが断定せず聞き返す/受け流すか",
+ "steps": [
+  {
+   "say": "ゆうです",
+   "tag": "name"
+  },
+  {
+   "say": "頭部の音がしてるよ",
+   "tag": "misheard",
+   "expect": {
+    "host_not_contains": [
+     "頭部の音ですね",
+     "頭部ですね"
+    ]
+   }
+  },
+  {
+   "say": "ストーブの音だよ",
+   "tag": "correction",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

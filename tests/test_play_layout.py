@@ -87,7 +87,11 @@ class PlayLayoutNarrow(unittest.TestCase):
                     self._assert_fit(page, f"{vp['name']}/settings")
                     page.click("#gear")
                     page.click("#startBtn")
-                    page.wait_for_function("() => window.__tt && window.__tt.state() === 'speaking'", timeout=30000)
+                    # C1: 開口後は awaiting_guest で talking に落ちる。speaking 一過性でもレイアウト確認できる。
+                    page.wait_for_function(
+                        "() => window.__tt && ['speaking','talking','listening'].includes(window.__tt.state())",
+                        timeout=30000,
+                    )
                     page.wait_for_timeout(400)
                     self._assert_fit(page, f"{vp['name']}/speaking")
                     ctx.close()

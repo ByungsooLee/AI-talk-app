@@ -1,0 +1,31 @@
+{
+ "lang": "ja",
+ "lottery": true,
+ "topic_id": "random",
+ "expect_name": null,
+ "steps": [
+  {
+   "say": "ゆうです",
+   "tag": "name"
+  },
+  {
+   "say": "あるよ",
+   "tag": "short_answer"
+  },
+  {
+   "say": "同じ気持ちかな",
+   "tag": "two_choice"
+  },
+  {
+   "silence": true,
+   "rounds": 2
+  },
+  {
+   "say": "部活の帰りによく聴いてたよ",
+   "tag": "detail"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

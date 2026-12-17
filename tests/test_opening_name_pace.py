@@ -44,8 +44,9 @@ class NameCaptureTests(unittest.TestCase):
         # 再確認後も名前なし → 中立既定呼びで話題へ（捏造しない）
         q = s.next_chunk(listener="いいよ")
         self.assertEqual(s.opening_stage, "done")
-        self.assertEqual(s.guest_name, "あなた")
+        self.assertIn(s.guest_name, (None, ""))
         self.assertIn(snap["title"], q["text"])
+        self.assertNotIn("あなた、ですね", q["text"])
         self.assertNotIn("分かったさん", q["text"])
         self.assertNotIn("いいよさん", q["text"])
 

@@ -20,12 +20,16 @@ class BargeInFrontendContract(unittest.TestCase):
         cls.html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         cls.css = (ROOT / "static" / "play.css").read_text(encoding="utf-8")
 
-    def test_default_on_with_sensitivity_controls(self):
-        self.assertIn('voicebarge: "1"', self.js)
+    def test_default_off_headphones_toggle(self):
+        # C3: スピーカー既定は割り込みOFF。イヤホン使用中トグルでON。
+        self.assertIn('voicebarge: "0"', self.js)
         self.assertIn('id="setVoiceBarge"', self.html)
         self.assertIn('id="setSens"', self.html)
-        self.assertIn("既定オン", self.html)
+        self.assertIn("イヤホン使用中", self.html)
+        self.assertIn("既定オフ", self.html)
         self.assertIn('sens: "5"', self.js)
+        self.assertIn("rebuildRecAfterGate", self.js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 600", self.js)
 
     def test_vad_min_duration_and_fade(self):
         self.assertIn("BARGE_VAD_MS = 300", self.js)

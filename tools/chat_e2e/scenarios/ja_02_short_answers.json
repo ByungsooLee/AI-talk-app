@@ -1,0 +1,56 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
+ "persona": "短い返事ばかり(あるよ/同じ/別/うん)。二択にも一言で答える",
+ "steps": [
+  {
+   "say": "ゆう",
+   "tag": "name",
+   "expect": {
+    "name": "ゆう"
+   }
+  },
+  {
+   "say": "あるよ",
+   "tag": "short_ariyo",
+   "expect": {
+    "echo_ignored": false,
+    "llm_calls_max": 1
+   }
+  },
+  {
+   "say": "同じ",
+   "tag": "two_choice_onaji",
+   "expect": {
+    "echo_ignored": false,
+    "llm_calls_max": 1
+   }
+  },
+  {
+   "say": "別",
+   "tag": "two_choice_betsu",
+   "expect": {
+    "echo_ignored": false,
+    "llm_calls_max": 1
+   }
+  },
+  {
+   "say": "うん",
+   "tag": "uun",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "say": "そう",
+   "tag": "sou",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

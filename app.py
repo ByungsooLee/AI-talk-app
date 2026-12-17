@@ -320,17 +320,9 @@ class AppState:
         if truthy(body.get("wrap_up") or body.get("wrap")):
             sess.request_wrap()
         with self.lock:
-            # 先に prefetch があれば、リスナー入力が無いときそれを使う
-            if not listener and not silence and sess.prefetched and not body.get("force") and not sess.wrap_requested:
-                res = sess.take_prefetch()
-            else:
-                res = sess.next_chunk(listener or None, silence=silence, lang=lang)
-            # 次を先読み（招待待ちでなければ）
-            try:
-                sess.prepare_prefetch()
-            except Exception:
-                pass
-        res.update(mode="freetalk", autoplay_music=False, prefetch_ready=bool(sess.prefetched))
+            # C2: 同期プリフェッチ廃止 — ゲストターンで LLM は最大1回
+            res = sess.next_chunk(listener or None, silence=silence, lang=lang)
+        res.update(mode="freetalk", autoplay_music=False, prefetch_ready=False)
         try:
             sid = getattr(sess, "session_id", None) or body.get("session_id")
             if sid:
@@ -408,12 +400,11 @@ class AppState:
         return info
 
     def freetalk_prefetch(self, body):
+        """C2: 互換のため残すが常に no-op。"""
         sess = self._get(body)
         if not isinstance(sess, FreeTalkSession):
             raise ValueError("フリートークのセッションではありません")
-        with self.lock:
-            info = sess.prepare_prefetch()
-        return info or {"ok": False}
+        return {"ok": False, "disabled": True}
 
     def freetalk_lottery_redraw(self, body):
         """もう一回引く（おみくじ）。発話中でないことはクライアント側で保証。"""

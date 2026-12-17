@@ -232,47 +232,51 @@ def topic_easy_question(lang: str, title: str) -> str:
     return "これにまつわる、あなた自身の話はありますか？"
 
 
+def _name_prefix(lang: str, name: str) -> str:
+    """名乗り直後の短い呼び。『X、ですね』は使わない。空／既定名は付けない。"""
+    name = (name or "").strip()
+    if not name or name == default_guest_name(lang):
+        return ""
+    if lang == "en":
+        return f"{name}. "
+    if lang == "ko":
+        return f"{name} 님. "
+    return f"{name}さん。"
+
+
 def topic_open_lines(lang: str, title: str, name: str = "") -> str:
     """名乗りの直後：口語で話題を示し、すぐやさしい質問を1つ（答えやすい具体）。"""
     title = (title or "").strip()
-    name = (name or "").strip()
-    # 中立既定呼びは「さん」を付けない
+    ack = _name_prefix(lang, name)
     if lang == "en":
-        ack = f"{name}. " if name else ""
         return f"{ack}Today's topic is: {title}. {topic_easy_question(lang, title)}"
     if lang == "ko":
-        if name and name != default_guest_name("ko"):
-            ack = f"{name} 님, "
-        elif name:
-            ack = f"{name}, "
-        else:
-            ack = ""
         return f"{ack}오늘의 화제는, {title}. {topic_easy_question(lang, title)}"
-    if name and name != default_guest_name("ja"):
-        ack = f"{name}さん、ですね。"
-    elif name:
-        ack = f"{name}、ですね。"
-    else:
-        ack = ""
     return f"{ack}きょうの話は、{title}。{topic_easy_question(lang, title)}"
 
 
-def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
-    """名乗り後の第一発話。実話題があれば話題導入、なければ ambient。"""
-    name = (name or "").strip()
-    if topic_is_real(topic):
-        return topic_open_lines(lang, topic.get("title") or "", name)
-    q = ambient_first_question(lang)
-    if not name:
-        return q
+def topic_open_lines_no_title(lang: str, name: str = "") -> str:
+    """翻訳失敗時：話題名を読まずに言い換える。"""
+    ack = _name_prefix(lang, name)
     if lang == "en":
-        return f"{name}. Nice to meet you. {q}"
+        return f"{ack}Today's topic is a song you might have heard as a student. {topic_easy_question(lang, 'song')}"
     if lang == "ko":
-        honor = " 님" if name != default_guest_name("ko") else ""
-        return f"{name}{honor}, 반갑습니다. {q}"
-    if name == default_guest_name("ja"):
-        return f"{name}、ですね。{q}"
-    return f"{name}さん、ですね。{q}"
+        return f"{ack}오늘은 예전에 듣던 노래 이야기예요. {topic_easy_question(lang, '노래')}"
+    return f"{ack}きょうは、むかし聴いてた歌の話です。{topic_easy_question(lang, '歌')}"
+
+
+def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
+    """名乗り後の第一発話。実話題があれば話題導入、なければ ambient。既定名は呼ばない。"""
+    name = (name or "").strip()
+    if name == default_guest_name(lang):
+        name = ""
+    if topic_is_real(topic):
+        title = topic.get("title") or ""
+        # en/ko で日本語題が残っている場合は呼び出し側で翻訳済み title を渡す想定
+        return topic_open_lines(lang, title, name)
+    q = ambient_first_question(lang)
+    prefix = _name_prefix(lang, name)
+    return f"{prefix}{q}" if prefix else q
 
 
 def name_nudge(lang: str) -> str:
