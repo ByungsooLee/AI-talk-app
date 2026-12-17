@@ -514,8 +514,13 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     )
     if re.search(skip, t, re.I) and len(t) < 24:
         return None
-    if len(t) > 28:
+    if len(t) > 48:
         return None
+
+    # 末尾フィラー（ちなみに / by the way 等）は核抽出の邪魔なので許容
+    _ja_trail = r"(?:[、,]?\s*(?:ちなみに|ところで|あと|よろしく(?:お願いします)?)?)?[。．.!！…]*$"
+    _en_trail = r"(?:\s*[,.]?\s*(?:by the way|anyway|just saying|though)?)?[.!?…]*$"
+    _ko_trail = r"(?:\s*[,.]?\s*(?:그런데|아무튼|참고로)?)?[.!?…]*$"
 
     # --- 明示パターンを先に（丁寧接尾があっても核を取る） ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
@@ -523,7 +528,8 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
             r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
             r"([^\s　、。！？!?]{2,16}?)"
             r"(?:って呼んで|と呼んで|でお願いします|といいます|と言います|っていう|"
-            r"ですよ|です|だよ|だね|で$)",
+            r"ですよ|です|だよ|だね|だ)"
+            + _ja_trail,
             t,
         )
         if m:
@@ -536,7 +542,8 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
             r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{2,12})\s*"
             r"(?:입니다|이에요|예요|이야|"
             r"(?:이)?라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)|"
-            r"로\s*불러\s*(?:요|주세요)?)",
+            r"로\s*불러\s*(?:요|주세요)?)"
+            + _ko_trail,
             t,
         )
         if m:
@@ -545,7 +552,8 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
                 return got
 
     m = re.search(
-        r"(?:i(?:'m| am)|call me|my name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
+        r"(?:i(?:'m| am)|call me|my name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})"
+        + _en_trail,
         low,
     )
     if m:

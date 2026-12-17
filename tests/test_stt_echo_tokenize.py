@@ -41,8 +41,10 @@ class EchoRewriteCases(unittest.TestCase):
     def test_short_host_substring_kept(self):
         recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]
         cur = HOST_STOVE
+        # 短い部分フレーズ（正規化後 <8）はゲスト答えとして残す
         self.assertFalse(is_echo("ストーブの音", cur, recent))
-        self.assertFalse(is_echo("どんな音がしますか", cur, recent))
+        # 連続 ≥8 字のホスト断片は TTS 漏れとしてエコー
+        self.assertTrue(is_echo("どんな音がしますか", cur, recent))
 
     def test_guest_elaboration_kept(self):
         recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]

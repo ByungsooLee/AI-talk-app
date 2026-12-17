@@ -1,7 +1,7 @@
 """エコー判定・日本語ヒント分割（play.js と揃えた純 Python 版）。
 
 C3: ほぼ全文一致 + サーバー安全網（連続部分文字列 ≥8 / 英語は3語以上）。
-短い答えは絶対に文字列で捨てない。選択肢（A それとも B）は保護する。
+短い答えは絶対に文字列で捨てない。選択肢は狭い形だけ保護する。
 """
 from __future__ import annotations
 
@@ -14,14 +14,12 @@ _HINT_TOKEN = re.compile(
 _TRAIL_PARTICLE = re.compile(r"(の|は|が|を|に|と|も|で|へ|や|から|まで)$")
 
 ECHO_COMPARE_LIMIT = 4
-# C3: ほぼ全文一致（10文字以上・ホストの80%以上）
 NEAR_FULL_MIN_LEN = 10
 NEAR_FULL_MIN_RATIO = 0.80
-# サーバー安全網: ホスト文との連続部分一致
 SUBSTR_ECHO_MIN_LEN = 8
 SUBSTR_ECHO_MIN_WORDS_EN = 3
+CHOICE_OPT_MAX_LEN = 12
 
-# 短い本物の答え（絶対に文字列で捨てない）
 SHORT_KEEP = frozenset({
     "ある", "あるよ", "あります", "ない", "ないよ", "うん", "ええ", "はい", "そう",
     "同じ", "別", "yes", "yeah", "yep", "ok", "okay", "sure", "same", "different",
@@ -71,14 +69,20 @@ def echo_compare_targets(
 
 
 def extract_choice_options(host: str) -> list[str]:
-    """「A、それとも B」「A or B」「A 아니면 B」などから選択肢を取る。"""
+    """選択肢抽出。日本語は「A、それとも B」「AかBか」のみ。各選択肢は12文字以内。
+
+    文中の単独「か」（後半から 等）には当てない。
+    """
     raw = (host or "").strip()
     if not raw:
         return []
     opts: list[str] = []
     patterns = (
+        # JA: A、それとも B / A それとも B
         r"(.+?)[、,]?\s*それとも\s*(.+?)(?:[？?]|$)",
-        r"(.+?)[、,]?\s*か\s*(.+?)(?:[？?]|$)",
+        # JA: AかBか（直後が読点・文末・疑問、または対になる「か」）
+        r"([^か？?\n]{1,12}?)か[、,]?\s*([^か？?\n]{1,12}?)か(?:[？?、,]|$)",
+        # EN / KO
         r"(.+?)\s+or\s+(.+?)(?:[?？]|$)",
         r"(.+?)\s+아니면\s+(.+?)(?:[?？]|$)",
     )
@@ -89,21 +93,31 @@ def extract_choice_options(host: str) -> list[str]:
         for g in m.groups():
             t = re.sub(r"[。．.！!？?\s　]+$", "", (g or "").strip())
             t = re.sub(r"^(いま|今|それとも|or|아니면)\s*", "", t, flags=re.I)
-            if 1 <= len(norm_echo(t)) <= 24:
+            n = norm_echo(t)
+            if 1 <= len(n) <= CHOICE_OPT_MAX_LEN:
                 opts.append(t)
     return opts
 
 
 def is_protected_choice_answer(heard: str, hosts: list[str]) -> bool:
-    g = norm_echo(heard)
+    """保護は完全一致、または「選択肢＋かな/です/だよ」だけ。部分一致はしない。"""
+    raw = (heard or "").strip()
+    if not raw:
+        return False
+    g = norm_echo(raw)
     if not g or len(g) > 24:
         return False
+    # 末尾の軽い接尾を外した核
+    cores = {g}
+    for suf in ("かな", "です", "だよ", "だね", "ね", "よ", "か"):
+        if g.endswith(suf) and len(g) > len(suf):
+            cores.add(g[: -len(suf)])
     for host in hosts:
         for opt in extract_choice_options(host):
             o = norm_echo(opt)
             if not o:
                 continue
-            if g == o or g in o or o in g:
+            if o in cores or g == o:
                 return True
     return False
 
@@ -138,10 +152,8 @@ def is_contiguous_substr_echo(host: str, guest: str) -> bool:
     g = norm_echo(guest)
     if not h or not g:
         return False
-    # ゲスト全体がホストに含まれる（TTS 漏れの典型）
     if len(g) >= SUBSTR_ECHO_MIN_LEN and g in h:
         return True
-    # 英語: ゲストの単語列がホストに連続で含まれる（3語以上）
     g_words = re.findall(r"[a-z0-9']+", (guest or "").lower())
     h_words = re.findall(r"[a-z0-9']+", (host or "").lower())
     if len(g_words) >= SUBSTR_ECHO_MIN_WORDS_EN and len(h_words) >= SUBSTR_ECHO_MIN_WORDS_EN:
@@ -159,7 +171,7 @@ def is_echo(
     *,
     limit: int = ECHO_COMPARE_LIMIT,
 ) -> bool:
-    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・選択肢は捨てない。"""
+    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・狭い選択肢だけ捨てない。"""
     if is_short_keep_answer(heard):
         return False
     g = norm_echo(heard)

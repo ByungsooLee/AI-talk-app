@@ -185,7 +185,7 @@ def auto_checks(rows, sc):
     ok_states = (
         "ok", "first_question", "invite_nudge", "keep_waiting", "idle", "echo_ignored",
         "deduped", "lottery_intro", "lottery_warn", "lottery_draw", "name_nudge", "hum",
-        "llm_retry", None,
+        "llm_retry", "llm_retry_template", "closing_template", None,
     )
     res["R10_no_mock_fallback"] = all(r["ai_state"] in ok_states for r in rows)
     res["R13_no_json_leak"] = not any(r["host"].lstrip().startswith("{") or '"text"' in r["host"] for r in rows)

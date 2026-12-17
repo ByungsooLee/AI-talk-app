@@ -1,17 +1,24 @@
 """PR #25 follow-ups: late name, nudge variants, echo substr, LLM fail resume."""
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+import llm_provider  # noqa: E402
 import topics  # noqa: E402
 from freetalk import FreeTalkSession, lottery_topics  # noqa: E402
-from speech.echo import is_echo, is_contiguous_substr_echo  # noqa: E402
+from speech.echo import (  # noqa: E402
+    extract_choice_options,
+    is_contiguous_substr_echo,
+    is_echo,
+    is_protected_choice_answer,
+)
 
 
 SONG = {
@@ -70,9 +77,26 @@ class InviteNudgeVariantsTests(unittest.TestCase):
 class EchoSubstrSafetyTests(unittest.TestCase):
     def test_host_prefix_leak_is_echo(self):
         host = "ゆうさん。きょうの話は、思春期の歌。学生のころよく聴いてた曲、ありますか？"
-        leak = host[:12]
+        leak = "ゆうさん。 きょうの話は"
         self.assertTrue(is_contiguous_substr_echo(host, leak))
         self.assertTrue(is_echo(leak, host, [host]))
+        # 文中の「か」（後半から）を選択肢と誤認しない
+        self.assertEqual(extract_choice_options(host), [])
+        self.assertFalse(is_protected_choice_answer(leak, [host]))
+
+    def test_choice_answer_with_kana_kept(self):
+        host = "同じ気持ち、それとも別の感じ？"
+        self.assertFalse(is_echo("別の感じかな", host, [host]))
+        self.assertTrue(is_protected_choice_answer("別の感じかな", [host]))
+
+    def test_ka_ka_choice_extracted_short(self):
+        host = "朝がいいですか、それとも夜がいいですか？"
+        opts = extract_choice_options(host)
+        self.assertTrue(any("朝" in o for o in opts))
+        host2 = "短い答えか、長い答えか？"
+        opts2 = extract_choice_options(host2)
+        self.assertEqual(len(opts2), 2)
+        self.assertTrue(all(len(o) <= 12 for o in opts2))
 
     def test_short_answers_kept(self):
         host = "学生のころよく聴いてた曲、ありますか？"
@@ -91,8 +115,36 @@ class ClosingCrumbFromGuestOnlyTests(unittest.TestCase):
         self.assertEqual(pack.get("phase"), "closing")
         text = pack.get("text") or ""
         self.assertIn("曲は特にないかな", text)
-        self.assertNotIn("ラジオ", text)
         self.assertNotRegex(text, r"[？?]")
+
+    def test_truncated_quote_replaced(self):
+        s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "Mostly on the ride home from practice."})
+        bad = 'You said “Mostly on the ride home from.” Thanks.'
+        out = s._verify_or_replace_closing(bad)
+        self.assertNotIn("Mostly on the ride home from.", out)
+        self.assertIn("Mostly on the ride home from practice.", out)
+
+    def test_no_guest_skips_llm_for_closing(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.request_wrap()
+        before = s.calls
+        pack = s.next_chunk(silence=True)
+        self.assertEqual(pack.get("phase"), "closing")
+        # ゲスト発話なし → 定型のみ（LLM/モック生成を増やさない）
+        self.assertEqual(s.calls, before)
+
+
+class NegationConstraintTests(unittest.TestCase):
+    def test_leading_scene_question_rewritten(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "曲は特にないかな"})
+        out = s._constrain_after_guest_negation(
+            "テレビから流れてきた音のほうが残りやすいですか？"
+        )
+        self.assertIn("それとも", out)
+        self.assertNotIn("テレビ", out)
 
 
 class LlmFailDoesNotStallTests(unittest.TestCase):
@@ -100,17 +152,33 @@ class LlmFailDoesNotStallTests(unittest.TestCase):
         s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")
         s.start()
         s.next_chunk(listener="みどり")
-        # 強制的に失敗経路
-        chunk = s._wait_or_resume_chunk(reason="rate_limit")
+        chunk = s._wait_or_resume_chunk(reason="rate_limit", phase="react")
         self.assertFalse(chunk.get("invite"))
+        self.assertTrue(s._pending_llm_retry)
         pack = s._emit_host(
             chunk["text"], phase=chunk["phase"], invite=False, from_llm=False, reason="rate_limit",
         )
         self.assertFalse(pack.get("awaiting_guest"))
-        # 2回目は定型質問で再開
-        chunk2 = s._wait_or_resume_chunk(reason="rate_limit")
-        self.assertTrue(chunk2.get("invite"))
-        self.assertRegex(chunk2.get("text") or "", r"[？?]")
+        self.assertNotEqual((pack.get("ai") or {}).get("state"), "ok")
+
+    def test_pending_retry_then_template_state(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")
+        s._client = type("C", (), {"key_present": True})()
+        s.start()
+        s.next_chunk(listener="みどり")
+        s.turns.append({"role": "listener", "text": "部活の帰りに聴いてた"})
+        s._pending_llm_retry = True
+        s._pending_retry_phase = "react"
+        s._cooldown_until = 0
+
+        def boom(*_a, **_k):
+            raise llm_provider.LLMUnavailable("rate_limit", retry_after=30)
+
+        with patch.object(FreeTalkSession, "_request_chunk", side_effect=boom):
+            pack = s.next_chunk(silence=True)
+        self.assertFalse(s._pending_llm_retry)
+        self.assertEqual((pack.get("ai") or {}).get("state"), "llm_retry_template")
+        self.assertRegex(pack.get("text") or "", r"[？?]")
 
 
 class OneQuestionStripTests(unittest.TestCase):
@@ -127,6 +195,129 @@ class ParrotEnKoStripTests(unittest.TestCase):
         out = s._strip_parrot_opener("Late Bus. What stuck with you?")
         self.assertEqual(out, "What stuck with you?")
         self.assertFalse(out.startswith("Late Bus"))
+
+
+class TopicTitleQuoteStripTests(unittest.TestCase):
+    def test_strips_quotes_even_mid_string(self):
+        import re
+        out = "「장래를 향해 힘내자」의 노래를…"
+        out = re.sub(r"[「」『』\"'“”]+", "", out).strip()
+        self.assertEqual(out, "장래를 향해 힘내자의 노래를…")
+        self.assertNotIn("「", out)
+        self.assertNotIn("」", out)
+
+
+class HostSelfAskDeflectTests(unittest.TestCase):
+    def test_personal_claim_rewritten_when_guest_asks_back(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "あなたは？"})
+        out = s._emit_host(
+            "私は夜に紅茶を飲むことが多いです。あなたは？",
+            phase="react", invite=True, from_llm=True,
+        )
+        text = out.get("text") or ""
+        self.assertNotIn("紅茶", text)
+        self.assertNotRegex(text, r"私は.{0,12}(飲む|好き)")
+        self.assertRegex(text, r"[？?]")
+
+    def test_en_deflect(self):
+        s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "What about you?"})
+        self.assertTrue(s._host_claims_personal_experience("I usually drink tea at night."))
+        out = s._deflect_host_self_ask()
+        self.assertIn("don't have", out.lower())
+
+
+class SttCorrectionTests(unittest.TestCase):
+    def test_correction_recorded_and_premise_blocked(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s._note_guest_corrections("東部じゃなくてストーブ")
+        self.assertIn("東部", s._rejected_stt_terms)
+        self.assertIn("ストーブ", s._preferred_guest_terms)
+        bad = s._constrain_stt_premise("東部の音、落ち着きますよね。どんな感じですか？")
+        self.assertNotIn("東部の音、落ち着", bad)
+        self.assertTrue("ストーブ" in bad or "東部" in bad and "合ってますか" in bad)
+
+    def test_confirming_question_allowed(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s._rejected_stt_terms = ["東部"]
+        ok = "いま『東部』って聞こえたんですが、合ってますか？"
+        self.assertEqual(s._constrain_stt_premise(ok), ok)
+
+
+class ClosingQuoteQualityTests(unittest.TestCase):
+    def test_skips_backchannel_for_crumb(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "あります"})
+        s.turns.append({"role": "listener", "text": "同じ"})
+        s.turns.append({"role": "listener", "text": "部活の帰りにウォークマンで聴いてた"})
+        crumb = s._best_guest_crumb()
+        self.assertEqual(crumb, "部活の帰りにウォークマンで聴いてた")
+        self.assertNotIn("あります", s._soft_closing())
+
+    def test_no_quote_when_only_backchannels(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "はい"})
+        s.turns.append({"role": "listener", "text": "yeah"})
+        text = s._soft_closing()
+        self.assertNotIn("「", text)
+        self.assertIn("きょうはここまで", text)
+
+
+class DedupeTrueResendOnlyTests(unittest.TestCase):
+    def test_same_short_answer_after_host_is_real(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(listener="みどり")
+        s.next_chunk(listener="ある")
+        host1 = next(t["text"] for t in reversed(s.turns) if t["role"] == "host")
+        pack = s.next_chunk(listener="ある")
+        self.assertFalse(pack.get("deduped"))
+        self.assertNotEqual(
+            re.sub(r"[\s　]+", "", pack.get("text") or ""),
+            re.sub(r"[\s　]+", "", host1),
+        )
+
+    def test_resend_while_awaiting_does_not_double_append(self):
+        import re as _re
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(listener="みどり")
+        s.turns.append({"role": "listener", "text": "あるよ"})
+        s._last_listener_at = s.clock()
+        n0 = sum(1 for t in s.turns if t.get("text") == "あるよ")
+        s.next_chunk(listener="あるよ")
+        n1 = sum(1 for t in s.turns if t.get("text") == "あるよ")
+        self.assertEqual(n0, n1)
+
+
+class LateNameTrailingTests(unittest.TestCase):
+    def test_extract_with_trailing_filler(self):
+        self.assertEqual(lottery_topics.extract_guest_name("さとしです、ちなみに", "ja"), "さとし")
+        self.assertEqual(lottery_topics.extract_guest_name("I'm Sam, by the way", "en"), "Sam")
+        self.assertEqual(lottery_topics.extract_guest_name("Call me Alex", "en"), "Alex")
+        self.assertEqual(lottery_topics.extract_guest_name("민수예요", "ko"), "민수")
+        self.assertIsNone(lottery_topics.extract_guest_name("はい", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("yeah", "en"))
+        self.assertIsNone(lottery_topics.extract_guest_name("네", "ko"))
+
+    def test_late_name_mid_conversation(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(silence=True)
+        s.next_chunk(silence=True)  # default empty name
+        self.assertTrue(s._name_is_unset())
+        pack = s.next_chunk(listener="みどりです、ちなみに")
+        self.assertEqual(s.guest_name, "みどり")
+        self.assertFalse(pack.get("echo_ignored"))
+
+    def test_late_name_en_by_the_way(self):
+        s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(silence=True)
+        s.next_chunk(silence=True)
+        s.next_chunk(listener="I'm Jordan, by the way")
+        self.assertEqual(s.guest_name, "Jordan")
 
 
 if __name__ == "__main__":

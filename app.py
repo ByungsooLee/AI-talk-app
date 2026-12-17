@@ -112,7 +112,13 @@ class AppState:
     def __init__(self, live=None, llm=None, gemini_model=None):
         self.live = live
         # 返事を作る AI の既定。mock が既定（xAI は既定にしない）。セッションごとに画面から選べる
-        self.llm = llm if llm in llm_provider.PROVIDERS else llm_provider.resolve_default_llm()
+        # None → 環境の既定。不正名は常に mock（キー有無で gemini に落ちない）
+        if llm is None:
+            self.llm = llm_provider.resolve_default_llm()
+        elif llm in llm_provider.PROVIDERS:
+            self.llm = llm
+        else:
+            self.llm = "mock"
         self.gemini_model = gemini_model
         self.llm_http = None            # テスト用：Gemini の HTTP を差し替える
         self.harness = Cache()
