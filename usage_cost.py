@@ -26,6 +26,8 @@ GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで $9、翌日か�
 # Source: https://aistudio.google.com/docs/models/gemini-3.5-flash-lite (2026-12-17)
 GEMINI_FLASH_LITE_USD_PER_1M_INPUT = 0.30
 GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT = 2.50
+# コンテキストキャッシュ入力（公式のキャッシュ単価が無い場合は入力の約 10% を推定）
+GEMINI_FLASH_LITE_USD_PER_1M_CACHED_INPUT = 0.03
 # OpenAI GPT-6 Luna（usage.py / 公式確認済み）
 OPENAI_USD_PER_1M_INPUT = 0.10
 OPENAI_USD_PER_1M_OUTPUT = 0.50
@@ -93,21 +95,34 @@ def llm_token_yen(
     *,
     provider: str | None = None,
     tokens: int | None = None,
+    cached_tin: int = 0,
 ) -> tuple[float, str]:
     """トークン実測（または合計）からの推定円。tokens のみのときは入力扱い（保守的でないが単価は入力寄り）。
 
     Flash-Lite 単価は公式 USD。円は USD_JPY 固定換算のため kind=estimated。
+    cached_tin はコンテキストキャッシュ入力（割引単価）。tin に含まれている場合は差し引く。
     """
     inn = max(0, int(tin or 0))
     out = max(0, int(tout or 0))
-    if not inn and not out and tokens:
+    cached = max(0, int(cached_tin or 0))
+    if not inn and not out and not cached and tokens:
         # 合計のみ: 入力 70% / 出力 30% に按分（短い返事向けの粗い推定）
         t = max(0, int(tokens))
         inn, out = int(t * 0.7), t - int(t * 0.7)
-    if not inn and not out:
+    if not inn and not out and not cached:
         return 0.0, "estimated"
+    # usageMetadata では promptTokenCount にキャッシュ分が含まれることがある
+    billable_in = max(0, inn - cached) if cached else inn
     in_u, out_u = llm_rates_usd_per_1m(provider)
-    usd = (inn / 1_000_000.0) * in_u + (out / 1_000_000.0) * out_u
+    cached_u = GEMINI_FLASH_LITE_USD_PER_1M_CACHED_INPUT
+    p = (provider or "").strip().lower()
+    if p in ("openai",):
+        cached_u = in_u * 0.5  # 不明時は半額推定
+    usd = (
+        (billable_in / 1_000_000.0) * in_u
+        + (out / 1_000_000.0) * out_u
+        + (cached / 1_000_000.0) * cached_u
+    )
     return round(yen_from_usd(usd), 4), "estimated"
 
 

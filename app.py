@@ -174,9 +174,9 @@ class AppState:
                 "default_tts_paid": "chirp3_hd",
                 "default_cost_mode": "auto",
                 "cost_modes": [
-                    {"value": "free", "label": {"ja": "無料のみ", "en": "Free only", "ko": "무료만"}},
-                    {"value": "auto", "label": {"ja": "自動（開始時にキーレーン選択・途中切替なし）", "en": "Auto (key lane at start, no mid-show switch)", "ko": "자동(시작 시 키 레인·도중 전환 없음)"}},
-                    {"value": "gachi", "label": {"ja": "ガチ", "en": "Paid", "ko": "유료"}},
+                    {"value": "free", "label": {"ja": "開発・テスト（無料キー）", "en": "Dev/test (free key)", "ko": "개발·테스트(무료 키)"}},
+                    {"value": "auto", "label": {"ja": "両キー併用（手動切替・自動昇格なし）", "en": "Both keys (manual; no auto escalate)", "ko": "양쪽 키(수동·자동 승격 없음)"}},
+                    {"value": "gachi", "label": {"ja": "本番ゲスト（有料キー）", "en": "Live guest (paid key)", "ko": "실제 게스트(유료 키)"}},
                 ],
                 "ai_sfx_modes": [
                     {"value": "off", "label": "オフ"},

@@ -106,6 +106,13 @@ class TokenYenNotFixedCallTests(unittest.TestCase):
     def test_flash_lite_rates_documented(self):
         self.assertEqual(cost.GEMINI_FLASH_LITE_USD_PER_1M_INPUT, 0.30)
         self.assertEqual(cost.GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT, 2.50)
+        self.assertEqual(cost.GEMINI_FLASH_LITE_USD_PER_1M_CACHED_INPUT, 0.03)
+
+    def test_cached_input_cheaper_than_full_input(self):
+        full, _ = cost.llm_token_yen(100_000, 0, provider="gemini_paid")
+        cached, _ = cost.llm_token_yen(100_000, 0, provider="gemini_paid", cached_tin=100_000)
+        self.assertLess(cached, full)
+        self.assertGreater(cached, 0.0)
 
 
 class Http402ReasonTests(unittest.TestCase):

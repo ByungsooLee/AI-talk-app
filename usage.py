@@ -169,10 +169,20 @@ def note_ratelimit(provider: str, headers: dict | None) -> None:
         entry["at"] = _utc_now().isoformat()
 
 
-def _estimate_llm_yen(provider: str, *, tin: int = 0, tout: int = 0, tokens: int = 0, calls: int = 0) -> float:
+def _estimate_llm_yen(
+    provider: str,
+    *,
+    tin: int = 0,
+    tout: int = 0,
+    tokens: int = 0,
+    calls: int = 0,
+    cached_tin: int = 0,
+) -> float:
     import usage_cost as cost
-    if tin or tout or tokens:
-        y, _ = cost.llm_token_yen(tin, tout, provider=provider, tokens=tokens or None)
+    if tin or tout or tokens or cached_tin:
+        y, _ = cost.llm_token_yen(
+            tin, tout, provider=provider, tokens=tokens or None, cached_tin=cached_tin,
+        )
         return float(y)
     if calls:
         y, _ = cost.llm_call_yen_estimated(calls)
@@ -202,9 +212,10 @@ def _local_paid_yen_unlocked() -> float:
     import usage_cost as cost
     tin = int(_state["paid"].get("month_llm_in_tokens") or 0)
     tout = int(_state["paid"].get("month_llm_out_tokens") or 0)
+    cached = int(_state["paid"].get("month_llm_cached_tokens") or 0)
     calls = int(_state["paid"].get("month_llm_calls") or 0)
-    if tin or tout:
-        llm_y, _ = cost.llm_token_yen(tin, tout, provider="gemini_paid")
+    if tin or tout or cached:
+        llm_y, _ = cost.llm_token_yen(tin, tout, provider="gemini_paid", cached_tin=cached)
     elif calls:
         # トークン無しのときだけコール推定（¥0.8 パス）
         llm_y, _ = cost.llm_call_yen_estimated(calls)
@@ -268,6 +279,7 @@ def record_llm(
     *,
     tin: int | None = None,
     tout: int | None = None,
+    cached_tin: int | None = None,
     regen: bool = False,
 ) -> None:
     with _lock:
@@ -276,6 +288,7 @@ def record_llm(
         bucket["llm_calls"] = int(bucket.get("llm_calls") or 0) + 1
         tin_i = max(0, int(tin if tin is not None else 0))
         tout_i = max(0, int(tout if tout is not None else 0))
+        cached_i = max(0, int(cached_tin if cached_tin is not None else 0))
         tok = max(0, int(tokens or 0))
         if not tok and (tin_i or tout_i):
             tok = tin_i + tout_i
@@ -283,6 +296,8 @@ def record_llm(
         if tin is not None or tout is not None:
             bucket["llm_in_tokens"] = int(bucket.get("llm_in_tokens") or 0) + tin_i
             bucket["llm_out_tokens"] = int(bucket.get("llm_out_tokens") or 0) + tout_i
+        if cached_i:
+            bucket["llm_cached_tokens"] = int(bucket.get("llm_cached_tokens") or 0) + cached_i
         if paid:
             _state["paid"]["month_llm_calls"] = int(_state["paid"].get("month_llm_calls") or 0) + 1
             if tin is not None or tout is not None:
@@ -293,6 +308,10 @@ def record_llm(
                 inn = int(tok * _RESERVE_IN_FRAC)
                 _state["paid"]["month_llm_in_tokens"] = int(_state["paid"].get("month_llm_in_tokens") or 0) + inn
                 _state["paid"]["month_llm_out_tokens"] = int(_state["paid"].get("month_llm_out_tokens") or 0) + (tok - inn)
+            if cached_i:
+                _state["paid"]["month_llm_cached_tokens"] = (
+                    int(_state["paid"].get("month_llm_cached_tokens") or 0) + cached_i
+                )
             if regen:
                 _state["paid"]["llm_regen"] = int(_state["paid"].get("llm_regen") or 0) + 1
 
@@ -343,6 +362,7 @@ def settle_llm(
     tin: int = 0,
     tout: int = 0,
     tokens: int = 0,
+    cached_tin: int = 0,
     failed: bool = False,
     regen: bool = False,
 ) -> None:
@@ -354,7 +374,11 @@ def settle_llm(
         _state["paid"]["reserved_yen"] = max(0.0, cur - rel)
     if failed or not paid:
         return
-    record_llm(paid, provider, tokens=tokens, tin=tin or None, tout=tout or None, regen=regen)
+    record_llm(
+        paid, provider, tokens=tokens,
+        tin=tin or None, tout=tout or None,
+        cached_tin=cached_tin or None, regen=regen,
+    )
 
 
 def reserve_tts(paid: bool, provider: str, chars: int) -> tuple[bool, str, float]:

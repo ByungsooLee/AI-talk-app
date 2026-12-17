@@ -283,6 +283,7 @@ class GeminiClient:
         tin = u.get("promptTokenCount")
         cand = u.get("candidatesTokenCount")
         thoughts = u.get("thoughtsTokenCount")
+        cached = u.get("cachedContentTokenCount")
         # tout は後方互換（candidates+thoughts）。詳細は別キー。
         tout_sum = None
         if cand is not None or thoughts is not None:
@@ -290,6 +291,7 @@ class GeminiClient:
         return {
             "text": text, "latency_ms": ms,
             "tin": tin, "tout": tout_sum,
+            "cached_tin": int(cached) if cached is not None else 0,
             "candidates_tokens": cand, "thoughts_tokens": thoughts,
             "total_tokens": u.get("totalTokenCount"),
             "model": self.model, "provider": self.name,

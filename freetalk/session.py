@@ -1531,16 +1531,21 @@ class FreeTalkSession:
             self.calls += 1
             tin = int(res.get("tin") or 0)
             tout = int(res.get("candidates_tokens") if res.get("candidates_tokens") is not None else (res.get("tout") or 0))
+            cached_tin = int(res.get("cached_tin") or 0)
             tokens = tin + tout
             try:
                 usage_mod.settle_llm(
                     self._llm_is_paid, self._llm_name,
-                    reserved_yen=reserved_yen, tin=tin, tout=tout, tokens=tokens, failed=False,
+                    reserved_yen=reserved_yen, tin=tin, tout=tout, tokens=tokens,
+                    cached_tin=cached_tin, failed=False,
                 )
                 reserved_yen = 0.0
             except Exception:
                 try:
-                    usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens, tin=tin, tout=tout)
+                    usage_mod.record_llm(
+                        self._llm_is_paid, self._llm_name, tokens,
+                        tin=tin, tout=tout, cached_tin=cached_tin,
+                    )
                 except Exception:
                     pass
             try:
@@ -1654,10 +1659,11 @@ class FreeTalkSession:
                     res2, style2 = self._request_chunk(user, phase)
                     tin2 = int(res2.get("tin") or 0)
                     tout2 = int(res2.get("candidates_tokens") if res2.get("candidates_tokens") is not None else (res2.get("tout") or 0))
+                    cached2 = int(res2.get("cached_tin") or 0)
                     usage_mod.settle_llm(
                         self._llm_is_paid, self._llm_name,
                         reserved_yen=reserved_yen, tin=tin2, tout=tout2,
-                        tokens=tin2 + tout2, failed=False, regen=False,
+                        tokens=tin2 + tout2, cached_tin=cached2, failed=False, regen=False,
                     )
                     reserved_yen = 0.0
                     raw2 = res2.get("text") or ""
