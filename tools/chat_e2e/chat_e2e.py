@@ -70,6 +70,8 @@ class ClientSim:
 
     def run(self):
         sc = self.sc
+        # 公開シナリオは Notion トークン有無に依存せず同梱話題を使う
+        os.environ["TEATENDER_TOPICS_FORCE_SNAPSHOT"] = "1"
         start = self.state._start_freetalk({
             "lang": sc["lang"], "llm": "gemini", "cost_mode": "free",
             "lottery": sc.get("lottery", True), "topic_id": sc.get("topic_id", "random"),
@@ -269,13 +271,8 @@ def auto_checks(rows, sc):
     )
     res["R13_no_json_leak"] = not any(r["host"].lstrip().startswith("{") or '"text"' in r["host"] for r in rows)
     gt = [r for r in rows if r["kind"].startswith("guest_text") and r["llm_calls_this_request"] is not None]
-    # 通常は1。unclear_word 検証の再生成時のみ2まで許容。
-    def _r11_max(r):
-        if r.get("ai_reason") == "unclear_regen":
-            return 2
-        return 1
     res["R11_one_llm_call_per_guest_turn"] = all(
-        (r["llm_calls_this_request"] or 0) <= _r11_max(r) for r in gt if r["ai_state"] == "ok"
+        (r["llm_calls_this_request"] or 0) <= 1 for r in gt if r["ai_state"] == "ok"
     )
     ms = sorted(r["ms"] for r in gt if r["ms"] is not None)
     res["R11b_p50_latency_ms<=3500"] = bool(ms) and ms[len(ms) // 2] <= 3500

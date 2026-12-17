@@ -312,6 +312,23 @@ NAME_ACK_STEMS = frozenset({
     "네", "예", "응", "어", "알았", "알겠", "좋아", "괜찮", "없어", "네네",
 })
 
+# 短答・選択・好み・否定そのもの（呼び名ではない）。文字ブロックリストではない。
+NAME_SHORT_REPLY_RE = re.compile(
+    r"^(ある|あるよ|ない|ないよ|同じ|別|好き|嫌い|うん|ええ|はい|そう|そうそう|"
+    r"あります|ありますよ|ないです|特にない|思い浮かばない|別にない|"
+    r"yes|yeah|yep|yup|no|nope|ok|okay|sure|same|different|maybe|"
+    r"nothing|none|right|true|false|"
+    r"있어요|없어요|네|응|어|그래|그래요|같아요|달라요|좋아|싫어)$",
+    re.I,
+)
+NAME_NEGATION_RE = re.compile(
+    r"(特にない|ないかな|思い浮かばない|ないです|別にない|ないまま|わからない|分かんない|"
+    r"nothing(?:\s+really)?|not\s+really|no\s+idea|none(?:\s+come\s+to\s+mind)?|"
+    r"still\s+nothing|not\s+particularly|i\s+don'?t\s+know|can'?t\s+think|"
+    r"없어요|딱히|별로(?:\s*없)?|모르겠어요|생각\s*안\s*나|없는데요|없어요)",
+    re.I,
+)
+
 # フィラー・あいづちの種（長音ゆれ含む）
 NAME_FILLER_RE = re.compile(
     r"^(えー+|あー+|あのー?|えっと+|えーっと+|えーと+|うーん+|まぁ+|まあ+|ん+|うー+|"
@@ -381,6 +398,11 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
         return True
     if NAME_GREETING_RE.match(bare) or NAME_GREETING_RE.match(raw.strip()):
         return True
+    # 短答・選択・好み・否定そのもの（「はるな」等のひらがな名はここに入らない）
+    if NAME_SHORT_REPLY_RE.match(bare) or NAME_SHORT_REPLY_RE.match(low):
+        return True
+    if NAME_NEGATION_RE.search(bare) or NAME_NEGATION_RE.search(raw.strip()):
+        return True
     # フィラーは長音を除いても判定
     filler_probe = re.sub(r"[ー−–]", "", bare)
     if (
@@ -393,6 +415,9 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
         return True
     # 文末の述語・終助詞（名前の途中に「は」「ある」を含んでもここでは落とさない）
     if re.search(r"(あるよ|ないよ|だよ|だね|です|ます|ました|でした)$", bare):
+        return True
+    # 一文っぽい好み・選択（「トーストが好き」等）— 名乗りパターン以外
+    if re.search(r"(が好き|が嫌い|がいい|が良い)$", bare) and not re.search(r"(です|だよ)$", bare):
         return True
     # EN multi-word acknowledgements
     if re.fullmatch(
@@ -511,6 +536,8 @@ def _valid_name_token(name: str, lang: str = "ja") -> str | None:
         return None
     # 呼び名そのものが文末述語・丁寧形なら拒否（部分一致のブロックリストは使わない）
     if re.search(r"(です|ます|ました|でした|だよ|だね|あるよ|ないよ)$", n):
+        return None
+    if NAME_SHORT_REPLY_RE.match(n) or NAME_NEGATION_RE.search(n):
         return None
     if is_not_a_name(n, lang):
         return None

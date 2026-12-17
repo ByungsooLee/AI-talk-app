@@ -157,7 +157,9 @@ class FreeTalkSession:
         self._preferred_guest_terms: list[str] = []  # 訂正後の語
         self._stt_pending_confirm: str | None = None  # 確認待ちの表面形（一字一句）
         self._stt_confirmed_terms: list[str] = []  # 確認済み語
+        self._unclear_flagged_utterances: list[str] = []  # 誤認識確認中のゲスト発話
         self._pending_template_override: str | None = None
+        self._closing_regen_used = False
         # 冒頭おみくじ
         self.lottery_enabled = True if lottery is None else bool(lottery)
         try:
@@ -1318,8 +1320,41 @@ class FreeTalkSession:
         phase = force_phase or self._suggest_phase(wm)
         if phase == "closing" or (wm == "firm" and phase != "react" and not just_heard):
             phase = "closing"
-        # 締め: 引用できるゲスト発話が無ければ定型のみ（LLM を呼ばない）
-        if phase == "closing" and not self._full_guest_utterances():
+        # 締め: 発話なし／否定・短答のみ → 定型（LLM なし）
+        if phase == "closing" and (
+            not self._full_guest_utterances() or self._guest_only_short_or_negation()
+        ):
+            return self._emit_host(
+                self._soft_closing(), phase="closing", invite=False, from_llm=False,
+                reason="closing_template", summary_update=self.summary or "closing",
+            )
+        if phase == "closing":
+            chunk, ai = self._generate(phase="closing", wrap_mode=wm)
+            text = chunk.get("text") or ""
+            verified, ok = self._verify_or_replace_closing(text, allow_template=False)
+            if ok and verified:
+                return self._emit_host(
+                    verified, phase="closing", invite=False,
+                    from_llm=ai.get("state") == "ok",
+                    reason=ai.get("reason") or "", summary_update=chunk.get("summary_update") or "",
+                    sfx=chunk.get("sfx"), sfx_reason=chunk.get("sfx_reason"),
+                    from_guest=False,
+                )
+            # 創作断定のみ → 一度だけ再生成
+            if not self._closing_regen_used and ai.get("state") == "ok":
+                self._closing_regen_used = True
+                chunk2, ai2 = self._generate(phase="closing", wrap_mode=wm)
+                text2 = chunk2.get("text") or ""
+                verified2, ok2 = self._verify_or_replace_closing(text2, allow_template=False)
+                if ok2 and verified2:
+                    return self._emit_host(
+                        verified2, phase="closing", invite=False,
+                        from_llm=ai2.get("state") == "ok",
+                        reason=ai2.get("reason") or "",
+                        summary_update=chunk2.get("summary_update") or "",
+                        sfx=chunk2.get("sfx"), sfx_reason=chunk2.get("sfx_reason"),
+                        from_guest=False,
+                    )
             return self._emit_host(
                 self._soft_closing(), phase="closing", invite=False, from_llm=False,
                 reason="closing_template", summary_update=self.summary or "closing",
@@ -1725,6 +1760,19 @@ class FreeTalkSession:
             return False
         if self._is_backchannel_utterance(s):
             return False
+        if self._is_negation_utterance(s):
+            return False
+        if s in self._unclear_flagged_utterances:
+            return False
+        # 未確認の誤認識語を含む発話は締めに使わない
+        for bad in self._rejected_stt_terms:
+            if bad and bad in s and not any(
+                good and good in s for good in self._preferred_guest_terms
+            ):
+                return False
+        if self._stt_pending_confirm and self._stt_pending_confirm in s:
+            if self._stt_pending_confirm not in self._stt_confirmed_terms:
+                return False
         if self._quote_looks_truncated(s):
             return False
         if self._looks_like_host_leak_quote(s):
@@ -1765,12 +1813,7 @@ class FreeTalkSession:
         return False
 
     def _is_negation_utterance(self, u: str) -> bool:
-        return bool(re.search(
-            r"(特にない|ないかな|思い浮かばない|ないです|別にない|ないまま|"
-            r"nothing|not really|no idea|none come to mind|still nothing|"
-            r"없어요|딱히|별로\s*없)",
-            u or "", re.I,
-        ))
+        return bool(lottery_topics.NAME_NEGATION_RE.search(u or ""))
 
     def _guest_only_short_or_negation(self) -> bool:
         """内容のあるゲスト発話がなく、否定・短答・名乗りだけなら True。"""
@@ -1804,72 +1847,120 @@ class FreeTalkSession:
             return "오늘 시간 내 줘서 고마워요. 여기서 마칠게요."
         return "きょうはお時間をいただき、ありがとう。ここまでにします。"
 
-    def _closing_boilerplate_ok(self, token: str) -> bool:
+    def _closing_ordinary_ok(self, token: str) -> bool:
+        """time/talk/today や話題語など、普通の締め語は許可。"""
         t = (token or "").strip().lower()
         if not t:
             return True
         allow = {
             "きょう", "今日", "ここ", "まで", "ありがとう", "聞いて", "時間", "お時間",
-            "today", "thanks", "thank", "listening", "care", "time", "all", "for", "now",
-            "오늘", "여기", "고마", "들어", "시간", "마칠",
+            "話", "話題", "番組", "ラジオ", "today", "thanks", "thank", "listening",
+            "care", "time", "talk", "show", "all", "for", "now", "here", "session",
+            "오늘", "여기", "고마", "들어", "시간", "마칠", "이야기", "화제", "방송",
         }
-        if t in allow:
+        if t in allow or any(a in t or t in a for a in allow if len(a) >= 2):
             return True
-        return any(a in t or t in a for a in allow if len(a) >= 2)
+        # 話題タイトル／語彙は許可
+        for w in self._topic_lexicon():
+            if not w:
+                continue
+            if t == w.lower() or t in w.lower() or w.lower() in t:
+                return True
+        title = str((self.topic or {}).get("title") or "")
+        if t and t in title.lower():
+            return True
+        return False
 
-    def _closing_content_grounded(self, text: str) -> bool:
-        """締めに出た内容語がゲスト発話のどこかに含まれるか。"""
-        raw = text or ""
+    def _closing_invents_ungrounded_facts(self, text: str) -> bool:
+        """ゲストが言っていない固有の事実・体験・固有物を断定しているか。
+
+        普通の語（time/talk/today）や話題語の有無だけでは不合格にしない。
+        """
+        raw = (text or "").strip()
+        if not raw:
+            return False
         guest_blob = " ".join(self._full_guest_utterances())
         guest_l = guest_blob.lower()
-        tokens = self._guest_content_noun_surfaces(raw)
-        for tok in tokens:
-            if self._closing_boilerplate_ok(tok):
+        gname = (self.guest_name or "").strip()
+
+        # 引用がゲスト全文と不一致 → 創作
+        quotes = re.findall(r"[「\"]([^」\"]+)[」\"]", raw)
+        quotes += re.findall(r"[“]([^”]+)[”]", raw)
+        quotes += re.findall(r"(?<!\w)'([^']+)'(?!\w)", raw)
+        quoteable = [u for u in self._full_guest_utterances() if self._is_quoteable_guest_utterance(u)]
+        norm_utts = {re.sub(r"[。．.!！?？]+$", "", u.strip()) for u in quoteable}
+        for q in quotes:
+            qn = re.sub(r"[。．.!！?？]+$", "", q.strip())
+            if self._is_backchannel_utterance(qn) or self._is_negation_utterance(qn):
+                return True
+            if self._quote_looks_truncated(qn) or self._looks_like_host_leak_quote(qn):
+                return True
+            if qn not in norm_utts and q.strip() not in quoteable:
+                return True
+
+        # 「Xの話／you said X／X라고」で X がゲストに無い固有内容
+        claim_pats = (
+            r"[「『\"']([^」』\"']{2,40})[」』\"']\s*(?:の話|という言葉|って言|と言)",
+            r"(?:you said|thanks for (?:sharing|saying))\s+[\"“]?([^\"”\.!?，,]{2,40})",
+            r"[「\"']([^」\"']{2,40})[」\"']\s*라고",
+        )
+        for pat in claim_pats:
+            for m in re.finditer(pat, raw, re.I):
+                bit = (m.group(1) or "").strip()
+                if not bit:
+                    continue
+                if self._closing_ordinary_ok(bit):
+                    continue
+                if gname and bit == gname:
+                    continue
+                if bit in guest_blob or bit.lower() in guest_l:
+                    continue
+                if any(bit in u or u in bit for u in quoteable):
+                    continue
+                return True
+
+        # カタカナ／固有っぽい名詞がゲストにも話題にも無いのに断定フレーム
+        for tok in self._guest_content_noun_surfaces(raw):
+            if self._closing_ordinary_ok(tok):
                 continue
-            gname = (self.guest_name or "").strip()
             if gname and tok == gname:
                 continue
             if tok in guest_blob or tok.lower() in guest_l:
                 continue
-            return False
-        return True
+            # 話題語は ordinary_ok で許可済み。残るのはゲスト外の固有物。
+            # 断定・感謝フレームでのみ不合格（語が単に出てくるだけでは落とさない）
+            if re.search(
+                re.escape(tok) + r".{0,12}(話|体験|思い出|ありがとう|印象)|"
+                r"(said|shared|about|thanks).{0,20}" + re.escape(tok),
+                raw, re.I,
+            ):
+                return True
+        return False
 
-    def _verify_or_replace_closing(self, text: str) -> str:
-        """LLM締めを使い、引用・内容がゲスト発話に根ざしていれば通す。ダメなら定型。"""
+    def _verify_or_replace_closing(self, text: str, *, allow_template: bool = True) -> tuple[str, bool]:
+        """LLM締めを基本採用。創作断定だけ不合格。
+
+        Returns (text, ok). ok=False なら呼び出し側で再生成 or 定型。
+        """
         if self._guest_only_short_or_negation():
-            self._mark_template_override("closing_template")
-            return self._neutral_closing()
+            if allow_template:
+                self._mark_template_override("closing_template")
+                return self._neutral_closing(), True
+            return self._neutral_closing(), False
         raw = self._strip_closing_questions((text or "").strip())
-        quoteable = [u for u in self._full_guest_utterances() if self._is_quoteable_guest_utterance(u)]
         if not raw:
-            self._mark_template_override("closing_template")
-            return self._soft_closing()
-        quotes = re.findall(r"[「\"]([^」\"]+)[」\"]", raw)
-        quotes += re.findall(r"[“]([^”]+)[”]", raw)
-        quotes += re.findall(r"(?<!\w)'([^']+)'(?!\w)", raw)
-        if quotes:
-            norm_utts = {re.sub(r"[。．.!！?？]+$", "", u.strip()) for u in quoteable}
-            for q in quotes:
-                qn = re.sub(r"[。．.!！?？]+$", "", q.strip())
-                if self._is_backchannel_utterance(qn) or self._quote_looks_truncated(qn):
-                    self._mark_template_override("closing_template")
-                    return self._soft_closing()
-                if self._looks_like_host_leak_quote(qn):
-                    self._mark_template_override("closing_template")
-                    return self._soft_closing()
-                if qn not in norm_utts and q.strip() not in quoteable:
-                    self._mark_template_override("closing_template")
-                    return self._soft_closing()
-        if not self._closing_content_grounded(raw):
-            self._mark_template_override("closing_template")
-            return self._soft_closing()
-        return raw or self._soft_closing()
+            return "", False
+        if self._closing_invents_ungrounded_facts(raw):
+            return raw, False
+        return raw, True
 
     def _soft_closing(self) -> str:
-        """定型締め。引用するなら内容のあるゲスト全文のみ（途中切れ・相槌なし）。"""
+        """定型締め。引用するなら内容のあるゲスト全文のみ（否定・未確認誤認識は不可）。"""
         if self._guest_only_short_or_negation():
             return self._neutral_closing()
         crumb = self._best_guest_crumb()
+        if crumb and (self._is_negation_utterance(crumb) or crumb in self._unclear_flagged_utterances):
+            crumb = ""
         lang = self.lang
         if lang == "en":
             if crumb:
@@ -2393,59 +2484,26 @@ class FreeTalkSession:
         self, chunk: dict, *, user: str, phase: str, style_info: dict,
         label_base: str, res: dict, paid: bool,
     ) -> tuple[dict, dict]:
-        """同一ターンの unclear_word を検証。不備なら一度だけ再生成。"""
+        """同一ターンの unclear_word を検証。不備ならコード定型の確認問い（追加 LLM なし）。"""
         unclear = chunk.get("unclear_word")
         text = chunk.get("text") or ""
         extra: dict = {}
         if unclear and unclear in self._stt_confirmed_terms:
-            # 確認済み語は再確認しない
             chunk = {**chunk, "unclear_word": None}
             unclear = None
         if not unclear:
             return chunk, extra
+        guest = self._last_listener() or ""
         if self._line_quotes_exact_unclear(text, unclear):
             self._stt_pending_confirm = unclear
+            if guest and guest not in self._unclear_flagged_utterances:
+                self._unclear_flagged_utterances.append(guest)
             return chunk, extra
-        # 一度だけ再生成（通常経路は1呼び出しのまま）
-        if self.calls >= self.max_calls:
-            fixed = self._stt_confirm_question(unclear)
-            self._stt_pending_confirm = unclear
-            self._mark_template_override("unclear_word_template")
-            return {**chunk, "text": fixed, "invite": True, "unclear_word": unclear}, {
-                "state": "unclear_word_template", "reason": "unclear_word_template",
-            }
-        try:
-            res2, style2 = self._request_chunk(user, phase)
-            self.calls += 1
-            tokens = int(res2.get("tin") or 0) + int(res2.get("tout") or 0)
-            try:
-                usage_mod.record_llm(paid, self._llm_name, tokens)
-            except Exception:
-                pass
-            raw2 = res2.get("text") or ""
-            chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
-            chunk2["text"] = self._clean_speech(chunk2["text"])
-            u2 = chunk2.get("unclear_word") or unclear
-            if u2 in self._stt_confirmed_terms:
-                u2 = None
-                chunk2["unclear_word"] = None
-            if u2 and self._line_quotes_exact_unclear(chunk2.get("text") or "", u2):
-                self._stt_pending_confirm = u2
-                extra = {
-                    "reason": "unclear_regen",
-                    "latency_ms": res2.get("latency_ms"),
-                    "model": res2.get("model"),
-                    **style2,
-                }
-                return chunk2, extra
-            if not u2 and (chunk2.get("text") or "").strip():
-                # 再生成で unclear を取り下げた → 通常文として採用
-                extra = {"reason": "unclear_regen", "latency_ms": res2.get("latency_ms"), **style2}
-                return chunk2, extra
-        except llm_provider.LLMUnavailable:
-            pass
+        # 検証失敗 → コードで短い確認問い（status!=ok、追加 LLM 呼び出しなし）
         fixed = self._stt_confirm_question(unclear)
         self._stt_pending_confirm = unclear
+        if guest and guest not in self._unclear_flagged_utterances:
+            self._unclear_flagged_utterances.append(guest)
         self._mark_template_override("unclear_word_template")
         return {**chunk, "text": fixed, "invite": True, "unclear_word": unclear}, {
             "state": "unclear_word_template", "reason": "unclear_word_template",
@@ -2633,15 +2691,18 @@ class FreeTalkSession:
                     self._mark_template_override("template_override")
             text = self._avoid_repeat_host_line(text)
         if phase == "closing":
-            # LLM締めを使い、引用検証に通らなければ定型へ（定型だけのときは呼び出し側で LLM 省略）
-            if from_llm:
-                text = self._verify_or_replace_closing(text)
-            else:
+            # 呼び出し側で検証・再生成済みの文を基本採用。未検証のときだけ軽く通す。
+            if not from_llm:
                 if not (text or "").strip():
                     text = self._soft_closing()
-                    self._mark_template_override(reason or "closing_template")
+                self._mark_template_override(reason or "closing_template")
+            else:
+                verified, ok = self._verify_or_replace_closing(text, allow_template=False)
+                if ok and verified:
+                    text = verified
                 else:
-                    text = self._verify_or_replace_closing(text)
+                    text = self._soft_closing()
+                    self._mark_template_override("closing_template")
             invite = False
         ai = dict(self.last_ai)
         if reason and not from_llm:

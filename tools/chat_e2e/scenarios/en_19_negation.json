@@ -1,7 +1,7 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "ft_rainy_en",
+ "topic_id": "ft_pack_en",
  "persona": "English negation-only replies. Non-song. No invented content.",
  "steps": [
   {"say": "I'm Casey", "tag": "name", "expect": {"name": "Casey"}},
@@ -10,7 +10,7 @@
    "tag": "neg",
    "expect": {
     "echo_ignored": false,
-    "host_not_contains": ["umbrella playlist", "coffee latte", "walkman"]
+    "host_not_contains": ["charger playlist", "coffee latte", "walkman"]
    }
   },
   {

@@ -1,16 +1,16 @@
 {
  "lang": "ko",
  "lottery": false,
- "topic_id": "ft_park_ko",
+ "topic_id": "ft_snack_ko",
  "persona": "한국어 이택 답은 호스트가 이택을 낸 뒤에만. 노래 아닌 화제.",
  "steps": [
   {"say": "하늘이에요", "tag": "name", "expect": {"name": "하늘"}},
   {
-   "say": "근처 공원에서 벤치에 앉아요",
+   "say": "빵 부스러기 과자가 생각나요",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
-    "must_pickup": ["벤치"],
+    "must_pickup": ["과자"],
     "host_not_contains": ["노래", "플레이리스트"]
    }
   },
@@ -20,10 +20,10 @@
   },
   {"say": "같아요", "tag": "choice_same", "expect": {"echo_ignored": false}},
   {
-   "seed_host": "혼자 가는 편이에요, 아니면 같이 가는 편이에요?",
+   "seed_host": "집에서 먹던 편이에요, 아니면 가게에서 사 먹던 편이에요?",
    "tag": "offer_choice_2"
   },
-  {"say": "혼자요", "tag": "choice_alone", "expect": {"echo_ignored": false}},
+  {"say": "집이요", "tag": "choice_home", "expect": {"echo_ignored": false}},
   {"wrap": true}
  ]
 }

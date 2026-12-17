@@ -99,44 +99,44 @@
       "redacted": []
     },
     {
-      "id": "ft_rainy_en",
+      "id": "ft_pack_en",
       "url": "",
-      "title": "What you do on a rainy day",
+      "title": "One thing you always pack for a trip",
       "status": "合格",
       "created_at": "2026-12-17T00:00:00.000Z",
-      "summary": "Everyday habits and feelings on a rainy day. Not about songs or music.",
+      "summary": "A small item you always put in a travel bag. Not about songs, rain habits, or mail sorting.",
       "viewpoints": [
-        "Some people stay in with a warm drink; others still go out with an umbrella.",
-        "The smell after rain can change how the day feels."
+        "Some people pack a spare charger; others pack a favorite snack.",
+        "The item can say something about how you like to travel."
       ],
       "questions": [
-        "What do you usually do on a rainy day?",
-        "Do you stay in, or still go out?"
+        "What is one thing you always pack for a trip?",
+        "When did that become a habit for you?"
       ],
       "questions_note": "built-in non-song topic for public E2E",
-      "tags": ["daily", "weather"],
+      "tags": ["daily", "travel"],
       "source_urls": [],
       "neta": [],
       "neta_candidates_text_only": [],
       "redacted": []
     },
     {
-      "id": "ft_park_ko",
+      "id": "ft_snack_ko",
       "url": "",
-      "title": "집 근처의 작은 공원",
+      "title": "어린 시절 간식",
       "status": "合格",
       "created_at": "2026-12-17T00:00:00.000Z",
-      "summary": "집 근처 작은 공원에서의 산책이나 쉬는 시간. 노래·음악 화제가 아님.",
+      "summary": "어린 시절 기억에 남는 간식. 노래·음악·공원 산책 화제가 아님.",
       "viewpoints": [
-        "가까운 공원이 있으면 잠깐 걷거나 벤치에 앉아 쉬기도 한다.",
-        "계절에 따라 같은 공원이라도 느낌이 달라진다."
+        "같은 간식이라도 집과 가게에서 먹던 느낌이 다를 수 있다.",
+        "지금은 잘 안 먹지만 이름만 들어도 떠오르는 맛이 있다."
       ],
       "questions": [
-        "집 근처에 작은 공원이 있나요?",
-        "거기서는 주로 무엇을 하나요?"
+        "어린 시절 기억에 남는 간식이 있어요?",
+        "그때의 맛과 지금 생각은 같아요?"
       ],
       "questions_note": "built-in non-song topic for public E2E",
-      "tags": ["일상", "장소"],
+      "tags": ["일상", "음식"],
       "source_urls": [],
       "neta": [],
       "neta_candidates_text_only": [],

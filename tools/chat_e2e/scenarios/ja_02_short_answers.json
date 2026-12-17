@@ -12,11 +12,10 @@
    }
   },
   {
-   "say": "トーストが好き",
-   "tag": "content",
+   "say": "あるよ",
+   "tag": "short_ariyo",
    "expect": {
     "echo_ignored": false,
-    "must_pickup": ["トースト"],
     "llm_calls_max": 1
    }
   },

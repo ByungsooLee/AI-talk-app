@@ -1,17 +1,17 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "ft_rainy_en",
+ "topic_id": "ft_pack_en",
  "persona": "English two-choice answers only after host offers a seeded choice. Non-song topic.",
  "steps": [
   {"say": "Call me Drew", "tag": "name", "expect": {"name": "Drew"}},
   {
-   "say": "I usually stay in with tea",
+   "say": "I always pack a spare charger",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
-    "must_pickup": ["tea"],
-    "host_not_contains": ["umbrella song", "playlist"]
+    "must_pickup": ["charger"],
+    "host_not_contains": ["playlist", "umbrella song"]
    }
   },
   {
@@ -20,7 +20,7 @@
   },
   {"say": "same", "tag": "choice_same", "expect": {"echo_ignored": false}},
   {
-   "seed_host": "More like staying in, or still going out with an umbrella?",
+   "seed_host": "More like packing light, or bringing extras just in case?",
    "tag": "offer_choice_2"
   },
   {"say": "different", "tag": "choice_diff", "expect": {"echo_ignored": false}},

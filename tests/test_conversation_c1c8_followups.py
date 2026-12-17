@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 import unittest
@@ -131,13 +132,16 @@ class ClosingCrumbFromGuestOnlyTests(unittest.TestCase):
         self.assertNotIn("ウォークマン", text)
         self.assertNotRegex(text, r"[？?]")
 
-    def test_truncated_quote_replaced(self):
+    def test_truncated_quote_rejected_then_soft_uses_full_crumb(self):
         s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
         s.turns.append({"role": "listener", "text": "Mostly on the ride home from practice."})
         bad = 'You said “Mostly on the ride home from.” Thanks.'
-        out = s._verify_or_replace_closing(bad)
-        self.assertNotIn("Mostly on the ride home from.", out)
-        self.assertIn("Mostly on the ride home from practice.", out)
+        self.assertTrue(s._closing_invents_ungrounded_facts(bad))
+        _out, ok = s._verify_or_replace_closing(bad, allow_template=False)
+        self.assertFalse(ok)
+        soft = s._soft_closing()
+        self.assertIn("Mostly on the ride home from practice.", soft)
+        self.assertNotIn("Mostly on the ride home from.", soft)
 
     def test_no_guest_skips_llm_for_closing(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
@@ -297,19 +301,53 @@ class ClosingQuoteQualityTests(unittest.TestCase):
         s.turns.append({"role": "listener", "text": "特にない"})
         s.turns.append({"role": "listener", "text": "思い浮かばないです"})
         self.assertTrue(s._guest_only_short_or_negation())
-        out = s._verify_or_replace_closing(
+        out, ok = s._verify_or_replace_closing(
             "「ウォークマン」の話、ありがとう。きょうはここまで。"
         )
+        self.assertTrue(ok)
         self.assertNotIn("ウォークマン", out)
         self.assertIn("お時間", out)
 
-    def test_closing_rejects_ungrounded_content(self):
+    def test_closing_rejects_invented_named_claim(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.turns.append({"role": "listener", "text": "部活の帰りに聴いてた"})
-        out = s._verify_or_replace_closing(
-            "「カフェラテ」の話、印象的でした。きょうはここまで。"
+        self.assertTrue(
+            s._closing_invents_ungrounded_facts(
+                "「カフェラテ」の話、印象的でした。きょうはここまで。"
+            )
         )
-        self.assertNotIn("カフェラテ", out)
+        out, ok = s._verify_or_replace_closing(
+            "「カフェラテ」の話、印象的でした。きょうはここまで。",
+            allow_template=False,
+        )
+        self.assertFalse(ok)
+
+    def test_closing_allows_ordinary_words_and_uses_llm(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "部活の帰りにウォークマンで聴いてた"})
+        llm = "きょうはお時間をいただきありがとう。話を聞けてうれしかったです。"
+        self.assertFalse(s._closing_invents_ungrounded_facts(llm))
+        out, ok = s._verify_or_replace_closing(llm, allow_template=False)
+        self.assertTrue(ok)
+        self.assertEqual(out, llm)
+
+    def test_en_ko_negation_detection_broader(self):
+        s_en = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
+        self.assertTrue(s_en._is_negation_utterance("I don't know"))
+        self.assertTrue(s_en._is_negation_utterance("Nothing really comes to mind"))
+        self.assertTrue(s_en._is_negation_utterance("Not particularly"))
+        s_ko = FreeTalkSession(SONG, lang="ko", llm="mock", lottery=False, cost_mode="free")
+        self.assertTrue(s_ko._is_negation_utterance("모르겠어요"))
+        self.assertTrue(s_ko._is_negation_utterance("딱히 없어요"))
+
+    def test_soft_closing_never_quotes_unclear_or_negation(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
+        s._unclear_flagged_utterances.append("頭部の音がしてるよ")
+        s.turns.append({"role": "listener", "text": "特にない"})
+        text = s._soft_closing()
+        self.assertNotIn("頭部", text)
+        self.assertNotIn("特にない", text)
 
 
 class DedupeTrueResendOnlyTests(unittest.TestCase):
@@ -401,19 +439,15 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
         self.assertEqual(s._stt_pending_confirm, "頭部")
         self.assertNotIn("state", extra)
 
-    def test_unclear_word_gate_regenerates_when_not_question(self):
+    def test_unclear_word_gate_falls_back_to_code_confirm_no_extra_llm(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
+        s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
         calls = {"n": 0}
 
         def fake_request(user, phase):
             calls["n"] += 1
-            body = json.dumps({
-                "text": "いま『頭部』って聞こえたんですが、合ってますか？",
-                "phase": "react", "invite": True, "unclear_word": "頭部",
-                "sfx": "none", "sfx_reason": "",
-            }, ensure_ascii=False)
-            return {"text": body, "tin": 1, "tout": 1, "latency_ms": 1, "model": "m"}, {}
+            return {"text": "{}", "tin": 1, "tout": 1}, {}
 
         s._request_chunk = fake_request  # type: ignore
         chunk = {
@@ -426,11 +460,12 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
             chunk, user="{}", phase="react", style_info={},
             label_base="x", res={}, paid=False,
         )
-        self.assertEqual(calls["n"], 1)
-        self.assertEqual(s.calls, before + 1)
+        self.assertEqual(calls["n"], 0)
+        self.assertEqual(s.calls, before)
         self.assertIn("『頭部』", out["text"])
         self.assertIn("合ってますか", out["text"])
-        self.assertEqual(extra.get("reason"), "unclear_regen")
+        self.assertEqual(extra.get("state"), "unclear_word_template")
+        self.assertIn("頭部の音がしてるよ", s._unclear_flagged_utterances)
 
     def test_confirmed_word_never_reconfirmed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
@@ -499,6 +534,47 @@ class HiraganaNameWithParticleCharsTests(unittest.TestCase):
         self.assertIsNone(lottery_topics.extract_guest_name("曲はあるよ", "ja"))
         self.assertIsNone(lottery_topics.extract_guest_name("あります", "ja"))
         self.assertIsNone(lottery_topics.extract_guest_name("わかりました", "ja"))
+
+    def test_short_replies_and_negations_rejected_as_names(self):
+        bad = [
+            "同じ", "ある", "好き", "嫌い", "特にない", "same", "different",
+            "있어요", "トーストが好き",
+        ]
+        for raw in bad:
+            self.assertIsNone(lottery_topics.extract_guest_name(raw, "ja"), raw)
+            self.assertTrue(lottery_topics.is_not_a_name(raw, "ja"), raw)
+
+    def test_late_name_rejects_short_replies_when_unset(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(silence=True)
+        s.next_chunk(silence=True)
+        self.assertTrue(s._name_is_unset())
+        self.assertIsNone(s._try_late_name("同じ"))
+        self.assertIsNone(s._try_late_name("ある"))
+        self.assertIsNone(s._try_late_name("特にない"))
+        self.assertEqual(s._try_late_name("はるなです"), "はるな")
+
+
+class BundledTopicLookupTests(unittest.TestCase):
+    def test_ft_ids_resolve_even_with_notion_token_env(self):
+        import topics as topics_mod
+        old = os.environ.get("NOTION_TEATENDER_TOKEN")
+        os.environ["NOTION_TEATENDER_TOKEN"] = "dummy-not-used-for-lookup"
+        os.environ["TEATENDER_TOPICS_FORCE_SNAPSHOT"] = "1"
+        try:
+            topics_mod._cache.update(t=0.0, topics=None, source=None, error=None)
+            for tid in ("ft_breakfast_ja", "ft_pack_en", "ft_snack_ko", "ft_drink_ja"):
+                t, src = topics_mod.get_topic(tid)
+                self.assertEqual(t["id"], tid)
+                self.assertTrue("forced" in src.lower() or "bundled" in src.lower() or "snapshot" in src.lower())
+        finally:
+            os.environ.pop("TEATENDER_TOPICS_FORCE_SNAPSHOT", None)
+            if old is None:
+                os.environ.pop("NOTION_TEATENDER_TOKEN", None)
+            else:
+                os.environ["NOTION_TEATENDER_TOKEN"] = old
+            topics_mod._cache.update(t=0.0, topics=None, source=None, error=None)
 
 
 class BracketSanitizeTests(unittest.TestCase):
