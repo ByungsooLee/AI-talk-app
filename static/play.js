@@ -665,17 +665,21 @@
     if (item == null) return null;
     return typeof item === "string" ? null : (item.id || null);
   }
+  const replyHooks = {
+    invalidateInFlightReply(reason) {
+      const id = S.activeReplyId || S.provisionalUntilPlay;
+      if (id) {
+        S.staleReplyIds[id] = reason || "stale";
+        timeline("discarded", { reason: reason || "stale_reply", utterance_id: id, where: "invalidate" });
+      }
+      if (S.inFlightAbort) {
+        try { S.inFlightAbort.abort(); } catch (_) {}
+        S.inFlightAbort = null;
+      }
+    },
+  };
   function invalidateInFlightReply(reason) {
-    if (S.__testDisableCancel) return; // harness mutation
-    const id = S.activeReplyId || S.provisionalUntilPlay;
-    if (id) {
-      S.staleReplyIds[id] = reason || "stale";
-      timeline("discarded", { reason: reason || "stale_reply", utterance_id: id, where: "invalidate" });
-    }
-    if (S.inFlightAbort) {
-      try { S.inFlightAbort.abort(); } catch (_) {}
-      S.inFlightAbort = null;
-    }
+    return replyHooks.invalidateInFlightReply(reason);
   }
   function isReplyStale(id) {
     if (!id) return false;
@@ -964,6 +968,7 @@
   function markAiSpeakEnd() {
     const opening = S.openingStage === "await_name" || S.phase === "opening";
     const tail = postTtsGuardMs(opening);
+    S.aiSpeakEndedAt = Date.now();
     S.aiSpeakUntil = Date.now() + tail;
     // C3: 文字列エコーはゲート終了直後の3秒だけ
     S.echoWindowUntil = Date.now() + tail + 3000;
@@ -971,6 +976,15 @@
   }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+  }
+  /** TTS 終了後に開いた新しい発話区間は、ポスト TTS 時間ゲートで落とさない。 */
+  function voiceGateBlocksFreshSpeech() {
+    if (Voice.speaking() || S.state === "speaking") return true;
+    if (!(Date.now() < (S.aiSpeakUntil || 0))) return false;
+    try {
+      if (Mic && Mic.freshSpeechAfterTts && Mic.freshSpeechAfterTts()) return false;
+    } catch (_) {}
+    return true;
   }
   function scheduleRecRebuildAfterGate(delayMs) {
     if (!S.needRecRebuild) return;
@@ -1481,7 +1495,6 @@
       pausedForTts = false;
       bumpRecogGen(reason || "tts_end");
       markAiSpeakEnd();
-      if (S.__testDisableRestartAfterTts) return; // harness mutation
       if (wantRec && S.running && !S.ended && !useLiveEngine()) {
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
         restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
@@ -1491,28 +1504,37 @@
       segmentMeta = {
         gen: recogGen,
         duringTts: !!(pausedForTts || Voice.speaking() || S.state === "speaking"),
+        openedAt: Date.now(),
       };
     }
-    function shouldDiscardResult(kind, heard) {
-      if (S.__testDisableDiscard) return false; // harness mutation
-      if (segmentMeta.duringTts || (segmentMeta.gen && segmentMeta.gen <= ttsCaptureGen && ttsCaptureGen > 0)) {
-        timeline("discarded", {
-          reason: "captured_during_tts", kind, heard: String(heard || "").slice(0, 80),
-          gen: segmentMeta.gen, tts_gen: ttsCaptureGen,
-        });
-        return true;
-      }
-      if (segmentMeta.gen && segmentMeta.gen !== recogGen && !pausedForTts) {
-        if (segmentMeta.gen < recogGen) {
+    function freshSpeechAfterTts() {
+      const ended = S.aiSpeakEndedAt || 0;
+      if (!ended || !segmentMeta || !segmentMeta.openedAt) return false;
+      if (segmentMeta.duringTts || pausedForTts) return false;
+      return segmentMeta.openedAt >= ended;
+    }
+    // hooks 経由で呼び、テストから差し替え可能（本番フラグは置かない）
+    const hooks = {
+      shouldDiscardResult(kind, heard) {
+        if (segmentMeta.duringTts || (segmentMeta.gen && segmentMeta.gen <= ttsCaptureGen && ttsCaptureGen > 0)) {
           timeline("discarded", {
-            reason: "stale_recog_gen", kind, heard: String(heard || "").slice(0, 80),
-            gen: segmentMeta.gen, current: recogGen,
+            reason: "captured_during_tts", kind, heard: String(heard || "").slice(0, 80),
+            gen: segmentMeta.gen, tts_gen: ttsCaptureGen,
           });
           return true;
         }
-      }
-      return false;
-    }
+        if (segmentMeta.gen && segmentMeta.gen !== recogGen && !pausedForTts) {
+          if (segmentMeta.gen < recogGen) {
+            timeline("discarded", {
+              reason: "stale_recog_gen", kind, heard: String(heard || "").slice(0, 80),
+              gen: segmentMeta.gen, current: recogGen,
+            });
+            return true;
+          }
+        }
+        return false;
+      },
+    };
     function normEcho(s) { return (s || "").replace(/[、。．.!！？?\s　「」『』（）()・…\-ー〜~,:;']+/g, "").toLowerCase(); }
     function echoCompareTargets() {
       const out = [];
@@ -1883,18 +1905,18 @@
         if (fin.trim()) {
           timeline("recognized", { heard: fin.trim().slice(0, 80), gen: myGen, engine: "device" });
         }
-        if (shouldDiscardResult(fin.trim() ? "final" : "interim", heard)) {
+        if (hooks.shouldDiscardResult(fin.trim() ? "final" : "interim", heard)) {
           interim = "";
           return;
         }
-        const gate = aiSpeakingGate();
-        if (gate && !voiceBargeOn() && !manual) {
+        if (voiceGateBlocksFreshSpeech() && !voiceBargeOn() && !manual) {
           noteGateSttDrop();
           metricBump("echo_drops", { heard: (heard || "").slice(0, 80), engine: "device", why: "gate" });
           micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
           timeline("discarded", { reason: "during_ai", heard: String(heard || "").slice(0, 80) });
           return;
         }
+        const gate = aiSpeakingGate();
         if (heard && isEcho(heard)) {
           metricBump("echo_drops", { heard: heard.slice(0, 80), engine: "device" });
           micLog("ignored_echo", { heard: heard.slice(0, 80), engine: "device", full: heard });
@@ -2030,10 +2052,16 @@
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
       beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate, pauseForTts, resumeAfterTts, bumpRecogGen,
+      freshSpeechAfterTts,
+      get shouldDiscardResult() { return hooks.shouldDiscardResult; },
+      set shouldDiscardResult(fn) {
+        if (typeof fn === "function") hooks.shouldDiscardResult = fn;
+      },
       get interim() { return interim; },
       get ringLen() { return ringChunks.length; },
       get recogGen() { return recogGen; },
       get pausedForTts() { return pausedForTts; },
+      get ttsCaptureGen() { return ttsCaptureGen; },
     };
   })();
   function pushToTalkOn() {
@@ -2086,7 +2114,7 @@
     // 生成中／キュー待ちのホスト返答は仮扱い → 追加発話で無効化し、元発話+追加を結合して再送
     if (S.pending.length || S.inFlightUtterance || S.state === "thinking" || S.provisionalUntilPlay) {
       const superseded = S.activeReplyId || S.provisionalUntilPlay || null;
-      invalidateInFlightReply("guest_spoke_during_generation");
+      replyHooks.invalidateInFlightReply("guest_spoke_during_generation");
       let merged = t;
       let mergeId = nextUtteranceId();
       if (S.pending.length) {
@@ -2169,7 +2197,7 @@
       setState("talking");
       return;
     }
-    if (aiSpeakingGate() && !voiceBargeOn()) {
+    if (voiceGateBlocksFreshSpeech() && !voiceBargeOn()) {
       log("ignored_during_ai", { heard: t.slice(0, 40), how: "voice", where: "flush" });
       setState("talking");
       return;
@@ -2183,7 +2211,7 @@
       log("echo_ignored", { heard: text, how });
       return;
     }
-    if (how === "voice" && aiSpeakingGate() && !voiceBargeOn()) {
+    if (how === "voice" && voiceGateBlocksFreshSpeech() && !voiceBargeOn()) {
       log("ignored_during_ai", { heard: String(text).slice(0, 40), how });
       return;
     }
@@ -4133,8 +4161,12 @@
     pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint,
     speakingRate, tempoId, isTooShortUtterance, utteranceDebounceMs,
     extractHostChoiceOptions, isChoiceOptionUtterance, timeline, postTtsGuardMs,
-    invalidateInFlightReply, nextUtteranceId, enqueueUtterance, flushVoiceUtterance,
-    showListeningCue, setListeningIndicator, aiSpeakingGate,
+    get invalidateInFlightReply() { return replyHooks.invalidateInFlightReply; },
+    set invalidateInFlightReply(fn) {
+      if (typeof fn === "function") replyHooks.invalidateInFlightReply = fn;
+    },
+    nextUtteranceId, enqueueUtterance, flushVoiceUtterance,
+    showListeningCue, setListeningIndicator, aiSpeakingGate, voiceGateBlocksFreshSpeech,
     TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
     LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS,
     AI_SPEAK_GATE_END_OPENING_MS, ECHO_COMPARE_LIMIT, PARTIAL_ECHO_MAX_LEN,

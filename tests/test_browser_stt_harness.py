@@ -1,6 +1,7 @@
 """Browser STT/TTS guards: Fake SpeechRecognition + timers (Playwright).
 
 Exercises the real recognition → acceptance path (not hand-written timeline logs).
+Does NOT shorten or disable the post-TTS guard.
 """
 from __future__ import annotations
 
@@ -130,15 +131,14 @@ class BrowserSttHarnessTests(unittest.TestCase):
               window.__tt.S.curSpeech = '';
               window.__tt.S.recentSpeech = [];
               window.__tt.S.aiSpeakUntil = 0;
+              window.__tt.S.aiSpeakEndedAt = 0;
               window.__tt.S.pending = [];
               window.__tt.S.timelineLog = [];
               window.__tt.S.utteranceBuf = '';
               window.__tt.S.utteranceTimer = 0;
               window.__tt.S.lastSentUtterance = '';
-              window.__tt.S.__testDisableCancel = false;
-              window.__tt.S.__testDisableDiscard = false;
-              window.__tt.S.__testDisableRestartAfterTts = false;
-              try { localStorage.setItem('ttp_post_tts_guard_ms', '40'); } catch (e) {}
+              // ポスト TTS ガードは既定のまま（短縮・無効化しない）
+              try { localStorage.removeItem('ttp_post_tts_guard_ms'); } catch (e) {}
               window.__tt.Mic.start();
               await window.__waitRec(800);
             }"""
@@ -150,13 +150,48 @@ class BrowserSttHarnessTests(unittest.TestCase):
             "pauseForTts", "resumeAfterTts", "captured_during_tts", "postTtsGuardMs",
             "utterance_id", "listeningIndicator", "timeline(", "SHORT_ACK_WORDS",
             "AI_SPEAK_GATE_END_MS = 900", "AI_SPEAK_GATE_END_OPENING_MS = 1200",
-            "加点も減点もしない", "__testDisableDiscard", "__testDisableCancel",
-            "__testDisableRestartAfterTts",
+            "加点も減点もしない", "freshSpeechAfterTts", "voiceGateBlocksFreshSpeech",
         ):
             self.assertIn(needle, js)
         self.assertNotIn("conf - Math.min(0.36, penalty)", js)
+        self.assertNotIn("__testDisableDiscard", js)
+        self.assertNotIn("__testDisableCancel", js)
+        self.assertNotIn("__testDisableRestartAfterTts", js)
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         self.assertIn('id="setPostTtsGuardMs"', html)
+
+    def test_guard_constant_is_900(self):
+        js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertRegex(js, r"AI_SPEAK_GATE_END_MS\s*=\s*900\b")
+        self.assertNotRegex(js, r"AI_SPEAK_GATE_END_MS\s*=\s*(?!900\b)\d+")
+
+    def test_host_overlap_scoring_no_boost_no_penalty(self):
+        """ホスト語ブースト／減点が戻ったら fail。"""
+        js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertIn("加点も減点もしない", js)
+        self.assertNotIn("conf - Math.min(0.36, penalty)", js)
+        self.assertNotIn("hostBoost", js)
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                picked = page.evaluate(
+                    """() => window.__tt.pickBestSttAlt([
+                      {transcript:'ストーブの音', confidence:0.80},
+                      {transcript:'カフェラテ', confidence:0.78},
+                    ], 'ストーブの音、聞こえますか？')"""
+                )
+                self.assertEqual(picked, "ストーブの音")
+                # 同点近傍でもホスト語減点がないこと（confidence のみ）
+                scores = page.evaluate(
+                    """() => [
+                      window.__tt.scoreSttAlt('ストーブの音', 0.80, 'ストーブの音、聞こえますか？'),
+                      window.__tt.scoreSttAlt('カフェラテ', 0.80, 'ストーブの音、聞こえますか？'),
+                    ]"""
+                )
+                self.assertEqual(scores[0], scores[1])
+            finally:
+                page.context.close()
 
     def test_short_ack_and_choice_not_too_short(self):
         with sync_playwright() as p:
@@ -170,22 +205,8 @@ class BrowserSttHarnessTests(unittest.TestCase):
             finally:
                 page.context.close()
 
-    def test_host_overlap_neither_boosted_nor_penalized(self):
-        with sync_playwright() as p:
-            page = p.chromium.launch(headless=True).new_page()
-            try:
-                self._boot(page)
-                picked = page.evaluate(
-                    """() => window.__tt.pickBestSttAlt([
-                      {transcript:'ストーブの音', confidence:0.80},
-                      {transcript:'カフェラテ', confidence:0.78},
-                    ], 'ストーブの音、聞こえますか？')"""
-                )
-                self.assertEqual(picked, "ストーブの音")
-            finally:
-                page.context.close()
-
     def test_answer_delays_after_tts_accepted(self):
+        """0/200/600/1000ms — ガードを無効化せず、TTS 後の新発話は通る。"""
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
@@ -199,7 +220,6 @@ class BrowserSttHarnessTests(unittest.TestCase):
                         window.__tt.S.pending = [];
                         window.__tt.S.utteranceBuf = '';
                         window.__tt.S.lastSentUtterance = '';
-                        window.__tt.S.aiSpeakUntil = 0;
                         window.__tt.S.state = 'talking';
                         window.__tt.Mic.pauseForTts('delay_tts');
                         await new Promise(r => setTimeout(r, 20));
@@ -207,11 +227,11 @@ class BrowserSttHarnessTests(unittest.TestCase):
                         await window.__waitRec(800);
                         if (!window.__fakeSRActive) window.__tt.Mic.start();
                         await window.__waitRec(800);
-                        window.__tt.S.aiSpeakUntil = 0;
                         window.__tt.S.state = 'talking';
-                        await new Promise(r => setTimeout(r, Math.max(20, ms)));
+                        // ガードは残したまま。新しい speechstart で通す。
+                        await new Promise(r => setTimeout(r, Math.max(0, ms)));
                         const label = 'あるよ_' + ms;
-                        const em = window.__emitSR(label, { final: true });
+                        const em = window.__emitSR(label, { final: true, speechstart: true });
                         if (window.__tt.S.utteranceTimer) {
                           clearTimeout(window.__tt.S.utteranceTimer);
                         }
@@ -219,6 +239,8 @@ class BrowserSttHarnessTests(unittest.TestCase):
                         window.__delayAccepted.push({
                           ms, em,
                           pending: window.__pendingTexts(),
+                          gate: window.__tt.aiSpeakingGate(),
+                          fresh: window.__tt.Mic.freshSpeechAfterTts(),
                           buf: window.__tt.S.utteranceBuf,
                         });
                       }
@@ -246,7 +268,6 @@ class BrowserSttHarnessTests(unittest.TestCase):
                       window.__tt.S.utteranceBuf = '';
                       window.__tt.S.timelineLog = [];
                       await window.__waitRec(800);
-                      // speech starts while host is speaking → segmentMeta.duringTts
                       window.__tt.S.state = 'speaking';
                       window.__tt.S.aiSpeakUntil = Date.now() + 5000;
                       const e1 = window.__emitSR('ホストの質問のエコー漏れ', {
@@ -255,11 +276,9 @@ class BrowserSttHarnessTests(unittest.TestCase):
                       window.__tt.Mic.pauseForTts('cap');
                       window.__tt.Mic.resumeAfterTts('cap_end');
                       window.__tt.S.state = 'talking';
-                      window.__tt.S.aiSpeakUntil = 0;
                       await window.__waitRec(800);
                       if (!window.__fakeSRActive) window.__tt.Mic.start();
                       await window.__waitRec(800);
-                      // late final 2s after TTS end — no new speechstart
                       await new Promise(r => setTimeout(r, 2000));
                       const e2 = window.__emitSR('ホストの質問のエコー漏れ', {
                         final: true, speechstart: false,
@@ -288,21 +307,20 @@ class BrowserSttHarnessTests(unittest.TestCase):
                 browser.close()
 
     def test_mutation_disable_discard_accepts_during_tts(self):
+        """テスト側で shouldDiscardResult を潰すと during-TTS が通る（本番フラグなし）。"""
         with sync_playwright() as p:
             page = p.chromium.launch(headless=True).new_page()
             try:
                 self._boot(page)
                 page.evaluate(
                     """async () => {
-                      window.__tt.S.__testDisableDiscard = true;
+                      window.__tt.Mic.shouldDiscardResult = () => false;
                       window.__tt.S.pending = [];
                       window.__tt.S.utteranceBuf = '';
                       await window.__waitRec(800);
-                      // speechstart while speaking → segmentMeta.duringTts
                       window.__tt.S.state = 'speaking';
                       window.__tt.S.aiSpeakUntil = Date.now() + 5000;
                       window.__emitSR('漏れが通る', { final: false, speechstart: true });
-                      // gate を外し、captured_during_tts だけが残る経路を検証
                       window.__tt.S.state = 'talking';
                       window.__tt.S.aiSpeakUntil = 0;
                       const em = window.__emitSR('漏れが通る', {
@@ -310,10 +328,7 @@ class BrowserSttHarnessTests(unittest.TestCase):
                       });
                       if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
                       window.__tt.flushVoiceUtterance();
-                      window.__mutOut = {
-                        em,
-                        pending: window.__pendingTexts(),
-                      };
+                      window.__mutOut = { em, pending: window.__pendingTexts() };
                     }"""
                 )
                 page.wait_for_timeout(800)
@@ -341,10 +356,7 @@ class BrowserSttHarnessTests(unittest.TestCase):
                       window.__tt.S.lastSentUtterance = '';
                       window.__tt.S.curSpeech = '温かいものと冷たいもの、どちらですか？';
                       window.__tt.enqueueUtterance('同じ', 'voice');
-                      return {
-                        first,
-                        second: window.__pendingTexts().slice(),
-                      };
+                      return { first, second: window.__pendingTexts().slice() };
                     }"""
                 )
                 self.assertTrue(out["first"] and out["second"], out)
@@ -392,7 +404,7 @@ class BrowserSttHarnessTests(unittest.TestCase):
                 self._boot(page)
                 out = page.evaluate(
                     """() => {
-                      window.__tt.S.__testDisableCancel = true;
+                      window.__tt.invalidateInFlightReply = () => {};
                       window.__tt.S.pending = [];
                       window.__tt.S.inFlightUtterance = true;
                       window.__tt.S.inFlightGuestText = '最初の答え';
@@ -417,7 +429,7 @@ class BrowserSttHarnessTests(unittest.TestCase):
                 self._boot(page)
                 ok = page.evaluate(
                     """async () => {
-                      window.__tt.S.__testDisableRestartAfterTts = true;
+                      window.__tt.Mic.resumeAfterTts = () => {};
                       window.__tt.Mic.pauseForTts('x');
                       window.__fakeSRActive = null;
                       window.__tt.Mic.resumeAfterTts('x');

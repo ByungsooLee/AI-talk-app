@@ -1170,11 +1170,34 @@ class FreeTalkSession:
         self.opening_stage = "await_name"
         return self._opening_radio_pack()
 
+    def _state_snapshot(self) -> dict:
+        """キャンセル時に戻す非ターン状態。"""
+        return {
+            "guest_name": self.guest_name,
+            "opening_stage": self.opening_stage,
+            "phase": self.phase,
+            "host_questions": list(self.host_questions or []),
+        }
+
+    def _restore_state_snapshot(self, snap: dict | None) -> None:
+        if not isinstance(snap, dict):
+            return
+        if "guest_name" in snap:
+            self.guest_name = snap.get("guest_name")
+        if snap.get("opening_stage") is not None:
+            self.opening_stage = snap["opening_stage"]
+        if snap.get("phase") is not None:
+            self.phase = snap["phase"]
+        hq = snap.get("host_questions")
+        if isinstance(hq, list):
+            self.host_questions = list(hq)
+
     def _drop_turns_for_utterance(self, utterance_id: str | None) -> None:
-        """キャンセルされた guest+host ターンを履歴から外す（結合再送用）。"""
+        """キャンセルされた guest+host ターンを履歴から外し、名前・phase・質問記録も戻す。"""
         uid = (utterance_id or "").strip()
         if not uid:
             return
+        restore_snap = None
         # 末尾から utterance_id 一致の listener と、その直後の host を除去
         i = len(self.turns) - 1
         while i >= 0:
@@ -1184,6 +1207,7 @@ class FreeTalkSession:
                 i -= 1
                 continue
             if t.get("role") == "listener" and t.get("utterance_id") == uid:
+                restore_snap = t.get("_state_before")
                 self.turns.pop(i)
                 break
             # 末尾が別ホストなら1つ戻って listener を探す
@@ -1194,6 +1218,8 @@ class FreeTalkSession:
         self._utterance_ids.discard(uid)
         if self._last_utterance_id == uid:
             self._last_utterance_id = None
+        if restore_snap is not None:
+            self._restore_state_snapshot(restore_snap)
 
     def next_chunk(
         self,
@@ -1260,7 +1286,11 @@ class FreeTalkSession:
                         self.turns.append({"role": "host", "text": note, "phase": "react"})
                         self._remember_host_questions(note)
                 self._note_guest_corrections(listener)
-                turn = {"role": "listener", "text": listener}
+                turn = {
+                    "role": "listener",
+                    "text": listener,
+                    "_state_before": self._state_snapshot(),
+                }
                 if uid:
                     turn["utterance_id"] = uid
                     self._utterance_ids.add(uid)
