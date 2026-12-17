@@ -226,11 +226,13 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
     def test_invite_nudge_before_develop(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=False, target_min=10)
         sess.start()
+        # ラジオ開口の名乗りを済ませてから、質問後の促しを検証
+        sess.next_chunk(listener="みどり")
         nudge = sess.next_chunk(silence=True)
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in nudge["text"])
         self.assertTrue(nudge.get("awaiting_listener"))
         cont = sess.next_chunk(silence=True)
-        self.assertIn(cont["phase"], ("develop", "invite", "drift", "closing", "react"))
+        self.assertIn(cont["phase"], ("develop", "invite", "drift", "closing", "react", "opening"))
 
 
 class FreeTalkAiSfxSessionTests(unittest.TestCase):
@@ -247,6 +249,7 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
+        sess.next_chunk(listener="ゆき")  # ラジオ開口の名乗りを終える
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):
@@ -275,6 +278,7 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
+        sess.next_chunk(listener="ゆき")
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):

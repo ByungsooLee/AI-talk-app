@@ -14,13 +14,17 @@
     } catch (_) {}
   })();
   const DEF = {
-    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
+    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "1",
     talkbgm: "duck", sens: "5", window: "10", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", hum: "1", hum_pick: "random",
     tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
     scene_preset: "daily",
   };
+  // 割り込み: VAD 最短継続と TTS フェード（スピーカーエコー対策の下限）
+  const BARGE_VAD_MS = 300;
+  const BARGE_FADE_MS = 250;
+  const LISTENING_CUE = "うん、聞いてます";
   // 使い方プリセット（料金・LLM・声を一括）。Render では Aivis 非想定。
   const SCENE_PRESET_DEFS = [
     {
@@ -451,9 +455,21 @@
   }
   function setState(st) {
     S.state = st;
-    const map = { idle: "待機中", speaking: "ホスト発話中", listening: "聞いています", talking: "あなたの番", thinking: "考え中", paused: "一時停止", ended: "終了" };
+    const map = { idle: "待機中", speaking: "ホスト発話中", listening: "うん、聞いてます", talking: "あなたの番", thinking: "考え中", paused: "一時停止", ended: "終了" };
     $("stateBadge").textContent = map[st] || st;
     $("stateBadge").className = "status " + st;
+    try {
+      if (st !== "listening") $("now").classList.remove("listening-cue");
+    } catch (_) {}
+  }
+  function showListeningCue() {
+    // ゲスト発話を優先：追加の TTS は出さず、UI だけ「聞いてます」
+    setState("listening");
+    try {
+      $("nowText").textContent = LISTENING_CUE;
+      $("now").classList.add("listening-cue");
+      $("now").classList.remove("cut");
+    } catch (_) {}
   }
   function speakerLabel(who) {
     const lang = S.lang || "ja";
@@ -546,7 +562,11 @@
   const Voice = (() => {
     let resolveCur = null, cancelled = false, aidaEl = null, utterKeep = [];
     const speechDbg = [];
-    const sayText = (t) => String(t || "").replace(/teatender/gi, "ティーテンダー").trim();
+    const sayText = (t) => {
+      const lang = S.lang || "ja";
+      const spoken = lang === "en" ? "Tea Tender" : (lang === "ko" ? "티텐더" : "ティーテンダー");
+      return String(t || "").replace(/tea\s*tender/gi, spoken).trim();
+    };
     function provider() {
       return S.tts
         || (S.paid ? (($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid") || DEF_TTS_PAID)
@@ -672,6 +692,7 @@
         if (picked) { u.voice = picked; u.lang = picked.lang || u.lang; }
         u.rate = Math.max(0.7, Math.min(1.3, (+cfg("rate") || 92) / 100));
         u.pitch = Math.max(0.7, Math.min(1.4, (+cfg("pitch") || 100) / 100));
+        u.volume = 1;
         utterKeep.push(u);
         let finished = false;
         const finish = (st) => { if (finished) return; finished = true; resolveCur = null; resolve(st); };
@@ -764,18 +785,55 @@
       }
       return r;
     }
-    function stop() {
+    function stop(opts) {
       cancelled = true;
-      stopAida();
-      if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (_) {}
-      if (resolveCur) { const r = resolveCur; resolveCur = null; r("cut"); }
       Mixer.narration("voice", false);
+      const fadeMs = Math.max(0, Math.min(500, +(opts && opts.fadeMs != null ? opts.fadeMs : 0) || 0));
+      let settled = false;
+      const cutNow = () => {
+        if (settled) return;
+        settled = true;
+        stopAida();
+        if (window.speechSynthesis) try { speechSynthesis.cancel(); } catch (_) {}
+        if (resolveCur) { const r = resolveCur; resolveCur = null; r("cut"); }
+      };
+      if (fadeMs <= 0) { cutNow(); return; }
+      const el = aidaEl;
+      if (el && !el.paused) {
+        const startVol = Math.max(0.05, el.volume || 1);
+        const t0 = performance.now();
+        const tick = () => {
+          if (settled) return;
+          const p = Math.min(1, (performance.now() - t0) / fadeMs);
+          try { el.volume = startVol * (1 - p); } catch (_) {}
+          if (p < 1) requestAnimationFrame(tick);
+          else { try { el.volume = startVol; } catch (_) {} cutNow(); }
+        };
+        requestAnimationFrame(tick);
+        setTimeout(() => { try { el.volume = startVol; } catch (_) {} cutNow(); }, fadeMs + 60);
+        return;
+      }
+      const u = utterKeep.length ? utterKeep[utterKeep.length - 1] : null;
+      if (u && window.speechSynthesis) {
+        const t0 = performance.now();
+        const tick = () => {
+          if (settled) return;
+          const p = Math.min(1, (performance.now() - t0) / fadeMs);
+          try { u.volume = Math.max(0, 1 - p); } catch (_) {}
+          if (p < 1) requestAnimationFrame(tick);
+          else cutNow();
+        };
+        requestAnimationFrame(tick);
+        setTimeout(cutNow, fadeMs + 60);
+        return;
+      }
+      cutNow();
     }
     async function tryListen() {
       const samples = {
-        ja: "こんばんは。teatender です。少しだけお付き合いください。",
-        en: "Hello. This is teatender. Let's talk for a little while.",
-        ko: "안녕하세요. teatender 입니다. 잠깐 이야기해 볼까요.",
+        ja: "こんばんは。ティーテンダーです。少しだけお付き合いください。",
+        en: "Hello. This is Tea Tender. Let's talk for a little while.",
+        ko: "안녕하세요. 티텐더입니다. 잠깐 이야기해 볼까요.",
       };
       return speak(samples[S.lang] || samples.ja, {});
     }
@@ -790,7 +848,7 @@
   // ---- Mic ----
   const Mic = (() => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    let rec = null, stream = null, analyser = null, vadTimer = 0, above = 0, interim = "", wantRec = false, manual = false;
+    let rec = null, stream = null, analyser = null, vadTimer = 0, aboveSince = 0, interim = "", wantRec = false, manual = false;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
     function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
     function fuzzyAgainst(hay, needle) {
@@ -811,7 +869,10 @@
     async function startVad() {
       if (stream) return;
       try {
-        stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+        // VAD 用。エコーキャンセル等でスピーカー側ホスト声の誤トリガを抑える
+        stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        });
         const ctx = Mixer.ensure();
         const src = ctx.createMediaStreamSource(stream);
         analyser = ctx.createAnalyser(); analyser.fftSize = 512;
@@ -826,11 +887,20 @@
           const thr = 0.02 + (1 - sens) * 0.06;
           $("meterFill").style.width = Math.min(100, Math.round(rms * 400)) + "%";
           if (rms > thr) {
-            above += 1;
-            if (above >= 3 && voiceBargeOn() && aiSpeakingGate() && Date.now() > S.bargeCooldownUntil) {
+            if (!aboveSince) aboveSince = Date.now();
+            // 約 300ms 以上の連続発話のみ割り込み（短いノイズ・ホスト漏れは無視）
+            if (
+              Date.now() - aboveSince >= BARGE_VAD_MS
+              && voiceBargeOn()
+              && aiSpeakingGate()
+              && Date.now() > S.bargeCooldownUntil
+            ) {
+              aboveSince = Date.now();
               onSpeechStart("vad");
             }
-          } else above = 0;
+          } else {
+            aboveSince = 0;
+          }
           vadTimer = requestAnimationFrame(tick);
         };
         vadTimer = requestAnimationFrame(tick);
@@ -925,15 +995,17 @@
 
   function onSpeechStart(how) {
     stopHum("guest_speech");
+    try { if (Mixer.stopSfx) Mixer.stopSfx(); } catch (_) {}
     if (!S.running || S.ended || S.paused) return;
     if (!voiceBargeOn() && how === "vad") return;
     if (how !== "button" && how !== "caption" && how !== "typing" && how !== "stt" && !voiceBargeOn()) return;
     if (how === "stt" && !voiceBargeOn() && !(S.state === "talking" || S.state === "listening")) return;
     if (aiSpeakingGate() || S.state === "speaking") {
       S.cutPending = true;
-      Voice.stop();
-      log("barge_in", { how, chunk: S.chunkIndex });
-      setState("listening");
+      // 切られたホスト行はフル再生しない（performChunk が cut で残りイベントを破棄）
+      Voice.stop({ fadeMs: BARGE_FADE_MS });
+      log("barge_in", { how, chunk: S.chunkIndex, fade_ms: BARGE_FADE_MS, vad_ms: BARGE_VAD_MS });
+      showListeningCue();
       userTurnBgm(true);
       S.bargeCooldownUntil = Date.now() + 1200;
     }
@@ -2196,7 +2268,7 @@
       const lang = ($("tryLabLang") && $("tryLabLang").value) || "ja";
       const lines = (st && st.voices && st.voices.compare_lines) || {
         ja: "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
-        en: "This is teatender. Tell me one short thought of yours.",
+        en: "This is Tea Tender. Tell me one short thought of yours.",
         ko: "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
       };
       return { lang, text: lines[lang] || lines.ja };

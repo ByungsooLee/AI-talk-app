@@ -146,9 +146,9 @@ def draw(lang: str = "ja", exclude_ids: set[str] | None = None, rng: random.Rand
 
 
 def title_call(lang: str) -> str:
-    """番組タイトルコール。JA は必ずカタカナ（TTS用）。"""
+    """番組タイトルコール。読み上げ用（Latin teatender は入れない）。"""
     if lang == "en":
-        return "Teatender."
+        return "Tea Tender."
     if lang == "ko":
         return "티텐더."
     return "ティーテンダー。"
