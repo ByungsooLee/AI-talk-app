@@ -40,21 +40,48 @@ class UsageLogUnitTests(unittest.TestCase):
         ):
             usage_log.reset_for_tests()
             usage_log.bind_session("sid1", scene="daily", lang="ja", llm="gemini_paid", tts="chirp3_hd")
-            usage_log.note_llm("sid1", paid=False, provider="gemini", tokens=10)
-            usage_log.note_llm("sid1", paid=True, provider="gemini_paid", tokens=100, model="gemini-x")
+            usage_log.note_llm(
+                "sid1", paid=False, provider="gemini", tin=12, candidates=8, thoughts=3,
+                model="gemini-x", usage_kind="measured",
+            )
+            usage_log.note_llm(
+                "sid1", paid=True, provider="gemini_paid", tin=100, candidates=40, thoughts=5,
+                model="gemini-x", fallback=True, usage_kind="measured",
+            )
             usage_log.note_tts("sid1", paid=True, provider="chirp3_hd", chars=2000)
-            usage_log.note_stt("sid1", engine="gemini_live", sessions=2)
+            usage_log.note_stt("sid1", engine="gemini_live", sessions=2, duration_sec=45.5)
+            usage_log.note_quality(
+                "sid1", turns=4, guest_chars=120, ai_chars=400, show_min=9.5,
+                barge_ins=2, redos=1,
+            )
             row = usage_log.snapshot_session("sid1")
             self.assertEqual(row["kind"], usage_log.KIND_MID)
             self.assertEqual(row["scene"], "ふだん")
             self.assertEqual(row["paid_llm_calls"], 1)
             self.assertEqual(row["free_llm_calls"], 1)
+            self.assertEqual(row["llm_in_tokens"], 112)
+            self.assertEqual(row["llm_out_tokens"], 48)
+            self.assertEqual(row["thoughts_tokens"], 8)
             self.assertEqual(row["paid_tts_chars"], 2000)
+            self.assertEqual(row["chirp_chars"], 2000)
             self.assertEqual(row["gemini_stt_sessions"], 2)
+            self.assertEqual(row["stt_sec"], 45.5)
+            self.assertEqual(row["turns"], 4)
+            self.assertEqual(row["guest_chars"], 120)
+            self.assertEqual(row["ai_chars"], 400)
+            self.assertEqual(row["barge_ins"], 2)
+            self.assertEqual(row["redos"], 1)
+            self.assertAlmostEqual(row["guest_share"], 120 / 520, places=3)
             self.assertIn("gemini_paid", row["conversation_ai"])
+            self.assertTrue(row["calls"])
             props = usage_log.row_to_notion_properties(row)
             self.assertIn("タイトル", props)
             self.assertIn("推定円", props)
+            self.assertIn("実測円", props)
+            self.assertIn("LLM入力トークン", props)
+            self.assertIn("Chirp文字数", props)
+            self.assertIn("ターン数", props)
+            self.assertIn("明細", props)
             self.assertEqual(props["種別"]["select"]["name"], usage_log.KIND_MID)
             # トークンがプロパティに漏れない
             blob = json.dumps(props)
@@ -87,6 +114,39 @@ class UsageLogUnitTests(unittest.TestCase):
         tot = usage_log.month_total_from_rows(rows)
         self.assertEqual(tot["yen_total"], 30.0)  # 25+5, not 10+25+5
         self.assertEqual(tot["sessions"], 2)
+
+    def test_analysis_from_rows(self):
+        rows = []
+        for i in range(6):
+            rows.append({
+                "session_id": f"s{i}",
+                "datetime": f"2026-12-{i+1:02d}T10:00:00+09:00",
+                "kind": "番組終了",
+                "conversation_ai": "gemini_paid / x",
+                "estimated_jpy": 10 + i,
+                "measured_jpy": 10 + i,
+                "yen": 10 + i,
+                "paid_llm_calls": 1,
+                "llm_in_tokens": 50,
+                "llm_out_tokens": 20,
+                "thoughts_tokens": 0,
+                "chirp_chars": 100,
+                "gemini_tts_chars": 200,
+                "stt_sec": 10,
+                "show_min": 8 + i * 0.5,
+                "guest_chars": 80 + i,
+                "ai_chars": 200 + i * 5,
+                "avg_ai_reply": 40,
+                "barge_ins": i,
+                "redos": 0,
+                "guest_share": 0.3,
+            })
+        rep = usage_log.analysis_from_rows(rows)
+        self.assertTrue(rep["ok"])
+        self.assertEqual(rep["shows"], 6)
+        self.assertTrue(rep["per_ai"])
+        self.assertFalse(rep["forecast"]["weak"])
+        self.assertIn("yen_vs_barge_ins", rep["forecast"]["correlations"])
 
     def test_create_page_uses_version_and_scrubs(self):
         captured = {}
@@ -160,6 +220,21 @@ class UsageLogHttpTests(unittest.TestCase):
         self.assertIn("label", body)
         self.assertEqual(body["label"], "今月の推定（記録より）")
 
+    def test_usage_analysis_disabled(self):
+        with mock.patch.dict("os.environ", {usage_log.TOKEN_ENV: "", usage_log.DB_ENV: ""}, clear=False):
+            code, body = self._get("/api/usage/analysis")
+        self.assertEqual(code, 200)
+        self.assertEqual(body["label"], "利用分析（個人用）")
+        self.assertFalse(body["ok"])
+
+    def test_usage_page_served(self):
+        import urllib.request
+        with urllib.request.urlopen(self.base + "/usage", timeout=5) as res:
+            html = res.read().decode()
+            self.assertEqual(res.status, 200)
+        self.assertIn("利用分析", html)
+        self.assertIn("/static/usage.js", html)
+
     def test_usage_log_flush_endpoint(self):
         wrote = []
 
@@ -193,12 +268,16 @@ class UsageLogHttpTests(unittest.TestCase):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         self.assertIn("flushUsageLog", js)
+        self.assertIn("qualityPayload", js)
         self.assertIn("/api/usage/beacon", js)
         self.assertIn("/api/usage/month", js)
         self.assertIn("今月の推定（記録より）", js)
         self.assertIn("pagehide", js)
         self.assertIn("途中経過", js)
         self.assertIn("quotaSettings", html)
+        self.assertIn('href="/usage"', html)
+        usage_js = (ROOT / "static" / "usage.js").read_text(encoding="utf-8")
+        self.assertIn("/api/usage/analysis", usage_js)
 
 
 if __name__ == "__main__":

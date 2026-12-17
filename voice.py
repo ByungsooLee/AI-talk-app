@@ -425,6 +425,7 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
                 },
             },
         }
+        audio_tokens = None
         try:
             raw, hdrs = _post(url, json.dumps(body).encode("utf-8"), "application/json", 60,
                               headers={"x-goog-api-key": api_key})
@@ -442,6 +443,12 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
             if not inline or not inline.get("data"):
                 raise VoiceUnavailable("bad_response")
             wav = base64.b64decode(inline["data"])
+            u = j.get("usageMetadata") or j.get("usage_metadata") or {}
+            _at = u.get("candidatesTokenCount") or u.get("totalTokenCount")
+            try:
+                audio_tokens = int(_at) if _at is not None else None
+            except (TypeError, ValueError):
+                audio_tokens = None
         except VoiceUnavailable:
             raise
         except urllib.error.HTTPError as e:
@@ -464,7 +471,10 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
         if session_id:
             try:
                 import usage_log as _ulog
-                _ulog.note_tts(session_id, paid=paid, provider="gemini_tts", chars=len(text))
+                _ulog.note_tts(
+                    session_id, paid=paid, provider="gemini_tts", chars=len(text),
+                    audio_tokens=audio_tokens,
+                )
             except Exception:
                 pass
         cache_path.parent.mkdir(parents=True, exist_ok=True)

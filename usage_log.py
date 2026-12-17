@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import usage as usage_mod
+import usage_cost as cost_mod
 
 log = logging.getLogger("teatender.usage_log")
 
@@ -27,13 +28,13 @@ TOKEN_ENV = "NOTION_TEATENDER_TOKEN"
 DB_ENV = "TEATENDER_USAGE_DB_ID"
 NOTION_VERSION = "2022-06-28"
 API = "https://api.notion.com/v1"
-USD_JPY = 161.87
-# Chirp 3 HD: $30 / 1M chars（月1M無料のあと）。セッション推定では月次無料枠を差し引く。
-CHIRP_USD_PER_1M = 30.0
-CHIRP_FREE_MONTHLY_CHARS = 1_000_000
-# Gemini 3.8 Flash TTS: usage.py の有料 TTS 推定を流用
+
+USD_JPY = cost_mod.USD_JPY
+CHIRP_USD_PER_1M = cost_mod.CHIRP_USD_PER_1M
+CHIRP_FREE_MONTHLY_CHARS = cost_mod.CHIRP_FREE_MONTHLY_CHARS
 REQUEST_TIMEOUT_SEC = 8.0
 MID_INTERVAL_SEC = 5 * 60
+MAX_CALL_RECORDS = 80  # 番組内の呼び出し明細（ゲスト文は含めない）
 
 KIND_END = "番組終了"
 KIND_MID = "途中経過"
@@ -115,10 +116,13 @@ class SessionAcc:
     __slots__ = (
         "session_id", "scene", "lang", "started_at",
         "free_llm_calls", "paid_llm_calls", "paid_llm_tokens",
-        "llm_provider", "llm_model",
+        "llm_in_tokens", "llm_out_tokens", "thoughts_tokens",
+        "llm_provider", "llm_model", "llm_paid_key", "llm_fallback_count",
         "tts_engine", "paid_tts_chars", "chirp_chars", "gemini_tts_paid_chars",
-        "stt_engine", "gemini_stt_sessions",
-        "last_flush_at", "ended", "memo",
+        "stt_engine", "gemini_stt_sessions", "stt_sec",
+        "turns", "guest_chars", "ai_chars", "show_min",
+        "guest_share", "barge_ins", "redos", "avg_ai_reply",
+        "calls", "last_flush_at", "ended", "memo",
     )
 
     def __init__(self, session_id: str):
@@ -129,14 +133,29 @@ class SessionAcc:
         self.free_llm_calls = 0
         self.paid_llm_calls = 0
         self.paid_llm_tokens = 0
+        self.llm_in_tokens = 0
+        self.llm_out_tokens = 0
+        self.thoughts_tokens = 0
         self.llm_provider = ""
         self.llm_model = ""
+        self.llm_paid_key = False
+        self.llm_fallback_count = 0
         self.tts_engine = "browser"
         self.paid_tts_chars = 0
         self.chirp_chars = 0
         self.gemini_tts_paid_chars = 0
         self.stt_engine = "device"
         self.gemini_stt_sessions = 0
+        self.stt_sec = 0.0
+        self.turns = 0
+        self.guest_chars = 0
+        self.ai_chars = 0
+        self.show_min = 0.0
+        self.guest_share = 0.0
+        self.barge_ins = 0
+        self.redos = 0
+        self.avg_ai_reply = 0.0
+        self.calls: list[dict] = []
         self.last_flush_at = 0.0
         self.ended = False
         self.memo = ""
@@ -151,18 +170,57 @@ class SessionAcc:
             bits.append(self.llm_model)
         return " / ".join(bits)[:200]
 
+    def _append_call(self, rec: dict) -> None:
+        self.calls.append(rec)
+        if len(self.calls) > MAX_CALL_RECORDS:
+            self.calls = self.calls[-MAX_CALL_RECORDS:]
+
     def estimate_jpy(self) -> float:
-        """有料分の推定円。LLM は usage.py、Chirp は $30/1M（無料1M後）、Gemini TTS は usage 単価。"""
-        yen = float(self.paid_llm_calls) * float(usage_mod.JPY_PER_PAID_LLM_CALL)
-        billable_chirp = _billable_chirp_chars(self.chirp_chars)
-        yen += (billable_chirp / 1_000_000.0) * CHIRP_USD_PER_1M * USD_JPY
-        other = max(0, int(self.gemini_tts_paid_chars))
-        yen += (other / 1000.0) * float(usage_mod.JPY_PER_PAID_TTS_1K_CHARS)
-        return round(yen, 1)
+        """円推定（Chirp/Gemini TTS は実測文字ベース、LLM はコール推定）。
+
+        呼び出し側は _lock を保持しないこと（月次 Chirp カウンタ参照でロックを取る）。
+        """
+        n = int(self.chirp_chars)
+        with _lock:
+            before, _ = _chirp_month_state_unlocked()
+            other = max(0, before - n)
+        detail = cost_mod.show_yen(
+            paid_llm_calls=self.paid_llm_calls,
+            chirp_chars=self.chirp_chars,
+            gemini_tts_chars=self.gemini_tts_paid_chars,
+            month_chirp_before=other,
+        )
+        return round(float(detail["total_jpy"]), 1)
+
+    def measured_jpy(self) -> float:
+        """実測に寄せた円（LLM はコール推定が残るため mixed）。"""
+        return self.estimate_jpy()
+
+    def detail_text(self) -> str:
+        """プロバイダ別サマリ（キー・ゲスト文なし）。"""
+        parts = []
+        if self.llm_provider:
+            parts.append(
+                f"llm={self.llm_provider} model={self.llm_model or '-'} "
+                f"in={self.llm_in_tokens} out={self.llm_out_tokens} th={self.thoughts_tokens} "
+                f"paid_calls={self.paid_llm_calls} free_calls={self.free_llm_calls} "
+                f"fallback={self.llm_fallback_count}"
+            )
+        if self.chirp_chars or self.gemini_tts_paid_chars:
+            parts.append(
+                f"tts={self.tts_engine} chirp_chars={self.chirp_chars} "
+                f"gemini_tts_chars={self.gemini_tts_paid_chars}"
+            )
+        if self.gemini_stt_sessions or self.stt_sec:
+            parts.append(
+                f"stt={self.stt_engine} sessions={self.gemini_stt_sessions} sec={round(self.stt_sec, 1)}"
+            )
+        return " | ".join(parts)[:1900]
 
     def to_row(self, kind: str, memo: str = "") -> dict[str, Any]:
         k = kind if kind in KINDS else KIND_MID
         note = (memo or self.memo or "")[:500]
+        yen = self.estimate_jpy()
         return {
             "title": self.title()[:200],
             "datetime": _iso_tokyo(),
@@ -174,12 +232,29 @@ class SessionAcc:
             "paid_llm_calls": int(self.paid_llm_calls),
             "paid_llm_tokens": int(self.paid_llm_tokens),
             "free_llm_calls": int(self.free_llm_calls),
+            "llm_in_tokens": int(self.llm_in_tokens),
+            "llm_out_tokens": int(self.llm_out_tokens),
+            "thoughts_tokens": int(self.thoughts_tokens),
             "voice": str(self.tts_engine or "browser")[:120],
             "paid_tts_chars": int(self.paid_tts_chars),
+            "chirp_chars": int(self.chirp_chars),
+            "gemini_tts_chars": int(self.gemini_tts_paid_chars),
             "stt": str(self.stt_engine or "device")[:120],
             "gemini_stt_sessions": int(self.gemini_stt_sessions),
-            "estimated_jpy": self.estimate_jpy(),
+            "stt_sec": round(float(self.stt_sec or 0), 1),
+            "turns": int(self.turns),
+            "guest_chars": int(self.guest_chars),
+            "ai_chars": int(self.ai_chars),
+            "show_min": round(float(self.show_min or 0), 2),
+            "guest_share": round(float(self.guest_share or 0), 3),
+            "barge_ins": int(self.barge_ins),
+            "redos": int(self.redos),
+            "avg_ai_reply": round(float(self.avg_ai_reply or 0), 1),
+            "estimated_jpy": yen,
+            "measured_jpy": self.measured_jpy(),
+            "detail": self.detail_text(),
             "memo": note,
+            "calls": list(self.calls[-20:]),
         }
 
 
@@ -262,23 +337,76 @@ def bind_session(
     return acc
 
 
-def note_llm(session_id: str, *, paid: bool, provider: str, tokens: int = 0, model: str = "") -> None:
+def note_llm(
+    session_id: str,
+    *,
+    paid: bool,
+    provider: str,
+    tokens: int = 0,
+    model: str = "",
+    tin: int | None = None,
+    tout: int | None = None,
+    thoughts: int | None = None,
+    candidates: int | None = None,
+    fallback: bool = False,
+    usage_kind: str = "estimated",
+) -> None:
+    """LLM 1 回分。tokens は後方互換の合計。tin/tout/thoughts があれば実測として積む。"""
     acc = get_or_create(session_id)
     if not acc:
         return
+    tin_i = max(0, int(tin or 0))
+    cand_i = max(0, int(candidates if candidates is not None else (tout or 0)))
+    th_i = max(0, int(thoughts or 0))
+    # 後方互換: tokens だけ渡された場合は paid_llm_tokens に加算
+    legacy = max(0, int(tokens or 0))
+    if tin is None and tout is None and thoughts is None and legacy:
+        # 推定合計のみ
+        tin_i, cand_i, th_i = 0, 0, 0
+        add_tokens = legacy
+        kind = "estimated"
+    else:
+        add_tokens = tin_i + cand_i + th_i
+        kind = usage_kind or "measured"
     with _lock:
         if paid:
             acc.paid_llm_calls += 1
-            acc.paid_llm_tokens += max(0, int(tokens or 0))
+            acc.paid_llm_tokens += add_tokens if add_tokens else legacy
+            acc.llm_paid_key = True
         else:
             acc.free_llm_calls += 1
+        acc.llm_in_tokens += tin_i
+        acc.llm_out_tokens += cand_i
+        acc.thoughts_tokens += th_i
+        if fallback:
+            acc.llm_fallback_count += 1
         if provider:
             acc.llm_provider = str(provider)[:80]
         if model:
             acc.llm_model = str(model)[:120]
+        acc._append_call({
+            "t": _iso_tokyo(),
+            "kind": "llm",
+            "provider": str(provider or "")[:40],
+            "model": str(model or "")[:80],
+            "paid": bool(paid),
+            "fallback": bool(fallback),
+            "usage_kind": kind,
+            "tin": tin_i,
+            "tout": cand_i,
+            "thoughts": th_i,
+        })
 
 
-def note_tts(session_id: str, *, paid: bool, provider: str, chars: int) -> None:
+def note_tts(
+    session_id: str,
+    *,
+    paid: bool,
+    provider: str,
+    chars: int,
+    audio_tokens: int | None = None,
+    audio_sec: float | None = None,
+) -> None:
     acc = get_or_create(session_id)
     if not acc:
         return
@@ -293,17 +421,77 @@ def note_tts(session_id: str, *, paid: bool, provider: str, chars: int) -> None:
                 _commit_chirp_month_unlocked(n)
             elif provider == "gemini_tts":
                 acc.gemini_tts_paid_chars += n
+        acc._append_call({
+            "t": _iso_tokyo(),
+            "kind": "tts",
+            "provider": str(provider or "")[:40],
+            "paid": bool(paid),
+            "usage_kind": "measured",
+            "chars": n,
+            "audio_tokens": int(audio_tokens) if audio_tokens is not None else None,
+            "audio_sec": float(audio_sec) if audio_sec is not None else None,
+        })
 
 
-def note_stt(session_id: str, *, engine: str = "gemini_live", sessions: int = 1) -> None:
+def note_stt(
+    session_id: str,
+    *,
+    engine: str = "gemini_live",
+    sessions: int = 1,
+    duration_sec: float = 0.0,
+    tokens: int | None = None,
+) -> None:
     acc = get_or_create(session_id)
     if not acc:
         return
+    sec = max(0.0, float(duration_sec or 0))
     with _lock:
         if engine:
             acc.stt_engine = str(engine)[:80]
         if engine == "gemini_live":
             acc.gemini_stt_sessions += max(0, int(sessions or 0))
+            acc.stt_sec += sec
+        acc._append_call({
+            "t": _iso_tokyo(),
+            "kind": "stt",
+            "provider": str(engine or "")[:40],
+            "paid": engine == "gemini_live",
+            "usage_kind": "measured" if sec or tokens else "estimated",
+            "sec": round(sec, 1),
+            "tokens": int(tokens) if tokens is not None else None,
+        })
+
+
+def note_quality(
+    session_id: str,
+    *,
+    turns: int | None = None,
+    guest_chars: int | None = None,
+    ai_chars: int | None = None,
+    show_min: float | None = None,
+    barge_ins: int | None = None,
+    redos: int | None = None,
+) -> None:
+    """会話サイズ・品質シグナル（ゲスト本文は受け取らない）。"""
+    acc = get_or_create(session_id)
+    if not acc:
+        return
+    with _lock:
+        if turns is not None:
+            acc.turns = max(0, int(turns))
+        if guest_chars is not None:
+            acc.guest_chars = max(0, int(guest_chars))
+        if ai_chars is not None:
+            acc.ai_chars = max(0, int(ai_chars))
+        if show_min is not None:
+            acc.show_min = max(0.0, float(show_min))
+        if barge_ins is not None:
+            acc.barge_ins = max(0, int(barge_ins))
+        if redos is not None:
+            acc.redos = max(0, int(redos))
+        total = acc.guest_chars + acc.ai_chars
+        acc.guest_share = (acc.guest_chars / total) if total > 0 else 0.0
+        acc.avg_ai_reply = (acc.ai_chars / acc.turns) if acc.turns > 0 else 0.0
 
 
 def snapshot_session(session_id: str) -> dict | None:
@@ -334,8 +522,8 @@ def _date(iso: str) -> dict:
 
 
 def row_to_notion_properties(row: dict) -> dict:
-    """Notion DB プロパティ（指定の日本語名・型）へ変換。ゲスト本文は含めない。"""
-    return {
+    """Notion DB プロパティ（日本語名・型）へ変換。ゲスト本文・キーは含めない。"""
+    props = {
         "タイトル": _title(row.get("title") or ""),
         "日時": _date(row.get("datetime") or _iso_tokyo()),
         "セッションID": _rt(row.get("session_id") or ""),
@@ -346,13 +534,30 @@ def row_to_notion_properties(row: dict) -> dict:
         "有料LLM回数": _num(row.get("paid_llm_calls") or 0),
         "有料LLMトークン": _num(row.get("paid_llm_tokens") or 0),
         "無料LLM回数": _num(row.get("free_llm_calls") or 0),
+        "LLM入力トークン": _num(row.get("llm_in_tokens") or 0),
+        "LLM出力トークン": _num(row.get("llm_out_tokens") or 0),
+        "思考トークン": _num(row.get("thoughts_tokens") or 0),
         "声": _rt(row.get("voice") or ""),
         "有料TTS文字数": _num(row.get("paid_tts_chars") or 0),
+        "Chirp文字数": _num(row.get("chirp_chars") or 0),
+        "GeminiTTS文字数": _num(row.get("gemini_tts_chars") or 0),
         "認識": _rt(row.get("stt") or ""),
         "Gemini認識セッション": _num(row.get("gemini_stt_sessions") or 0),
+        "STT秒": _num(row.get("stt_sec") or 0),
+        "ターン数": _num(row.get("turns") or 0),
+        "ゲスト文字数": _num(row.get("guest_chars") or 0),
+        "AI文字数": _num(row.get("ai_chars") or 0),
+        "番組分": _num(row.get("show_min") or 0),
+        "ゲスト話割合": _num(row.get("guest_share") or 0),
+        "割り込み回数": _num(row.get("barge_ins") or 0),
+        "言い直し回数": _num(row.get("redos") or 0),
+        "AI平均返答文字": _num(row.get("avg_ai_reply") or 0),
         "推定円": _num(row.get("estimated_jpy") or 0),
+        "実測円": _num(row.get("measured_jpy") or row.get("estimated_jpy") or 0),
+        "明細": _rt(row.get("detail") or ""),
         "メモ": _rt(row.get("memo") or ""),
     }
+    return props
 
 
 def _scrub(text: str, token: str) -> str:
@@ -379,8 +584,19 @@ def _http_json(method: str, path: str, body: dict | None, token: str) -> dict:
         raise RuntimeError(f"notion_network:{type(e).__name__}") from e
 
 
+# 既存 DB（PR#21）向けの最小セット。拡張プロパティ未追加でも書き込めるようにする。
+_CORE_PROP_KEYS = (
+    "タイトル", "日時", "セッションID", "種別", "シーン", "言語", "会話AI",
+    "有料LLM回数", "有料LLMトークン", "無料LLM回数", "声", "有料TTS文字数",
+    "認識", "Gemini認識セッション", "推定円", "メモ",
+)
+
+
 def create_page_sync(row: dict, *, http_json=None) -> dict:
-    """同期書き込み（テスト用）。本番は flush_async 経由。"""
+    """同期書き込み（テスト用）。本番は flush_async 経由。
+
+    拡張プロパティが DB に無い場合はコアのみで再試行する。
+    """
     if not enabled():
         _warn_disabled_once()
         return {"ok": False, "reason": "disabled"}
@@ -390,15 +606,79 @@ def create_page_sync(row: dict, *, http_json=None) -> dict:
     db_fmt = db
     if len(db) == 32:
         db_fmt = f"{db[:8]}-{db[8:12]}-{db[12:16]}-{db[16:20]}-{db[20:]}"
+    props = row_to_notion_properties(row)
+    fn = http_json or (lambda m, p, b: _http_json(m, p, b, token))
     payload = {
         "parent": {"database_id": db_fmt},
-        "properties": row_to_notion_properties(row),
+        "properties": props,
     }
-    fn = http_json or (lambda m, p, b: _http_json(m, p, b, token))
-    return fn("POST", "/pages", payload)
+    try:
+        return fn("POST", "/pages", payload)
+    except RuntimeError as e:
+        msg = str(e)
+        if "notion_http_400" not in msg and "notion_http_404" not in msg:
+            raise
+        core = {k: props[k] for k in _CORE_PROP_KEYS if k in props}
+        payload = {"parent": {"database_id": db_fmt}, "properties": core}
+        log.warning("usage_log falling back to core Notion props")
+        return fn("POST", "/pages", payload)
 
 
-def flush_async(session_id: str, kind: str, memo: str = "", *, force: bool = False) -> bool:
+def apply_quality_payload(session_id: str, body: dict | None) -> None:
+    """クライアントからの品質・STT秒を反映（本文は受け取らない）。"""
+    if not body:
+        return
+    q = body.get("quality") if isinstance(body.get("quality"), dict) else body
+    try:
+        note_quality(
+            session_id,
+            turns=_optional_int(q.get("turns")),
+            guest_chars=_optional_int(q.get("guest_chars")),
+            ai_chars=_optional_int(q.get("ai_chars")),
+            show_min=_optional_float(q.get("show_min")),
+            barge_ins=_optional_int(q.get("barge_ins")),
+            redos=_optional_int(q.get("redos")),
+        )
+    except Exception:
+        pass
+    # STT 秒は加算ではなくクライアント累計で上書き
+    stt_sec = q.get("stt_sec")
+    if stt_sec is not None:
+        acc = get_or_create(session_id)
+        if acc:
+            with _lock:
+                try:
+                    acc.stt_sec = max(0.0, float(stt_sec))
+                except (TypeError, ValueError):
+                    pass
+
+
+def _optional_int(v) -> int | None:
+    if v is None or v == "":
+        return None
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def _optional_float(v) -> float | None:
+    if v is None or v == "":
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def flush_async(
+    session_id: str,
+    kind: str,
+    memo: str = "",
+    *,
+    force: bool = False,
+    quality: dict | None = None,
+) -> bool:
     """バックグラウンドで1行書く。失敗しても番組には影響しない。"""
     if not enabled():
         _warn_disabled_once()
@@ -406,6 +686,8 @@ def flush_async(session_id: str, kind: str, memo: str = "", *, force: bool = Fal
     acc = get_or_create(session_id)
     if not acc:
         return False
+    if quality:
+        apply_quality_payload(session_id, quality)
     with _lock:
         if acc.ended and kind == KIND_MID and not force:
             return False
@@ -509,21 +791,53 @@ def query_month_rows(*, year: int | None = None, month: int | None = None, http_
         j = fn("POST", f"/databases/{db_fmt}/query", body)
         for page in j.get("results") or []:
             props = page.get("properties") or {}
-            out.append({
-                "session_id": _parse_prop_rich(props.get("セッションID")),
-                "datetime": _parse_prop_date(props.get("日時")),
-                "kind": ((props.get("種別") or {}).get("select") or {}).get("name") or "",
-                "estimated_jpy": _parse_prop_number(props.get("推定円")),
-                "id": page.get("id") or "",
-            })
+            out.append(_row_from_notion_props(props, page_id=page.get("id") or ""))
         if not j.get("has_more") or not j.get("next_cursor"):
             break
         cursor = j["next_cursor"]
     return out
 
 
-def month_total_from_rows(rows: list[dict]) -> dict:
-    """セッションIDごとに最新行だけを残して推定円を合算（途中経過の二重計上を避ける）。"""
+def _row_from_notion_props(props: dict, *, page_id: str = "") -> dict:
+    """Notion プロパティ → 分析用の平らな dict。"""
+    measured = _parse_prop_number(props.get("実測円"))
+    estimated = _parse_prop_number(props.get("推定円"))
+    yen = measured if measured else estimated
+    return {
+        "session_id": _parse_prop_rich(props.get("セッションID")),
+        "datetime": _parse_prop_date(props.get("日時")),
+        "kind": ((props.get("種別") or {}).get("select") or {}).get("name") or "",
+        "conversation_ai": _parse_prop_rich(props.get("会話AI")),
+        "llm_provider": (_parse_prop_rich(props.get("会話AI")) or "").split("/")[0].strip(),
+        "paid_llm_calls": int(_parse_prop_number(props.get("有料LLM回数"))),
+        "paid_llm_tokens": int(_parse_prop_number(props.get("有料LLMトークン"))),
+        "free_llm_calls": int(_parse_prop_number(props.get("無料LLM回数"))),
+        "llm_in_tokens": int(_parse_prop_number(props.get("LLM入力トークン"))),
+        "llm_out_tokens": int(_parse_prop_number(props.get("LLM出力トークン"))),
+        "thoughts_tokens": int(_parse_prop_number(props.get("思考トークン"))),
+        "chirp_chars": int(_parse_prop_number(props.get("Chirp文字数"))),
+        "gemini_tts_chars": int(_parse_prop_number(props.get("GeminiTTS文字数"))),
+        "paid_tts_chars": int(_parse_prop_number(props.get("有料TTS文字数"))),
+        "stt_sec": _parse_prop_number(props.get("STT秒")),
+        "gemini_stt_sessions": int(_parse_prop_number(props.get("Gemini認識セッション"))),
+        "turns": int(_parse_prop_number(props.get("ターン数"))),
+        "guest_chars": int(_parse_prop_number(props.get("ゲスト文字数"))),
+        "ai_chars": int(_parse_prop_number(props.get("AI文字数"))),
+        "show_min": _parse_prop_number(props.get("番組分")),
+        "guest_share": _parse_prop_number(props.get("ゲスト話割合")),
+        "barge_ins": int(_parse_prop_number(props.get("割り込み回数"))),
+        "redos": int(_parse_prop_number(props.get("言い直し回数"))),
+        "avg_ai_reply": _parse_prop_number(props.get("AI平均返答文字")),
+        "estimated_jpy": estimated,
+        "measured_jpy": measured,
+        "yen": yen,
+        "detail": _parse_prop_rich(props.get("明細")),
+        "id": page_id,
+    }
+
+
+def latest_shows_from_rows(rows: list[dict]) -> list[dict]:
+    """セッションごとに最新行だけ（分析・合算用）。"""
     latest: dict[str, dict] = {}
     for r in rows:
         sid = (r.get("session_id") or "").strip() or (r.get("id") or "")
@@ -532,7 +846,63 @@ def month_total_from_rows(rows: list[dict]) -> dict:
         prev = latest.get(sid)
         if prev is None or str(r.get("datetime") or "") >= str(prev.get("datetime") or ""):
             latest[sid] = r
-    total = round(sum(float(r.get("estimated_jpy") or 0) for r in latest.values()), 1)
+    return sorted(latest.values(), key=lambda x: str(x.get("datetime") or ""))
+
+
+def analysis_from_rows(rows: list[dict]) -> dict:
+    """今月の番組行から分析ビュー用ペイロード。"""
+    shows = latest_shows_from_rows(rows)
+    # yen が無い古い行は estimated_jpy で埋める
+    for s in shows:
+        if not s.get("yen"):
+            s["yen"] = float(s.get("measured_jpy") or s.get("estimated_jpy") or 0)
+    table = cost_mod.per_ai_table(shows)
+    forecast = cost_mod.forecast_from_shows(shows)
+    # 品質シグナルとの相関を追加
+    yens = [float(s.get("yen") or 0) for s in shows]
+    corr = dict(forecast.get("correlations") or {})
+    corr["yen_vs_barge_ins"] = cost_mod.correlation(
+        [float(s.get("barge_ins") or 0) for s in shows], yens
+    )
+    corr["yen_vs_redos"] = cost_mod.correlation(
+        [float(s.get("redos") or 0) for s in shows], yens
+    )
+    corr["yen_vs_guest_share"] = cost_mod.correlation(
+        [float(s.get("guest_share") or 0) for s in shows], yens
+    )
+    forecast["correlations"] = corr
+    units_all = cost_mod.unit_costs(
+        yen=sum(yens),
+        show_min=sum(float(s.get("show_min") or 0) for s in shows),
+        guest_chars=sum(int(s.get("guest_chars") or 0) for s in shows),
+        ai_chars=sum(int(s.get("ai_chars") or 0) for s in shows),
+    )
+    now = _tokyo_now()
+    return {
+        "ok": True,
+        "month": now.strftime("%Y-%m"),
+        "shows": len(shows),
+        "rows_raw": len(rows),
+        "per_ai": table,
+        "forecast": forecast,
+        "unit_costs": units_all,
+        "pricing": {
+            "usd_jpy": USD_JPY,
+            "chirp_usd_per_1m": CHIRP_USD_PER_1M,
+            "chirp_free_monthly_chars": CHIRP_FREE_MONTHLY_CHARS,
+            "gemini_tts_usd_per_1m": cost_mod.gemini_tts_usd_per_1m(),
+            "gemini_tts_cutover": str(cost_mod.GEMINI_TTS_PRICE_CUTOVER),
+            "jpy_per_paid_llm_call": float(usage_mod.JPY_PER_PAID_LLM_CALL),
+        },
+        "label": "利用分析（個人用）",
+        "source": "notion",
+    }
+
+
+def month_total_from_rows(rows: list[dict]) -> dict:
+    """セッションIDごとに最新行だけを残して推定円を合算（途中経過の二重計上を避ける）。"""
+    latest = latest_shows_from_rows(rows)
+    total = round(sum(float(r.get("yen") or r.get("measured_jpy") or r.get("estimated_jpy") or 0) for r in latest), 1)
     now = _tokyo_now()
     return {
         "ok": True,
@@ -544,6 +914,38 @@ def month_total_from_rows(rows: list[dict]) -> dict:
         "note": "セッションごとに最新行（累計）だけを合算。途中経過の二重計上なし。",
         "source": "notion",
     }
+
+
+def analysis_report(*, year: int | None = None, month: int | None = None, http_json=None) -> dict:
+    if not enabled():
+        _warn_disabled_once()
+        now = _tokyo_now()
+        return {
+            "ok": False,
+            "reason": "disabled",
+            "month": f"{int(year or now.year):04d}-{int(month or now.month):02d}",
+            "shows": 0,
+            "per_ai": [],
+            "forecast": cost_mod.forecast_from_shows([]),
+            "unit_costs": cost_mod.unit_costs(yen=0, show_min=0, guest_chars=0, ai_chars=0),
+            "label": "利用分析（個人用）",
+            "note": f"{TOKEN_ENV} / {DB_ENV} 未設定のため記録なし",
+            "source": "none",
+        }
+    try:
+        rows = query_month_rows(year=year, month=month, http_json=http_json)
+        return analysis_from_rows(rows)
+    except Exception as e:
+        return {
+            "ok": False,
+            "reason": "query_failed",
+            "error": _scrub(str(e), _token())[:120],
+            "shows": 0,
+            "per_ai": [],
+            "forecast": cost_mod.forecast_from_shows([]),
+            "label": "利用分析（個人用）",
+            "source": "notion",
+        }
 
 
 def month_total(*, year: int | None = None, month: int | None = None, http_json=None) -> dict:
