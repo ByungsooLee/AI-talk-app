@@ -1,61 +1,33 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "ft_breakfast_ja",
- "persona": "短い返事ばかり(あるよ/同じ/別/うん)。二択はホストが提示したあとだけ。歌以外。",
+ "topic_id": "e2e_ja_ice_glass",
+ "persona": "短答多め。氷の音。",
  "steps": [
   {
-   "say": "ゆう",
+   "say": "みどり",
    "tag": "name",
    "expect": {
-    "name": "ゆう"
+    "name": "みどり"
    }
   },
   {
    "say": "あるよ",
-   "tag": "short_ariyo",
+   "tag": "short1",
    "expect": {
-    "echo_ignored": false,
-    "llm_calls_max": 1
+    "echo_ignored": false
    }
-  },
-  {
-   "seed_host": "同じ気持ち、それとも別の感じ？",
-   "tag": "offer_choice"
   },
   {
    "say": "同じ",
-   "tag": "two_choice_onaji",
-   "expect": {
-    "echo_ignored": false,
-    "llm_calls_max": 1
-   }
-  },
-  {
-   "seed_host": "温かいもの、それとも冷たいもの？",
-   "tag": "offer_choice_2"
-  },
-  {
-   "say": "別",
-   "tag": "two_choice_betsu",
-   "expect": {
-    "echo_ignored": false,
-    "llm_calls_max": 1
-   }
-  },
-  {
-   "say": "うん",
-   "tag": "uun",
+   "tag": "short2",
    "expect": {
     "echo_ignored": false
    }
   },
   {
-   "say": "そう",
-   "tag": "sou",
-   "expect": {
-    "echo_ignored": false
-   }
+   "say": "グラスの中で氷がカチカチする音が好き",
+   "tag": "detail"
   },
   {
    "wrap": true

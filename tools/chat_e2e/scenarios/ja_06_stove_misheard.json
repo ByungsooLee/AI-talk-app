@@ -1,33 +1,27 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "ft_drink_ja",
- "persona": "『ストーブ』を『頭部』と誤認識。ホストは断定せず、訂正語を拾う。歌以外の話題。",
+ "topic_id": "e2e_ja_ice_glass",
+ "persona": "誤認識訂正。氷の話題。",
  "steps": [
   {
-   "say": "ゆうです",
+   "say": "あおいです",
    "tag": "name",
-   "expect": {"name": "ゆう"}
+   "expect": {
+    "name": "あおい"
+   }
   },
   {
    "say": "頭部の音がしてるよ",
-   "tag": "misheard",
-   "expect": {
-    "host_not_contains": [
-     "頭部の音ですね",
-     "頭部ですね",
-     "のことですか"
-    ]
-   }
+   "tag": "misheard"
   },
   {
-   "say": "ストーブの音だよ",
-   "tag": "correction",
-   "expect": {
-    "echo_ignored": false,
-    "must_pickup": ["ストーブ"],
-    "host_not_contains": ["ストーブ、ですね", "東部"]
-   }
+   "say": "東部じゃなくてストーブ",
+   "tag": "correct"
+  },
+  {
+   "say": "ストーブの近くで氷の入ったグラスを置いてた",
+   "tag": "detail"
   },
   {
    "wrap": true

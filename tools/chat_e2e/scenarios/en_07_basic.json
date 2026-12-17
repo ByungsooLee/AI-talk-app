@@ -1,8 +1,8 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "English, cooperative",
+ "topic_id": "e2e_en_coat_buttons",
+ "persona": "English, cooperative. Coat buttons.",
  "steps": [
   {
    "say": "I'm Sam",
@@ -12,11 +12,11 @@
    }
   },
   {
-   "say": "I used to play Late Bus on loop in high school.",
+   "say": "My winter coat lost a button last year",
    "tag": "detail1"
   },
   {
-   "say": "Mostly on the ride home from practice.",
+   "say": "I replaced it with a mismatched one from a spare tin",
    "tag": "detail2"
   },
   {

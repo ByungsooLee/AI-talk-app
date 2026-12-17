@@ -1,31 +1,23 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "ずっと黙る。5回沈黙→ようやく話す→沈黙3回超のあと『締める』ボタン",
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "沈黙多め。",
  "steps": [
   {
-   "silence": true,
-   "rounds": 1
-  },
-  {
-   "silence": true,
-   "rounds": 4
-  },
-  {
-   "say": "さとしです",
-   "tag": "late_name",
+   "say": "けいです",
+   "tag": "name",
    "expect": {
-    "name": "さとし"
+    "name": "けい"
    }
   },
   {
-   "say": "曲は特にないかな",
-   "tag": "neg_answer"
+   "say": "マグカップに鉛筆刺してる",
+   "tag": "detail"
   },
   {
    "silence": true,
-   "rounds": 4
+   "rounds": 3
   },
   {
    "wrap": true

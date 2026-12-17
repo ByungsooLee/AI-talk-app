@@ -1,8 +1,8 @@
 {
  "lang": "ko",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "한국어, 협조적",
+ "topic_id": "e2e_ko_eraser_crumbs",
+ "persona": "한국어, 협조적. 지우개 가루.",
  "steps": [
   {
    "say": "저는 민수예요",
@@ -12,11 +12,11 @@
    }
   },
   {
-   "say": "학교 다닐 때 '귀갓길'이라는 노래를 자주 들었어요",
+   "say": "책상에 지우개 가루가 잘 남아요",
    "tag": "detail1"
   },
   {
-   "say": "동아리 끝나고 자전거 타면서 들었어요",
+   "say": "손으로 쓸어내는 편이에요",
    "tag": "detail2"
   },
   {

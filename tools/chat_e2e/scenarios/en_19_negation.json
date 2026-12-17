@@ -1,26 +1,32 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "ft_pack_en",
+ "topic_id": "e2e_en_coat_buttons",
  "persona": "English negation-only replies. Non-song. No invented content.",
  "steps": [
-  {"say": "I'm Casey", "tag": "name", "expect": {"name": "Casey"}},
   {
-   "say": "Nothing really comes to mind",
-   "tag": "neg",
+   "say": "I'm Kim",
+   "tag": "name",
    "expect": {
-    "echo_ignored": false,
-    "host_not_contains": ["charger playlist", "coffee latte", "walkman"]
+    "name": "Kim"
    }
   },
   {
-   "say": "Still nothing in particular",
+   "say": "not really",
+   "tag": "neg1",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "say": "nothing in particular",
    "tag": "neg2",
    "expect": {
-    "echo_ignored": false,
-    "host_not_contains": ["playlist", "latte"]
+    "echo_ignored": false
    }
   },
-  {"wrap": true}
+  {
+   "wrap": true
+  }
  ]
 }

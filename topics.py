@@ -75,11 +75,17 @@ def normalize_topic(raw: dict) -> dict:
     return out
 
 
+def snapshot_path() -> Path:
+    """TEATENDER_TOPICS_SNAPSHOT を都度読む（E2E フィクスチャ差し替え用）。"""
+    return Path(os.environ.get("TEATENDER_TOPICS_SNAPSHOT") or (ROOT / "data" / "topics_snapshot.json"))
+
+
 def load_snapshot(path: Path | None = None) -> dict:
-    p = Path(path) if path else SNAPSHOT_PATH
+    p = Path(path) if path else snapshot_path()
     data = json.loads(p.read_text(encoding="utf-8"))
     topics = [normalize_topic(t) for t in (data.get("topics") or [])]
-    topics = [t for t in topics if t.get("status") in ("", APPROVED, "使用OK") or t.get("status") == APPROVED]
+    ok_status = ("", APPROVED, "使用OK", "합격", "ok", "OK")
+    topics = [t for t in topics if t.get("status") in ok_status]
     if not topics:
         topics = [normalize_topic(t) for t in (data.get("topics") or [])]
     return {

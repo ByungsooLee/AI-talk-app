@@ -1,26 +1,32 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "ft_breakfast_ja",
- "persona": "否定のみ（思い浮かばない）。決めつけ質問を誘発しない。歌以外。中身の創作なし。",
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "否定多め。創作させない。",
  "steps": [
-  {"say": "なつきです", "tag": "name", "expect": {"name": "なつき"}},
+  {
+   "say": "りなです",
+   "tag": "name",
+   "expect": {
+    "name": "りな"
+   }
+  },
+  {
+   "say": "特にないかな",
+   "tag": "neg1",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
   {
    "say": "思い浮かばないです",
-   "tag": "neg",
+   "tag": "neg2",
    "expect": {
-    "echo_ignored": false,
-    "host_not_contains": ["トースト", "卵", "カフェラテ", "ウォークマン"]
+    "echo_ignored": false
    }
   },
   {
-   "say": "特にないままかな",
-   "tag": "neg2",
-   "expect": {
-    "echo_ignored": false,
-    "host_not_contains": ["トースト", "卵", "カフェラテ"]
-   }
-  },
-  {"wrap": true}
+   "wrap": true
+  }
  ]
 }

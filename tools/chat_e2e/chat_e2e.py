@@ -70,8 +70,15 @@ class ClientSim:
 
     def run(self):
         sc = self.sc
-        # 公開シナリオは Notion トークン有無に依存せず同梱話題を使う
+        # 公開 E2E はテスト専用話題フィクスチャのみ（lottery / Notion DB と独立）
+        fixture = HERE / "fixtures" / "test_topics.json"
+        os.environ["TEATENDER_TOPICS_SNAPSHOT"] = str(fixture)
         os.environ["TEATENDER_TOPICS_FORCE_SNAPSHOT"] = "1"
+        try:
+            import topics as _topics
+            _topics._cache.update(t=0.0, topics=None, source=None, error=None)
+        except Exception:
+            pass
         start = self.state._start_freetalk({
             "lang": sc["lang"], "llm": "gemini", "cost_mode": "free",
             "lottery": sc.get("lottery", True), "topic_id": sc.get("topic_id", "random"),
@@ -260,14 +267,20 @@ def auto_checks(rows, sc):
         "deduped", "lottery_intro", "lottery_warn", "lottery_draw", "name_nudge", "hum",
         "llm_retry", None,
     )
-    template_states = (
+    # LLM 置換定型は R10 不合格。短答・否定のみの LLM なし締めは許容（別カウント）。
+    fail_template_states = (
         "llm_retry_template", "closing_template", "template_override", "unclear_word_template",
     )
+    allowed_template_states = ("closing_short_only",)
     res["_R10_template_fallback_count"] = sum(
-        1 for r in rows if r.get("ai_state") in template_states
+        1 for r in rows if r.get("ai_state") in fail_template_states
+    )
+    res["_R10_short_only_closing_count"] = sum(
+        1 for r in rows if r.get("ai_state") in allowed_template_states
     )
     res["R10_no_mock_fallback"] = all(
-        r["ai_state"] in ok_states for r in rows
+        r["ai_state"] in ok_states or r["ai_state"] in allowed_template_states
+        for r in rows
     )
     res["R13_no_json_leak"] = not any(r["host"].lstrip().startswith("{") or '"text"' in r["host"] for r in rows)
     gt = [r for r in rows if r["kind"].startswith("guest_text") and r["llm_calls_this_request"] is not None]

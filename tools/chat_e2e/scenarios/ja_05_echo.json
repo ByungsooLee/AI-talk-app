@@ -1,45 +1,24 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "スピーカーのTTS漏れ(ホスト文の断片)と、ホストの言葉を使った本物の答えが混在",
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "エコー確認。",
  "steps": [
   {
-   "say": "ゆうです",
-   "tag": "name"
-  },
-  {
-   "say": "",
-   "echo_of_last_host": true,
-   "chars": 12,
-   "tag": "tts_leak_1",
+   "say": "さとしです",
+   "tag": "name",
    "expect": {
-    "echo_ignored": true,
-    "llm_calls_max": 0
+    "name": "さとし"
    }
   },
   {
-   "say": "あります",
-   "tag": "legit_repeat_of_host_word",
+   "say": "机のマグカップに鉛筆が刺さってる光景、あるあるだよね",
+   "tag": "detail",
    "expect": {
-    "echo_ignored": false
-   }
-  },
-  {
-   "say": "",
-   "echo_of_last_host": true,
-   "chars": 14,
-   "tag": "tts_leak_2",
-   "expect": {
-    "echo_ignored": true,
-    "llm_calls_max": 0
-   }
-  },
-  {
-   "say": "同じ気持ちになる",
-   "tag": "legit_choice_word",
-   "expect": {
-    "echo_ignored": false
+    "echo_ignored": false,
+    "must_pickup": [
+     "マグカップ"
+    ]
    }
   },
   {

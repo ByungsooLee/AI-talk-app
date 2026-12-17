@@ -1,37 +1,30 @@
 {
  "lang": "ko",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "한국어, 짧은 대답/이지선다/침묵",
+ "topic_id": "e2e_ko_bus_window",
+ "persona": "짧은 답과 침묵. 버스 창문.",
  "steps": [
   {
-   "say": "민수",
-   "tag": "name"
-  },
-  {
-   "say": "네",
-   "tag": "yes",
+   "say": "하늘이에요",
+   "tag": "name",
    "expect": {
-    "echo_ignored": false
+    "name": "하늘"
    }
   },
   {
-   "say": "비슷해요",
-   "tag": "similar",
+   "say": "네",
+   "tag": "short",
    "expect": {
     "echo_ignored": false
    }
   },
   {
    "silence": true,
-   "rounds": 3
+   "rounds": 2
   },
   {
-   "say": "다른 느낌이에요",
-   "tag": "different",
-   "expect": {
-    "echo_ignored": false
-   }
+   "say": "버스 창문에 김이 서리면 손가락으로 그림을 그려요",
+   "tag": "detail"
   },
   {
    "wrap": true

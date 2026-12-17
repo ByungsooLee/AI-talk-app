@@ -1,29 +1,54 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "ft_pack_en",
- "persona": "English two-choice answers only after host offers a seeded choice. Non-song topic.",
+ "topic_id": "e2e_en_spare_key",
+ "persona": "English two-choice answers only after host offers a seeded choice. Test-only topic.",
  "steps": [
-  {"say": "Call me Drew", "tag": "name", "expect": {"name": "Drew"}},
   {
-   "say": "I always pack a spare charger",
+   "say": "Call me Drew",
+   "tag": "name",
+   "expect": {
+    "name": "Drew"
+   }
+  },
+  {
+   "say": "I leave a spare key with my neighbor",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
-    "must_pickup": ["charger"],
-    "host_not_contains": ["playlist", "umbrella song"]
+    "must_pickup": [
+     "key"
+    ],
+    "host_not_contains": [
+     "playlist",
+     "umbrella song"
+    ]
    }
   },
   {
    "seed_host": "Does that feel the same as before, or different for you now?",
    "tag": "offer_choice"
   },
-  {"say": "same", "tag": "choice_same", "expect": {"echo_ignored": false}},
   {
-   "seed_host": "More like packing light, or bringing extras just in case?",
+   "say": "same",
+   "tag": "choice_same",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "seed_host": "More like leaving it with someone, or hiding it yourself?",
    "tag": "offer_choice_2"
   },
-  {"say": "different", "tag": "choice_diff", "expect": {"echo_ignored": false}},
-  {"wrap": true}
+  {
+   "say": "different",
+   "tag": "choice_diff",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
  ]
 }
