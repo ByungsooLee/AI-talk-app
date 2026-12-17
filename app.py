@@ -24,6 +24,7 @@ from freetalk.harness import Cache
 import llm_provider
 import topics
 import usage
+import usage_log
 import voice
 from freetalk import FreeTalkSession, LANGS, DEFAULT_MAX_CALLS as FT_MAX_CALLS
 from freetalk import DEFAULT_TARGET_MIN, TARGET_MIN_CHOICES, normalize_target_min, SPEAKER_LABELS
@@ -283,6 +284,19 @@ class AppState:
             sess.allowed_providers = self.harness.providers
         sid = uuid.uuid4().hex
         sess.session_id = sid
+        scene_preset = str(body.get("scene_preset") or body.get("scene") or "daily")
+        stt_engine = str(body.get("stt_engine") or "device")
+        try:
+            usage_log.bind_session(
+                sid,
+                scene=scene_preset,
+                lang=lang,
+                llm=sess._llm_name,
+                tts=sess.tts_free if not sess.paid else sess.tts_paid,
+                stt=stt_engine,
+            )
+        except Exception:
+            pass
         with self.lock:
             if len(self.sessions) >= MAX_SESSIONS:
                 self.sessions.pop(next(iter(self.sessions)))
@@ -291,7 +305,8 @@ class AppState:
         res.update(session_id=sid, mode="freetalk", engine="freetalk", topic_source=src,
                    settings={"lang": lang, "llm": sess._llm_name, "topic_id": topic.get("id"),
                              "topic_title": topic.get("title"), "target_min": target_min,
-                             "paid": sess.paid, "cost_mode": sess.cost_mode},
+                             "paid": sess.paid, "cost_mode": sess.cost_mode,
+                             "scene_preset": scene_preset},
                    autoplay_music=False, usage=usage.snapshot())
         return res
 
@@ -316,6 +331,21 @@ class AppState:
             except Exception:
                 pass
         res.update(mode="freetalk", autoplay_music=False, prefetch_ready=bool(sess.prefetched))
+        try:
+            sid = getattr(sess, "session_id", None) or body.get("session_id")
+            if sid:
+                usage_log.bind_session(
+                    sid,
+                    lang=getattr(sess, "lang", None),
+                    llm=getattr(sess, "_llm_name", None),
+                    tts=getattr(sess, "tts_paid", None) if getattr(sess, "paid", False) else getattr(sess, "tts_free", None),
+                )
+                if res.get("done") or res.get("phase") == "closing":
+                    usage_log.flush_end(sid, memo="closing")
+                else:
+                    usage_log.maybe_mid_flush(sid)
+        except Exception:
+            pass
         return res
 
     def freetalk_wrap(self, body):
@@ -350,12 +380,20 @@ class AppState:
             with self.lock:
                 sess.escalate_llm(str(body.get("escalate_reason") or "llm_quota"))
                 info = sess.mode_fields()
+            try:
+                usage_log.flush_cap(sess.session_id or "", memo=str(body.get("escalate_reason") or "llm_quota"))
+            except Exception:
+                pass
             info.update(ok=True, usage=usage.snapshot())
             return info
         if truthy(body.get("escalate_tts")):
             with self.lock:
                 sess.escalate_tts(str(body.get("escalate_reason") or "tts_quota"))
                 info = sess.mode_fields()
+            try:
+                usage_log.flush_cap(sess.session_id or "", memo=str(body.get("escalate_reason") or "tts_quota"))
+            except Exception:
+                pass
             info.update(ok=True, usage=usage.snapshot())
             return info
         if truthy(body.get("tts_fail")):
@@ -514,6 +552,35 @@ class AppState:
     def usage_status(self, body=None):
         return usage.snapshot()
 
+    def usage_month(self, body=None):
+        """Notion 記録からの今月推定合計（セッション最新行のみ合算）。"""
+        return usage_log.month_total()
+
+    def usage_log_flush(self, body=None):
+        """番組終了／途中経過／上限到達／beacon 用のフラッシュ。"""
+        body = body or {}
+        sid = str(body.get("session_id") or "").strip()
+        if not sid:
+            raise ValueError("session_id が必要です")
+        kind = str(body.get("kind") or usage_log.KIND_END).strip()
+        if kind not in usage_log.KINDS:
+            kind = usage_log.KIND_END
+        memo = str(body.get("memo") or "")[:200]
+        # クライアントからメタを補完（beacon 時）
+        try:
+            usage_log.bind_session(
+                sid,
+                scene=body.get("scene_preset") or body.get("scene"),
+                lang=body.get("lang"),
+                llm=body.get("llm"),
+                tts=body.get("tts"),
+                stt=body.get("stt_engine") or body.get("stt"),
+            )
+        except Exception:
+            pass
+        ok = usage_log.flush_async(sid, kind, memo=memo, force=True)
+        return {"ok": bool(ok), "kind": kind, "session_id": sid}
+
     def stt_token(self, body=None):
         """Gemini Transcribe Live 用の単回一時トークン（無料 GEMINI_API_KEY のみ）。"""
         from speech.stt_live import SttTokenError, free_gemini_key, mint_ephemeral_token
@@ -526,18 +593,35 @@ class AppState:
         if not isinstance(vocab, list):
             vocab = []
         vocab = [str(w)[:64] for w in vocab if str(w or "").strip()][:64]
+        sid = str(body.get("session_id") or "").strip()
         if not free_gemini_key():
             raise RuntimeError("no_key")
         ok, reason = usage.can_use_stt_session("gemini_live")
         if not ok:
+            if sid:
+                try:
+                    usage_log.flush_cap(sid, memo=f"stt_{reason}")
+                except Exception:
+                    pass
             raise RuntimeError(reason)
         try:
             token = mint_ephemeral_token(lang=lang, vocabulary=vocab)
         except SttTokenError as e:
             if e.reason == "rate_limit":
                 usage.mark_exhausted("gemini_live")
+                if sid:
+                    try:
+                        usage_log.flush_cap(sid, memo="stt_rate_limit")
+                    except Exception:
+                        pass
             raise RuntimeError(e.reason) from e
         usage.record_stt_session("gemini_live")
+        if sid:
+            try:
+                usage_log.note_stt(sid, engine="gemini_live", sessions=1)
+                usage_log.bind_session(sid, stt="gemini_live", lang=lang)
+            except Exception:
+                pass
         # キーは絶対に含めない
         return {
             "ok": True,
@@ -949,8 +1033,10 @@ def make_handler(state, passcode=None):
                     paid = str((q.get("paid") or ["0"])[0]).lower() in ("1", "true", "yes", "on")
                     tts_voice = (q.get("tts_voice") or q.get("voice_name") or [""])[0] or None
                     tts_style = (q.get("tts_style") or q.get("style") or [""])[0] or None
+                    session_id = (q.get("session_id") or [""])[0] or None
                     data, ctype = voice.synth(
                         vox, txt, lang=lang, paid=paid, tts_voice=tts_voice, tts_style=tts_style,
+                        session_id=session_id,
                     )
                 except voice.VoiceUnavailable as e:
                     return self._send(404 if e.reason == "not_cached" else 503, {"error": e.reason})
@@ -965,6 +1051,8 @@ def make_handler(state, passcode=None):
                 return
             if path == "/api/usage":
                 return self._send(200, state.usage_status())
+            if path == "/api/usage/month":
+                return self._send(200, state.usage_month())
             if path == "/api/status":
                 return self._send(200, state.status())
             if path == "/api/notion/status":
@@ -1027,6 +1115,9 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/llm_try": state.freetalk_llm_try,
                       "/api/freetalk/lottery_redraw": state.freetalk_lottery_redraw,
                       "/api/usage": state.usage_status,
+                      "/api/usage/month": state.usage_month,
+                      "/api/usage/log": state.usage_log_flush,
+                      "/api/usage/beacon": state.usage_log_flush,
                       "/api/stt/token": state.stt_token}
             fn = routes.get(self.path)
             if not fn:

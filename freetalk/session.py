@@ -1137,6 +1137,18 @@ class FreeTalkSession:
                 usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens)
             except Exception:
                 pass
+            try:
+                import usage_log as _ulog
+                if self.session_id:
+                    _ulog.note_llm(
+                        self.session_id,
+                        paid=self._llm_is_paid,
+                        provider=self._llm_name,
+                        tokens=tokens,
+                        model=str(res.get("model") or ""),
+                    )
+            except Exception:
+                pass
             self._llm_fail_streak = 0
             raw = res.get("text") or ""
             chunk = self._parse_chunk(raw, fallback_phase=phase)
@@ -1157,6 +1169,12 @@ class FreeTalkSession:
                     usage_mod.mark_exhausted(self._llm_name)
                 except Exception:
                     pass
+                try:
+                    import usage_log as _ulog
+                    if self.session_id:
+                        _ulog.flush_cap(self.session_id, memo=f"llm_rate_limit:{self._llm_name}")
+                except Exception:
+                    pass
             self.calls += 1
             # 無料失敗 → 自動モードなら有料へ。有料失敗 → 無料へ戻す
             if not self._llm_is_paid and self._can_escalate():
@@ -1167,6 +1185,15 @@ class FreeTalkSession:
                         tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
                         try:
                             usage_mod.record_llm(True, self._llm_name, tokens)
+                        except Exception:
+                            pass
+                        try:
+                            import usage_log as _ulog
+                            if self.session_id:
+                                _ulog.note_llm(
+                                    self.session_id, paid=True, provider=self._llm_name,
+                                    tokens=tokens, model=str(res.get("model") or ""),
+                                )
                         except Exception:
                             pass
                         raw = res.get("text") or ""
