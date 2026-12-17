@@ -154,34 +154,44 @@ def title_call(lang: str) -> str:
     return "ティーテンダー。"
 
 
-def intro_lines(lang: str) -> dict[str, Any]:
-    """ラジオ開口：街角あいさつ＋自己紹介の依頼（第一質問は別）。"""
+def intro_greeting(lang: str) -> str:
+    """短い司会あいさつ（タイトルコールの次の1拍）。"""
     if lang == "en":
-        text = (
-            "Hi. I'm an AI host. This is a radio-style chat of about ten minutes. "
-            "You can stop anytime. "
+        return "Hi. I'm an AI host for about ten minutes of radio chat. You can stop anytime."
+    if lang == "ko":
+        return "안녕하세요. AI가 진행하는, 십 분 정도의 라디오예요. 언제든 그만둬도 괜찮아요."
+    return "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
+
+
+def intro_name_invite(lang: str) -> str:
+    """名乗り依頼（文言固定）。"""
+    if lang == "en":
+        return (
             "Please introduce yourself however you like — a nickname or your real name is fine. "
             "I'll call you the way you prefer."
         )
-    elif lang == "ko":
-        text = (
-            "안녕하세요. 저는 AI 진행자예요. "
-            "십 분 정도의 라디오 잡담이에요. 중간에 그만둬도 괜찮아요. "
-            "가명이든 본명이든, 편하게 자신을 소개해 주세요. 저도 편하게 부를게요."
-        )
-    else:
-        text = (
-            "どうも、こんにちは。AIの私がホストの、だいたい十分くらいのラジオ雑談です。"
-            "途中でやめても大丈夫です。"
-            "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
-        )
+    if lang == "ko":
+        return "가명이든 본명이든, 편하게 자신을 소개해 주세요. 저도 편하게 부를게요."
+    return "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
+
+
+def intro_lines(lang: str) -> dict[str, Any]:
+    """ラジオ開口本文：短いあいさつ＋名乗り依頼（タイトルコールは別イベント）。"""
+    text = intro_greeting(lang) + intro_name_invite(lang)
     for bad in FORBIDDEN_NAME_PHRASES:
         if bad in text:
             raise ValueError(f"forbidden phrase in intro: {bad}")
-    return {"text": text, "phase": "opening", "invite": True}
+    return {
+        "text": text,
+        "greeting": intro_greeting(lang),
+        "name_invite": intro_name_invite(lang),
+        "phase": "opening",
+        "invite": True,
+    }
 
 
-def first_question(lang: str) -> str:
+def ambient_first_question(lang: str) -> str:
+    """話題が無いときのフォールバック質問。"""
     if lang == "en":
         return "What sounds can you hear around you right now?"
     if lang == "ko":
@@ -189,23 +199,108 @@ def first_question(lang: str) -> str:
     return "いま、そこはどんな音がしますか？"
 
 
-def name_ack(lang: str, name: str) -> str:
-    name = (name or "").strip()
-    if not name:
-        return first_question(lang)
+def first_question(lang: str) -> str:
+    """互換：話題なし時は ambient。"""
+    return ambient_first_question(lang)
+
+
+def topic_is_real(topic: dict | None) -> bool:
+    if not topic:
+        return False
+    if (topic.get("source") or "") == "warmup":
+        return False
+    title = (topic.get("title") or "").strip()
+    if not title or title in ("雑談", "warmup", "Warmup"):
+        return False
+    return True
+
+
+def topic_easy_question(lang: str, title: str) -> str:
+    """話題に沿ったやさしい1問（題名を読み上げたあとに続ける）。"""
+    t = title or ""
+    songish = any(k in t.lower() for k in ("歌", "曲", "音楽", "song", "music", "melod", "노래", "음악"))
     if lang == "en":
-        return f"{name}. Nice to meet you. {first_question(lang)}"
+        if songish:
+            return "Is there a song you often listened to as a student?"
+        return "What's one personal moment that comes to mind with this?"
     if lang == "ko":
-        return f"{name} 님, 반갑습니다. {first_question(lang)}"
-    return f"{name}さん、ですね。{first_question(lang)}"
+        if songish:
+            return "학생 때 자주 듣던 곡, 있어요?"
+        return "이것과 관련해서, 당신에게 가까운 경험은 뭐예요?"
+    if songish:
+        return "学生のころよく聴いてた曲、ありますか？"
+    return "これにまつわる、あなた自身の話はありますか？"
+
+
+def topic_open_lines(lang: str, title: str, name: str = "") -> str:
+    """名乗りの直後：話題を一文で示し、話題についてのやさしい質問を1つ。"""
+    title = (title or "").strip()
+    name = (name or "").strip()
+    if lang == "en":
+        ack = f"{name}. " if name else ""
+        return f"{ack}Today's topic is '{title}'. {topic_easy_question(lang, title)}"
+    if lang == "ko":
+        ack = f"{name} 님, " if name else ""
+        return f"{ack}오늘의 화제는 『{title}』예요. {topic_easy_question(lang, title)}"
+    ack = f"{name}さん、ですね。" if name else ""
+    return f"{ack}今日の話題は『{title}』です。{topic_easy_question(lang, title)}"
+
+
+def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
+    """名乗り後の第一発話。実話題があれば話題導入、なければ ambient。"""
+    name = (name or "").strip()
+    if topic_is_real(topic):
+        return topic_open_lines(lang, topic.get("title") or "", name)
+    q = ambient_first_question(lang)
+    if not name:
+        return q
+    if lang == "en":
+        return f"{name}. Nice to meet you. {q}"
+    if lang == "ko":
+        return f"{name} 님, 반갑습니다. {q}"
+    return f"{name}さん、ですね。{q}"
 
 
 def name_nudge(lang: str) -> str:
+    """名乗りが取れなかったときの短い再確認。"""
     if lang == "en":
-        return "If there's a name you'd like, tell me — or we can skip."
+        return "What should I call you?"
     if lang == "ko":
-        return "부르고 싶은 이름이 있으면 알려 주세요. 없어도 괜찮아요."
-    return "呼び方があれば、教えてください。なくても大丈夫です。"
+        return "어떻게 부르면 될까요?"
+    return "なんて呼べばいいですか？"
+
+
+# 名乗りとして採用しない短応答（はい／分かった 等）
+NAME_ACK_BLOCKLIST = frozenset({
+    # ja
+    "はい", "うん", "ええ", "あっそ", "分かった", "わかった", "了解", "りょうかい",
+    "いいよ", "いいです", "そうです", "そう", "おねがい", "お願い", "よろしく",
+    "だいじょうぶ", "大丈夫", "なし", "スキップ",
+    # en
+    "ok", "okay", "yes", "yeah", "yep", "yup", "sure", "hi", "hello", "hey",
+    "no", "nope", "pass", "skip", "fine", "alright", "all right",
+    # ko
+    "네", "예", "응", "어", "알았어", "알겠어요", "좋아요", "괜찮아요", "없어요",
+})
+
+
+def _normalize_name_candidate(text: str) -> str:
+    return re.sub(r"[\s　]+", "", (text or "").strip()).strip("「」『』\"'")
+
+
+def is_name_acknowledgement(text: str) -> bool:
+    """分かった／はい／OK など、名前ではない短応答か。"""
+    raw = (text or "").strip()
+    if not raw:
+        return True
+    compact = _normalize_name_candidate(raw).lower()
+    if compact in NAME_ACK_BLOCKLIST:
+        return True
+    # 句読点だけ違う場合
+    bare = re.sub(r"[。．\.！!？?\s　]+$", "", compact)
+    if bare.lower() in NAME_ACK_BLOCKLIST:
+        return True
+    return False
 
 
 def invite_nudge(lang: str) -> str:
@@ -241,9 +336,15 @@ def read_topic_line(lang: str, title: str) -> str:
 
 
 def extract_guest_name(text: str, lang: str = "ja") -> str | None:
-    """ゲストの名乗りから呼び名を取る。取れなければ None。"""
+    """ゲストの名乗りから呼び名を取る。取れなければ None。
+
+    方針: 安価なルール＋ブロックリスト。LLM がある場合は session 側で先に試し、
+    ここはフォールバック。分かった／はい／OK 等は名前にしない。長文も拒否。
+    """
     t = (text or "").strip()
     if not t:
+        return None
+    if is_name_acknowledgement(t):
         return None
     low = t.lower()
     skip = (
@@ -252,9 +353,11 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     )
     if re.search(skip, t, re.I) and len(t) < 24:
         return None
-    # 長文すぎるときは名乗り以外の返答とみなす
-    if len(t) > 40:
-        return None
+    # 長文・複文は名乗り以外とみなす
+    if len(t) > 24 or t.count("。") + t.count(".") + t.count("!") + t.count("？") + t.count("?") > 0:
+        # ただし「〇〇です。」のような短い名乗りは下のパターンで拾う
+        if len(t) > 28:
+            return None
 
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         m = re.search(
@@ -265,11 +368,14 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         )
         if m:
             name = m.group(1).strip("「」『』\"'")
-            if name and name not in ("はい", "うん", "ええ"):
+            if name and not is_name_acknowledgement(name):
                 return name[:24]
-        # 短い一言はそのまま名前候補
-        if len(t) <= 16 and not re.search(r"[？?。]", t):
-            return re.sub(r"[\s　]+", "", t)[:24] or None
+        # 短い一言はそのまま名前候補（承認語・疑問は除外）
+        compact = _normalize_name_candidate(t)
+        if 1 <= len(compact) <= 12 and not re.search(r"[？?。]", t) and not is_name_acknowledgement(compact):
+            # 助詞だけの断片は却下
+            if compact not in ("は", "が", "を", "に", "で", "と", "も"):
+                return compact[:24]
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
         m = re.search(
@@ -277,8 +383,10 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
             t,
         )
         if m:
-            return m.group(1).strip()[:24]
-        if len(t) <= 12 and not re.search(r"[?？.]", t):
+            name = m.group(1).strip()
+            if name and not is_name_acknowledgement(name):
+                return name[:24]
+        if len(t) <= 12 and not re.search(r"[?？.]", t) and not is_name_acknowledgement(t):
             return t.strip()[:24]
 
     # EN / Latin
@@ -287,15 +395,21 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         low,
     )
     if m:
-        # recover original casing from t
         raw = re.search(
             r"(?:I(?:'m| am)|[Cc]all me|[Mm]y name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
             t,
         )
-        return (raw.group(1) if raw else m.group(1))[:24]
+        name = (raw.group(1) if raw else m.group(1))[:24]
+        if name and not is_name_acknowledgement(name):
+            return name
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{0,20}", t.strip()):
-        return t.strip()[:24]
+        if not is_name_acknowledgement(t.strip()):
+            return t.strip()[:24]
+    # パターンに当たらない長い一文は名前ではない（スペースなし日本語など）
+    if len(_normalize_name_candidate(t)) > 12:
+        return None
     words = t.split()
-    if 1 <= len(words) <= 2 and len(t) <= 24 and not t.endswith("?"):
-        return t.strip()[:24]
+    if 1 <= len(words) <= 2 and len(t) <= 16 and not t.endswith("?"):
+        if not is_name_acknowledgement(t):
+            return t.strip()[:24]
     return None

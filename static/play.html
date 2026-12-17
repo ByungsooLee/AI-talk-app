@@ -220,9 +220,9 @@
           <span class="range-row"><input type="range" id="setSens" min="1" max="10" step="1"> <span id="sensVal"></span></span>
         </label>
         <label class="field">意見を待つ秒数
-          <input type="number" id="setWindow" min="6" max="30" step="1" value="10">
+          <input type="number" id="setWindow" min="6" max="30" step="1" value="6">
         </label>
-        <p class="hint">質問のあと、この秒数沈黙が続いたら一度やさしく促します（発話中はタイマーリセット）</p>
+        <p class="hint">質問のあと、この秒数沈黙が続いたら一度やさしく促します（既定6秒・発話中はタイマーリセット）</p>
         <details class="quota-box" id="quotaSettings">
           <summary>AI残枠・目安（アプリ内集計）</summary>
           <pre id="quotaSettingsBody" class="quota-body" aria-live="polite">—</pre>
@@ -267,6 +267,7 @@
       <label class="chk gachi-inline"><input type="checkbox" id="sessionPaid" title="手動でガチ／無料を切替"> ガチ</label>
       <span id="latencyBadge" class="latency-badge" title="計測：ゲスト発話確定→最初の音声再生">計測 —</span>
     </div>
+    <p id="topicHeader" class="topic-header hidden" aria-live="polite"></p>
     <p id="paidNotice" class="paid-notice hidden" role="status"></p>
     <div id="lotteryReveal" class="lottery-reveal hidden" aria-live="assertive">
       <p class="lottery-label">きょうの話題</p>

@@ -22,7 +22,7 @@ class RadioOpeningTests(unittest.TestCase):
     def test_jingle_is_dandy_48(self):
         self.assertIn("jingle_dandy_a", JINGLE_URL)
         self.assertAlmostEqual(JINGLE_WAIT_SEC, 4.8, places=1)
-        self.assertEqual(DEFAULT_INVITE_WAIT_SEC, 10)
+        self.assertEqual(DEFAULT_INVITE_WAIT_SEC, 6)
 
     def test_intro_langs_plain(self):
         for lang in ("ja", "en", "ko"):
@@ -49,7 +49,7 @@ class InviteWaitHtmlTests(unittest.TestCase):
         self.assertIn('max="30"', html)
         self.assertIn('min="6"', html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        self.assertIn('window: "10"', js)
+        self.assertIn('window: "6"', js)
         self.assertIn("waitInviteWindow", js)
         self.assertIn("syncCostModeFields", js)
         self.assertIn("jingle_dandy_a", js)

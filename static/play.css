@@ -652,6 +652,15 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   background: rgba(40, 120, 180, 0.12);
   font-weight: 600;
 }
+.topic-header {
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #5a4a3a;
+  background: rgba(255, 248, 235, 0.9);
+  border-left: 3px solid #c4a574;
+}
 .now:focus-visible { outline: 2px solid var(--accent, #2a7); outline-offset: 2px; }
 
 .log {
