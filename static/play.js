@@ -36,7 +36,12 @@
   const UTTERANCE_DEBOUNCE_SHORT_MS = 1400;
   const LIVE_SEGMENT_SILENCE_MS = 1000;
   const AI_SPEAK_GATE_START_MS = 350;
-  const AI_SPEAK_GATE_END_MS = 180;
+  // 1.2x テンポ＋遅延 STT で TTS 尾が認識に乗るのを抑止（旧 180ms は短すぎた）
+  const AI_SPEAK_GATE_END_MS = 900;
+  const AI_SPEAK_GATE_END_OPENING_MS = 1200;
+  const ECHO_COMPARE_LIMIT = 4; // 開口3ビートをカバー
+  const PARTIAL_ECHO_MAX_LEN = 18;
+  const PARTIAL_ECHO_MIN_LEN = 2;
   const LOOP_IDLE_MS = 80;
   const LISTENING_CUE = "うん、聞いてます";
   const STT_MAX_ALTS = 3;
@@ -121,6 +126,7 @@
     pending: [], cutPending: false, events: [], loopId: 0, queued: [],
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
+    openingStage: "", phase: "", guestName: null,
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
     paid: false, tts: "browser", paidNotice: "", costMode: "auto",
     // 計測・発話デバウンス
@@ -797,11 +803,22 @@
     S.recentSpeech.push(t);
     if (S.recentSpeech.length > 6) S.recentSpeech.shift();
   }
-  function markAiSpeakEnd() { S.aiSpeakUntil = Date.now() + AI_SPEAK_GATE_END_MS; }
+  function markAiSpeakEnd() {
+    const opening = S.openingStage === "await_name" || S.phase === "opening";
+    const tail = opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
+    S.aiSpeakUntil = Date.now() + tail;
+  }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
   }
+  function applyChunkMeta(r) {
+    if (!r) return;
+    if (r.opening_stage != null) S.openingStage = r.opening_stage;
+    if (r.phase) S.phase = r.phase;
+    if (r.guest_name != null) S.guestName = r.guest_name;
+  }
   function applyChunkLang(r) {
+    applyChunkMeta(r);
     const lang = r && r.lang;
     if (lang && STT[lang] && lang !== S.lang) {
       S.lang = lang;
@@ -1262,14 +1279,58 @@
     function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
     function echoCompareTargets() {
       const out = [];
-      if (S.curSpeech) out.push(S.curSpeech);
+      const seen = new Set();
+      if (S.curSpeech) { out.push(S.curSpeech); seen.add(S.curSpeech); }
       for (let i = S.recentSpeech.length - 1; i >= 0; i--) {
         const t = S.recentSpeech[i];
-        if (t && t !== S.curSpeech) { out.push(t); break; }
+        if (!t || seen.has(t)) continue;
+        out.push(t);
+        seen.add(t);
+        if (out.length >= ECHO_COMPARE_LIMIT) break;
       }
       return out;
     }
-    /** ゲストがホストにほぼ全部含まれ、かつホストの大部分のときだけエコー。短い返事は通す。 */
+    const SHORT_ACK_ALLOW = new Set([
+      "ある", "あるよ", "あります", "ない", "うん", "ええ", "はい", "そう",
+      "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope",
+      "네", "응", "어", "있어요", "없어요",
+    ]);
+    function guestStems(g) {
+      const out = [g];
+      const trimmed = g.replace(/(ましたか|ました|ますか|ます|でしたか|でした|ですか|です|でしょうか|った|んだ|たよ|だよ|た|だ|って|という|ですかね)$/u, "");
+      if (trimmed && trimmed !== g) out.push(trimmed);
+      const soft = (trimmed || g).replace(/[っり]/g, "");
+      if (soft && !out.includes(soft)) out.push(soft);
+      return out.filter((x) => x && x.length >= PARTIAL_ECHO_MIN_LEN);
+    }
+    /** ホスト文の部分フレーズ・語幹がゲストとして返ってきたらエコー。 */
+    function isPartialPhraseEcho(host, guest) {
+      const H = normEcho(host), G = normEcho(guest);
+      if (!H || !G || G.length < PARTIAL_ECHO_MIN_LEN || G.length > PARTIAL_ECHO_MAX_LEN) return false;
+      if (SHORT_ACK_ALLOW.has(G) || SHORT_ACK_ALLOW.has(G.toLowerCase())) {
+        return H.includes(G) && G.length >= 4;
+      }
+      if (H.includes(G)) return true;
+      const past = G.match(/^(.+?)[っん]?た$/u);
+      if (past && G.length <= 8) {
+        const base = past[1];
+        if (base && base.length >= 2 && (
+          H.includes(base) || H.includes(base + "り") || H.includes(base + "っ") || H.includes(base + "りました")
+        )) return true;
+      }
+      for (const stem of guestStems(G)) {
+        if (stem.length >= 3 && H.includes(stem)) return true;
+      }
+      const re = /([\w一-龥ぁ-んァ-ヶー]{3,12})(ですか|ますか|ましたか|でしょうか)/gu;
+      let m;
+      while ((m = re.exec(String(host || "")))) {
+        const core = normEcho(m[1]);
+        if (!core || core.length < 3 || SHORT_ACK_ALLOW.has(core)) continue;
+        if (G === core || core.includes(G)) return true;
+        if (G.includes(core) && G.length <= core.length + 4) return true;
+      }
+      return false;
+    }
     function isNearFullContainmentEcho(host, guest) {
       const H = normEcho(host), G = normEcho(guest);
       if (!H || !G || G.length < 6) return false;
@@ -1278,8 +1339,9 @@
     }
     function isEcho(heard) {
       const G = normEcho(heard);
-      if (!G || G.length < 6) return false;
+      if (!G || G.length < PARTIAL_ECHO_MIN_LEN) return false;
       for (const host of echoCompareTargets()) {
+        if (isPartialPhraseEcho(host, heard)) return true;
         if (isNearFullContainmentEcho(host, heard)) return true;
       }
       return false;
@@ -1781,12 +1843,28 @@
     }
     S.shortHoldCount = 0;
     S.utteranceBuf = "";
+    if (Mic.isEcho(t)) {
+      metricBump("echo_drops", { heard: t.slice(0, 80), engine: "flush" });
+      log("echo_ignored", { heard: t, how: "voice", where: "flush" });
+      setState("talking");
+      return;
+    }
+    if (aiSpeakingGate() && !voiceBargeOn()) {
+      log("ignored_during_ai", { heard: t.slice(0, 40), how: "voice", where: "flush" });
+      setState("talking");
+      return;
+    }
     enqueueUtterance(t, "voice");
   }
   function onUserText(text, how) {
     if (!text || !S.running) return;
     if (how === "voice" && Mic.isEcho(text)) {
+      metricBump("echo_drops", { heard: String(text).slice(0, 80), engine: "onUserText" });
       log("echo_ignored", { heard: text, how });
+      return;
+    }
+    if (how === "voice" && aiSpeakingGate() && !voiceBargeOn()) {
+      log("ignored_during_ai", { heard: String(text).slice(0, 40), how });
       return;
     }
     // 音声の最終結果はデバウンスして1発話にまとめる（断片の最後だけ送らない）
@@ -1859,20 +1937,28 @@
     add("sys", "（あなたの意見を待っています）");
     // 既定 6 秒（⚙ 6–30）。barge-in 利用時も同じ短め既定でデッドタイムを抑える。
     const win = Math.max(6, Math.min(30, +$("setWindow").value || 6));
-    let rounds = 0;
-    let cont = r;
-    // 促し・鼻歌のあとも答えが来るまで待つ（話題を急に変えない）。最大3ラウンド。
-    while (rounds < 3 && S.running && !S.ended) {
+    let silenceRounds = 0;
+    // ゲストの可視バブルが来るまで待つ。沈黙では促し最大1＋待ち継続のみ。
+    // ホスト単独の続き（prefetch / develop）へは絶対に落ちない。
+    while (S.running && !S.ended) {
       await waitInviteWindow(win);
       if (S.pending.length || !S.running) return { done: false };
       stopHum("guest_or_timeout");
       S.cutPending = false;
       userTurnBgm(false);
+      if (silenceRounds >= 3) {
+        // これ以上 silence API で進行させず、ただ待つ
+        setState("talking");
+        userTurnBgm(true);
+        continue;
+      }
       try {
-        cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
+        const cont = await api("/api/freetalk/chunk", { session_id: S.sid, silence: true, lang: S.lang });
+        silenceRounds += 1;
         log("chunk", {
           chunk_index: cont.chunk_index, phase: cont.phase, silence: true,
           calls: cont.calls, nudge: !!cont.invite_nudge, hum: !!(cont.hum && cont.hum.played),
+          keep_waiting: !!cont.keep_waiting,
         });
         await performChunk(cont);
         if (cont.done) {
@@ -1881,17 +1967,15 @@
           refreshMonthNotion().then(() => refreshQuota());
           return { done: true };
         }
-        const keep = cont.awaiting_listener && (cont.invite_nudge || cont.keep_waiting || (cont.hum && cont.hum.played));
-        if (!keep) break;
-        rounds += 1;
         setState("talking");
         userTurnBgm(true);
       } catch (e) {
         add("sys", "エラー：" + (e && e.message ? e.message : e));
-        break;
+        setState("talking");
+        userTurnBgm(true);
       }
     }
-    return { done: false };
+    return { done: !!S.ended };
   }
   function noteHum(decision, clientCause) {
     const row = Object.assign({}, decision || {}, { client_skip: clientCause || null, at: Date.now() });
@@ -2280,6 +2364,25 @@
           continue;
         }
         log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
+        // サーバがホストエコーと判定 → ゲストターン無し。表示バブルも取り消す
+        if (r.echo_ignored) {
+          try {
+            const nodes = $("log").querySelectorAll(".msg.me:not(.discarded)");
+            const last = nodes.length ? nodes[nodes.length - 1] : null;
+            if (last && (last.getAttribute("data-utter") || "").trim() === String(text || "").trim()) {
+              last.classList.add("discarded");
+              last.style.opacity = "0.35";
+              const tag = last.querySelector(".msg-who");
+              if (tag) tag.textContent = (tag.textContent || "") + "（エコー無視）";
+            }
+          } catch (_) {}
+          log("echo_ignored_server", { heard: String(text).slice(0, 80) });
+          S.inFlightUtterance = false;
+          S.inFlightGuestText = "";
+          userTurnBgm(true);
+          setState("talking");
+          continue;
+        }
         userTurnBgm(false);
         const p = await performChunk(r, { guest_text: text });
         S.inFlightUtterance = false;
@@ -2295,6 +2398,16 @@
           const w = await awaitListenerAfterInvite(r);
           if (w.done) break;
         }
+        // 招待中はゲストバブル無しで先に進まない（prefetch 単独再生を禁止）
+        continue;
+      }
+      // ゲスト待ちフェーズではホスト単独チャンクを取りに行かない
+      if (S.openingStage === "await_name" || S.phase === "invite" || S.phase === "react") {
+        const w = await awaitListenerAfterInvite({
+          awaiting_listener: true,
+          wait_sec: Math.max(6, Math.min(30, +$("setWindow").value || 6)),
+        });
+        if (w.done) break;
         continue;
       }
       // continue show (or play queued opening chunk)
@@ -2373,6 +2486,8 @@
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
+      S.openingStage = r.opening_stage || "await_name"; S.phase = r.phase || "opening"; S.guestName = r.guest_name || null;
+      applyChunkMeta(r);
       S.wrapPending = false; S.startedAt = Date.now();
       S.quality = { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
       S.redoCount = 0;
@@ -3621,7 +3736,9 @@
     pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint,
     speakingRate, tempoId, isTooShortUtterance, utteranceDebounceMs,
     TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
-    LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS, LOOP_IDLE_MS,
+    LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS,
+    AI_SPEAK_GATE_END_OPENING_MS, ECHO_COMPARE_LIMIT, PARTIAL_ECHO_MAX_LEN,
+    PARTIAL_ECHO_MIN_LEN, LOOP_IDLE_MS,
     events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
   };
 })();

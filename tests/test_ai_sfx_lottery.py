@@ -168,7 +168,10 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertIn("みどり", pack["text"])
         # lottery warmup 中は ambient、実話題なら話題導入
         self.assertTrue(
-            "どんな音" in pack["text"] or "今日の話題" in pack["text"] or "きょうの話題" in pack["text"]
+            "どんな音" in pack["text"]
+            or "今日の話題" in pack["text"]
+            or "きょうの話題" in pack["text"]
+            or "きょうの話" in pack["text"]
         )
         self.assertEqual(pack.get("guest_name"), "みどり")
 
@@ -176,12 +179,17 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)
         sess.start()
         nudge = sess.next_chunk(silence=True)
-        self.assertTrue(nudge.get("invite_nudge") or "呼べ" in nudge["text"] or "呼" in nudge["text"])
+        self.assertTrue(
+            nudge.get("invite_nudge")
+            or "呼べ" in nudge["text"]
+            or "呼" in nudge["text"]
+            or "一言" in nudge["text"]
+        )
         self.assertEqual(sess.opening_stage, "await_name")
         q = sess.next_chunk(silence=True)
         self.assertEqual(sess.opening_stage, "done")
-        self.assertTrue("どんな音" in q["text"] or "今日の話題" in q["text"])
-        self.assertIsNone(sess.guest_name)
+        self.assertTrue("どんな音" in q["text"] or "今日の話題" in q["text"] or "きょうの話" in q["text"])
+        self.assertEqual(sess.guest_name, "あなた")
 
     def test_lottery_warn_then_draw(self):
         clock = {"t": 0.0}
@@ -228,7 +236,7 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         # lottery disabled: stage off, no builtin lottery draw on start
         self.assertEqual(sess.lottery_stage, "off")
 
-    def test_invite_nudge_before_develop(self):
+    def test_invite_nudge_then_keeps_waiting(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=False, target_min=10)
         sess.start()
         # ラジオ開口の名乗りを済ませてから、質問後の促しを検証
@@ -237,7 +245,11 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in nudge["text"])
         self.assertTrue(nudge.get("awaiting_listener"))
         cont = sess.next_chunk(silence=True)
-        self.assertIn(cont["phase"], ("develop", "invite", "drift", "closing", "react", "opening"))
+        # 沈黙ではゲストの代わりに答えず待ち続ける（develop へ勝手に進まない）
+        self.assertTrue(cont.get("keep_waiting") or (cont.get("hum") or {}).get("played"))
+        self.assertTrue(cont.get("awaiting_listener"))
+        listener_turns = [t for t in sess.turns if t.get("role") == "listener"]
+        self.assertEqual(len(listener_turns), 1)  # みどりのみ。沈黙で捏造しない
 
 
 class FreeTalkAiSfxSessionTests(unittest.TestCase):

@@ -89,9 +89,18 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertEqual(r["mode"], "freetalk")
         self.assertTrue(r["events"])
         self.assertTrue(any(e["kind"] == "speech" for e in r["events"]))
+        # 沈黙だけでは番組を進めない（ゲストの代わりに答えない）。実ゲスト発話で進行。
+        r = s.next_chunk(listener="ゆき")
         n = 0
+        replies = [
+            "朝の通勤でスピッツをよく聴いてました",
+            "高校のころの友達を思い出すんです",
+            "今は夜にゆっくり聴くことが多いです",
+            "歌詞よりメロディが残ってますね",
+            "また今度詳しく話せたらいいな",
+        ]
         while not r.get("done") and n < 20:
-            r = s.next_chunk(silence=True)
+            r = s.next_chunk(listener=replies[n % len(replies)])
             n += 1
         self.assertTrue(r.get("done") or s.calls >= s.max_calls)
 
@@ -157,7 +166,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         s.next_chunk(listener="ゆき")
-        s.next_chunk(listener="好きな音があります")  # invite を抜けてから先読み可
+        s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")  # invite を抜けてから先読み可
         info = s.prepare_prefetch()
         self.assertTrue(info and info.get("ok"))
         pack = s.take_prefetch()
@@ -168,7 +177,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
         s.next_chunk(listener="ゆき")
-        s.next_chunk(listener="好きな音があります")
+        s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")
         self.assertTrue(s.prepare_prefetch())
         stale = s.prefetched
         self.assertTrue(stale)
