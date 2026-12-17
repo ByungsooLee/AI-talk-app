@@ -404,6 +404,13 @@
     lines.push("月の目安 ¥" + (p.month_yen_used_estimated != null ? p.month_yen_used_estimated : "—")
       + " / ¥" + (p.month_budget_jpy != null ? p.month_budget_jpy : "—")
       + "（残 ¥" + (p.month_yen_remaining_estimated != null ? p.month_yen_remaining_estimated : "—") + "）");
+    if (u.month_notion) {
+      const mn = u.month_notion;
+      const yen = mn.yen_total != null ? mn.yen_total : "—";
+      lines.push((mn.label || "今月の推定（記録より）") + " ¥" + yen
+        + (mn.sessions != null ? ("（" + mn.sessions + "番組）") : "")
+        + (mn.ok === false && mn.note ? " — " + mn.note : ""));
+    }
     const prov = u.providers || {};
     Object.keys(prov).forEach((name) => {
       const info = prov[name];
@@ -492,11 +499,62 @@
     });
     renderQuotaLinks(merged);
   }
+  let _monthNotionCache = null;
+  async function refreshMonthNotion() {
+    try {
+      const m = await fetch("/api/usage/month").then((r) => r.json());
+      _monthNotionCache = m;
+      return m;
+    } catch (_) {
+      return _monthNotionCache;
+    }
+  }
   async function refreshQuota() {
     try {
       const u = await fetch("/api/usage").then((r) => r.json());
+      if (!_monthNotionCache) await refreshMonthNotion();
+      if (_monthNotionCache) u.month_notion = _monthNotionCache;
       renderQuota(u);
     } catch (_) {}
+  }
+  function flushUsageLog(kind, memo) {
+    if (!S.sid) return;
+    const body = {
+      session_id: S.sid,
+      kind: kind || "番組終了",
+      memo: memo || "",
+      lang: S.lang,
+      scene_preset: (window.__ttScenePresets && window.__ttScenePresets.getCurrent)
+        ? window.__ttScenePresets.getCurrent() : (cfg("scene_preset") || "daily"),
+      llm: S.paid ? (($("llmPaid") && $("llmPaid").value) || "") : (($("llmFree") && $("llmFree").value) || ""),
+      tts: S.tts || "",
+      stt_engine: sttEngineChoice(),
+    };
+    try {
+      if (navigator.sendBeacon) {
+        const blob = new Blob([JSON.stringify(body)], { type: "application/json" });
+        if (navigator.sendBeacon("/api/usage/beacon", blob)) return;
+      }
+    } catch (_) {}
+    try {
+      fetch("/api/usage/log", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+        keepalive: true,
+      }).catch(() => {});
+    } catch (_) {}
+  }
+  let usageMidTimer = 0;
+  function startUsageMidFlush() {
+    stopUsageMidFlush();
+    usageMidTimer = setInterval(() => {
+      if (!S.running || S.ended || !S.sid) return;
+      flushUsageLog("途中経過", "heartbeat");
+    }, 5 * 60 * 1000);
+  }
+  function stopUsageMidFlush() {
+    if (usageMidTimer) { clearInterval(usageMidTimer); usageMidTimer = 0; }
   }
 
   function log(type, data) {
@@ -840,6 +898,7 @@
           lang: S.lang || "ja",
           paid: S.paid ? "1" : "0",
         });
+        if (S.sid) q.set("session_id", S.sid);
         const tv = ttsVoiceParam(voiceName);
         if (tv) q.set("tts_voice", tv);
         const ts = ttsStyleParam(voiceName);
@@ -1157,6 +1216,7 @@
       if (!useLiveEngine()) return false;
       if (live && live.active) return true;
       live = window.TTLiveStt.LiveStt({
+        sessionId: S.sid,
         log: (m, d) => micLog(m, d),
         onInterim: (text) => {
           noteSttResult("interim");
@@ -1613,6 +1673,8 @@
         await performChunk(cont);
         if (cont.done) {
           S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+          stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+          refreshMonthNotion().then(() => refreshQuota());
           return { done: true };
         }
         const keep = cont.awaiting_listener && (cont.invite_nudge || cont.keep_waiting || (cont.hum && cont.hum.played));
@@ -2015,7 +2077,12 @@
         S.inFlightUtterance = false;
         S.inFlightGuestText = "";
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
-        if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
+        if (r.done) {
+          S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+          stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+          refreshMonthNotion().then(() => refreshQuota());
+          break;
+        }
         if (r.awaiting_listener) {
           const w = await awaitListenerAfterInvite(r);
           if (w.done) break;
@@ -2038,7 +2105,12 @@
       api("/api/freetalk/prefetch", { session_id: S.sid }).catch(() => {});
       const p = await performChunk(r);
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
-      if (r.done) { S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2); break; }
+      if (r.done) {
+        S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+        stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+        refreshMonthNotion().then(() => refreshQuota());
+        break;
+      }
       if (r.awaiting_listener) {
         const w = await awaitListenerAfterInvite(r);
         if (w.done) break;
@@ -2073,6 +2145,8 @@
       const humPick = ($("setHumPick") && $("setHumPick").value) || cfg("hum_pick") || "random";
       S.lotteryEnabled = lotteryOn;
       S.humEnabled = humOn;
+      const scenePreset = (window.__ttScenePresets && window.__ttScenePresets.getCurrent)
+        ? window.__ttScenePresets.getCurrent() : (cfg("scene_preset") || "daily");
       const r = await api("/api/start", {
         engine: "freetalk", lang: S.lang, topic_id: topicId,
         use_harness: $("useHarness")?.checked ?? true,
@@ -2086,6 +2160,8 @@
         ai_sfx_mode: aiSfx,
         hum: humOn,
         hum_pick: humPick,
+        scene_preset: scenePreset,
+        stt_engine: sttEngineChoice(),
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
@@ -2114,6 +2190,7 @@
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
       S.queued = [r];
       Mic.start();
+      startUsageMidFlush();
       loop();
       $("setupErr").textContent = "";
     } catch (e) { $("setupErr").textContent = "エラー：" + e.message; }
@@ -2121,6 +2198,8 @@
   }
 
   function reset() {
+    if (S.sid && S.running) flushUsageLog("番組終了", "reset");
+    stopUsageMidFlush();
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
     stopClock(); S.wrapPending = false;
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…";
@@ -2129,6 +2208,7 @@
     if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
     S.utteranceBuf = "";
     showSetupView();
+    refreshMonthNotion().then(() => refreshQuota());
   }
 
   function optAvailable(list, value) {
@@ -3240,7 +3320,17 @@
 
   fetch("/api/status").then((x) => x.json()).then((st) => {
     initSettings(st);
+    refreshMonthNotion().then(() => refreshQuota());
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
+
+  window.addEventListener("pagehide", () => {
+    if (S.sid && S.running && !S.ended) flushUsageLog("番組終了", "pagehide");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && S.sid && S.running && !S.ended) {
+      flushUsageLog("途中経過", "visibility");
+    }
+  });
 
   window.__tt = {
     S, Voice, Mic, Mixer, onUserText, onSpeechStart, redoGuestUtterance,

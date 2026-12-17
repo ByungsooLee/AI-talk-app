@@ -55,6 +55,7 @@
 
     async function mint() {
       const body = { lang, vocabulary: vocab };
+      if (opts && opts.sessionId) body.session_id = opts.sessionId;
       const res = await fetch("/api/stt/token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

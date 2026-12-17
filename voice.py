@@ -318,11 +318,12 @@ def _post(url, data=None, ctype=None, timeout=30, headers=None):
         return r.read(), {k.lower(): v for k, v in r.headers.items()}
 
 
-def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None):
+def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None, session_id=None):
     """(bytes, content-type)。キャッシュがあればそれを返す。
 
     tts_voice: Gemini は prebuilt 名、Chirp はスピーカー名またはフル名。
     tts_style: Gemini のみ speaking style id（dandy_algieba / none）。Chirp は無視。
+    session_id: 任意。Notion 利用ログのセッション累計に載せる。
     未指定・不正時は env 既定へフォールバック（サーバー側 allowlist 検証）。
     """
     if voice not in VOICES or voice in ("browser", "aida"):
@@ -351,9 +352,12 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None)
     if voice == "algieba":
         raise VoiceUnavailable("not_cached")
     if voice == "gemini_tts":
-        return _synth_gemini_tts(text, f, paid=paid, voice_name=gemini_v, style_text=style_text, style_id=style_id)
+        return _synth_gemini_tts(
+            text, f, paid=paid, voice_name=gemini_v, style_text=style_text, style_id=style_id,
+            session_id=session_id,
+        )
     if voice == "chirp3_hd":
-        return _synth_chirp(text, f, lang=lang, paid=True, voice_name=chirp_v)
+        return _synth_chirp(text, f, lang=lang, paid=True, voice_name=chirp_v, session_id=session_id)
     v = AIVIS_VOICES[voice]
     with _lock:
         if f.is_file():
@@ -381,7 +385,7 @@ def _gemini_tts_key(paid: bool) -> str:
     return k
 
 
-def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none"):
+def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none", session_id=None):
     """Gemini TTS。style は speechMetadata.style に載せ、本文には混ぜない（読み上げ防止）。
 
     公式: https://ai.google.dev/gemini-api/docs/speech-generation
@@ -395,6 +399,12 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
         raise VoiceUnavailable("no_key")
     ok, reason = usage_mod.can_use_tts(paid, "gemini_tts", len(text))
     if not ok:
+        if session_id and reason in ("daily_cap", "monthly_budget", "quota"):
+            try:
+                import usage_log as _ulog
+                _ulog.flush_cap(session_id, memo=f"gemini_tts_{reason}")
+            except Exception:
+                pass
         raise VoiceUnavailable(reason or "daily_cap")
     voice_name = resolve_gemini_voice(voice_name)
     style_text = (style_text or "").strip()
@@ -440,11 +450,23 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
                     usage_mod.mark_exhausted("gemini_tts")
                 except Exception:
                     pass
+                if session_id:
+                    try:
+                        import usage_log as _ulog
+                        _ulog.flush_cap(session_id, memo="gemini_tts_rate_limit")
+                    except Exception:
+                        pass
                 raise VoiceUnavailable("rate_limit")
             raise VoiceUnavailable("tts_error")
         except (urllib.error.URLError, OSError, ValueError, KeyError):
             raise VoiceUnavailable("tts_error")
         usage_mod.record_tts(paid, "gemini_tts", len(text))
+        if session_id:
+            try:
+                import usage_log as _ulog
+                _ulog.note_tts(session_id, paid=paid, provider="gemini_tts", chars=len(text))
+            except Exception:
+                pass
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
@@ -465,12 +487,18 @@ def _google_tts_auth_header_and_url():
     raise VoiceUnavailable("sa_not_implemented")
 
 
-def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None):
+def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, session_id=None):
     import usage as usage_mod
     if not google_tts_key_present():
         raise VoiceUnavailable("no_key")
     ok, reason = usage_mod.can_use_tts(True, "chirp3_hd", len(text))
     if not ok:
+        if session_id and reason in ("daily_cap", "monthly_budget", "quota"):
+            try:
+                import usage_log as _ulog
+                _ulog.flush_cap(session_id, memo=f"chirp_{reason}")
+            except Exception:
+                pass
         raise VoiceUnavailable(reason or "daily_cap")
     lang = lang if lang in CHIRP_LANG else "ja"
     voice_name = resolve_chirp_voice(lang, voice_name)
@@ -503,11 +531,23 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None):
                     usage_mod.mark_exhausted("chirp3_hd")
                 except Exception:
                     pass
+                if session_id:
+                    try:
+                        import usage_log as _ulog
+                        _ulog.flush_cap(session_id, memo="chirp_rate_limit")
+                    except Exception:
+                        pass
                 raise VoiceUnavailable("rate_limit")
             raise VoiceUnavailable("tts_error")
         except (urllib.error.URLError, OSError, ValueError, KeyError):
             raise VoiceUnavailable("tts_error")
         usage_mod.record_tts(True, "chirp3_hd", len(text))
+        if session_id:
+            try:
+                import usage_log as _ulog
+                _ulog.note_tts(session_id, paid=True, provider="chirp3_hd", chars=len(text))
+            except Exception:
+                pass
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
