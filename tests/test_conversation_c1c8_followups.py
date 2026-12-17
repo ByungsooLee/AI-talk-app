@@ -301,23 +301,84 @@ class LateNameTrailingTests(unittest.TestCase):
         self.assertIsNone(lottery_topics.extract_guest_name("yeah", "en"))
         self.assertIsNone(lottery_topics.extract_guest_name("네", "ko"))
 
+    def test_sentence_is_not_a_name_ja_en_ko(self):
+        self.assertIsNone(lottery_topics.extract_guest_name("よく聴いてた曲はあるよ", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("曲はあるよ", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("I listen to songs on the ride", "en"))
+        self.assertIsNone(lottery_topics.extract_guest_name("예전에 듣던 노래 있어요", "ko"))
+
     def test_late_name_mid_conversation(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
         s.next_chunk(silence=True)
         s.next_chunk(silence=True)  # default empty name
         self.assertTrue(s._name_is_unset())
-        pack = s.next_chunk(listener="みどりです、ちなみに")
-        self.assertEqual(s.guest_name, "みどり")
+        pack = s.next_chunk(listener="けんとです、ところで")
+        self.assertEqual(s.guest_name, "けんと")
         self.assertFalse(pack.get("echo_ignored"))
 
-    def test_late_name_en_by_the_way(self):
+    def test_late_name_en_trailing_filler(self):
         s = FreeTalkSession(SONG, lang="en", llm="mock", lottery=False, cost_mode="free")
         s.start()
         s.next_chunk(silence=True)
         s.next_chunk(silence=True)
-        s.next_chunk(listener="I'm Jordan, by the way")
-        self.assertEqual(s.guest_name, "Jordan")
+        s.next_chunk(listener="Call me Riley, anyway")
+        self.assertEqual(s.guest_name, "Riley")
+
+    def test_late_name_ko_trailing(self):
+        s = FreeTalkSession(SONG, lang="ko", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(silence=True)
+        s.next_chunk(silence=True)
+        s.next_chunk(listener="서연이에요, 그런데")
+        self.assertEqual(s.guest_name, "서연")
+
+
+class SttConfirmExactSurfaceTests(unittest.TestCase):
+    def test_unusual_noun_forces_confirm_with_exact_surface(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.opening_stage = "done"
+        s.guest_name = "ゆう"
+        s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
+        out = s._constrain_stt_premise("頭部の音、落ち着きますよね。どんな感じですか？")
+        self.assertIn("『頭部』", out)
+        self.assertIn("ことですか", out)
+        self.assertNotIn("東部", out)
+        self.assertNotIn("落ち着きます", out)
+
+    def test_echo_keeps_guest_surface_not_near_variant(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        guest = "頭部の音がしてるよ"
+        fixed = s._fix_quoted_surfaces_to_guest("いま『東部』って聞こえたんですが、合ってますか？", guest)
+        self.assertIn("『頭部』", fixed)
+        self.assertNotIn("東部", fixed)
+
+    def test_correction_uses_corrected_word_same_turn(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.opening_stage = "done"
+        s._stt_pending_confirm = "頭部"
+        s._note_guest_corrections("ストーブの音だよ")
+        self.assertIn("ストーブ", s._preferred_guest_terms)
+        s.turns.append({"role": "listener", "text": "ストーブの音だよ"})
+        out = s._constrain_stt_premise("頭部の話、続きを聞かせてください。")
+        self.assertIn("ストーブ", out)
+        self.assertNotIn("頭部の話", out)
+
+
+class BracketSanitizeTests(unittest.TestCase):
+    def test_unbalanced_quote_trimmed(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        bad = "さっきの「、あと別の角度はありますか？"
+        out = s._sanitize_speech_brackets(bad)
+        self.assertNotIn("「、", out)
+        self.assertEqual(out.count("「"), out.count("」"))
+
+    def test_second_question_cut_keeps_balance(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        raw = "短い反応です。何を話すの？ もう一つは何ですか？"
+        out = s._strip_extra_questions(raw)
+        self.assertEqual(out.count("？"), 1)
+        self.assertEqual(out.count("「"), out.count("」"))
 
 
 if __name__ == "__main__":

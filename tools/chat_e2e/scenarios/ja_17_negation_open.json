@@ -1,0 +1,12 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681eaa24fc3fb8319c8a6",
+ "persona": "否定のみ（思い浮かばない）。決めつけ質問を誘発しないこと。見本と違う文",
+ "steps": [
+  {"say": "なつきです", "tag": "name", "expect": {"name": "なつき"}},
+  {"say": "思い浮かばないです", "tag": "neg", "expect": {"echo_ignored": false}},
+  {"say": "特にないままかな", "tag": "neg2", "expect": {"echo_ignored": false}},
+  {"wrap": true}
+ ]
+}

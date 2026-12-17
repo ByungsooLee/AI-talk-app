@@ -1,0 +1,11 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "4361ab59d3b681eaa24fc3fb8319c8a6",
+ "persona": "한국어 부정(딱히 없어요) — few-shot과 다른 화제 문장",
+ "steps": [
+  {"say": "지민이에요", "tag": "name", "expect": {"name": "지민"}},
+  {"say": "딱히 없어요", "tag": "neg", "expect": {"echo_ignored": false}},
+  {"wrap": true}
+ ]
+}

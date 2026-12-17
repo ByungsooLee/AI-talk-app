@@ -155,6 +155,8 @@ class FreeTalkSession:
         self._last_listener_at = 0.0  # 再送判定用
         self._rejected_stt_terms: list[str] = []  # ゲストが否定した誤認識語
         self._preferred_guest_terms: list[str] = []  # 訂正後の語
+        self._stt_pending_confirm: str | None = None  # 確認待ちの表面形（一字一句）
+        self._stt_confirmed_terms: list[str] = []  # 確認済み語
         # 冒頭おみくじ
         self.lottery_enabled = True if lottery is None else bool(lottery)
         try:
@@ -1961,10 +1963,10 @@ class FreeTalkSession:
         return raw
 
     def _strip_extra_questions(self, text: str) -> str:
-        """1ターン1質問。2つ目以降の疑問文を落とす。"""
+        """1ターン1質問。2つ目以降の疑問文を落とす。括弧の途中切れは出さない。"""
         parts = [p.strip() for p in re.split(r"(?<=[。．.!?！？])\s*", text or "") if p and p.strip()]
         if not parts:
-            return text or ""
+            return self._sanitize_speech_brackets(text or "")
         out: list[str] = []
         saw_q = False
         for p in parts:
@@ -1975,8 +1977,43 @@ class FreeTalkSession:
                 saw_q = True
             out.append(p)
         if not out:
-            return parts[0]
-        return "".join(out) if self.lang == "ja" else " ".join(out)
+            return self._sanitize_speech_brackets(parts[0])
+        joined = "".join(out) if self.lang == "ja" else " ".join(out)
+        return self._sanitize_speech_brackets(joined)
+
+    def _sanitize_speech_brackets(self, text: str) -> str:
+        """不平衡な括弧・引用の途中切れを落とす。文末で切る。"""
+        raw = (text or "").strip()
+        if not raw:
+            return ""
+        # 末尾の開き括弧＋読点だけ残る破片を除去
+        raw = re.sub(r"[「『\"“]\s*[、,]*\s*$", "", raw).strip()
+        raw = re.sub(r"^[、,]\s*", "", raw).strip()
+
+        def _balance(s: str, opener: str, closer: str) -> str:
+            opens = s.count(opener)
+            closes = s.count(closer)
+            if opens == closes:
+                return s
+            if opens > closes:
+                # 最後の未閉じ opener から末尾までを落とす（途中切れ引用を捨てる）
+                idx = s.rfind(opener)
+                if idx >= 0:
+                    head = s[:idx].rstrip("、, ")
+                    return head if head else re.sub(re.escape(opener) + r".*$", "", s).strip()
+            # 閉じ過多：先頭の余分な閉じを除去
+            while s.count(closer) > s.count(opener) and closer in s:
+                s = s.replace(closer, "", 1)
+            return s.strip()
+
+        for op, cl in (("「", "」"), ("『", "』"), ("“", "”"), ('"', '"')):
+            raw = _balance(raw, op, cl)
+        # 文として不完全なら、最後の句点まで
+        if raw and raw[-1] not in "。．.!！？?" and ("「" in raw or "『" in raw or raw.count('"') % 2):
+            m = list(re.finditer(r"[。．.!！？?]", raw))
+            if m:
+                raw = raw[: m[-1].end()].strip()
+        return raw.strip()
 
     def _strip_closing_questions(self, text: str) -> str:
         """C7: 締め文から疑問文を落とす。"""
@@ -2030,63 +2067,300 @@ class FreeTalkSession:
         raw = (listener or "").strip()
         if not raw:
             return
+        # 確認の肯定（合ってる／そうです）→ pending を確定語へ
+        if self._stt_pending_confirm and re.search(
+            r"^(はい|そうです|そう|合って|あって|うん|ええ|yes|yeah|right|correct|"
+            r"네|맞아요|맞아)([\s。．.!！?？]*)$",
+            raw, re.I,
+        ):
+            term = self._stt_pending_confirm
+            if term and term not in self._stt_confirmed_terms:
+                self._stt_confirmed_terms.append(term)
+            self._stt_pending_confirm = None
+            return
         patterns = (
             r"(.+?)\s*(?:じゃなくて|ではなくて|ではなく|じゃない[、,]?)\s*(.+?)(?:[。．.!！?？]|$)",
+            r"(?:ちがう|違う)[、,]?\s*(.+?)(?:[。．.!！?？]|$)",
             r"\bnot\s+([^,，]+?)\s*[\,，]\s*(.+?)(?:[.!?]|$)",
             r"\bnot\s+(.+?)\s+but\s+(.+?)(?:[.!?]|$)",
             r"(?:it'?s|its)\s+(.+?)\s+not\s+(.+?)(?:[.!?]|$)",
             r"(.+?)\s*(?:가|이)?\s*아니라\s*(.+?)(?:[.!?。]|$)",
             r"(.+?)\s*말고\s*(.+?)(?:[.!?。]|$)",
         )
+        # 「ストーブの音だよ」型：pending があり、同じ感覚フレームで別語が出たときだけ訂正
+        if self._stt_pending_confirm and re.search(
+            r"(音|声|におい|味|sound|noise|smell|taste|소리|맛|냄새)", raw, re.I,
+        ):
+            nouns = self._guest_content_noun_surfaces(raw)
+            pending = self._stt_pending_confirm
+            for n in nouns:
+                if n != pending and n not in (self.guest_name or "") and not re.fullmatch(
+                    r"(音|声|sound|noise|소리)", n, re.I,
+                ):
+                    if pending not in self._rejected_stt_terms:
+                        self._rejected_stt_terms.append(pending)
+                    if n not in self._preferred_guest_terms:
+                        self._preferred_guest_terms.append(n)
+                    self._stt_pending_confirm = None
+                    if n not in self._stt_confirmed_terms:
+                        self._stt_confirmed_terms.append(n)
+                    return
         for pat in patterns:
             m = re.search(pat, raw, re.I)
             if not m:
                 continue
-            g1 = re.sub(r"^[\s「『\"']+|[\s」』\"']+$", "", (m.group(1) or "").strip())
-            g2 = re.sub(r"^[\s「『\"']+|[\s」』\"']+$", "", (m.group(2) or "").strip())
-            # EN "it's Y not X" → rejected is group2
-            if re.search(r"it'?s\s+.+\s+not\s+", raw, re.I):
-                bad, good = g2, g1
+            if m.lastindex == 1:
+                # 「ちがう、Y」
+                bad = self._stt_pending_confirm or ""
+                good = re.sub(r"^[\s「『\"']+|[\s」』\"']+$", "", (m.group(1) or "").strip())
             else:
-                bad, good = g1, g2
-            bad = bad[:40]
-            good = good[:40]
-            if bad and len(bad) >= 1 and bad not in self._rejected_stt_terms:
+                g1 = re.sub(r"^[\s「『\"']+|[\s」』\"']+$", "", (m.group(1) or "").strip())
+                g2 = re.sub(r"^[\s「『\"']+|[\s」』\"']+$", "", (m.group(2) or "").strip())
+                if re.search(r"it'?s\s+.+\s+not\s+", raw, re.I):
+                    bad, good = g2, g1
+                else:
+                    bad, good = g1, g2
+            bad = (bad or "")[:40]
+            good = (good or "")[:40]
+            if bad and bad not in self._rejected_stt_terms:
                 self._rejected_stt_terms.append(bad)
-            if good and len(good) >= 1 and good not in self._preferred_guest_terms:
+            if good and good not in self._preferred_guest_terms:
                 self._preferred_guest_terms.append(good)
+            if good and good not in self._stt_confirmed_terms:
+                self._stt_confirmed_terms.append(good)
+            self._stt_pending_confirm = None
             break
+
+    def _topic_lexicon(self) -> set[str]:
+        bag: set[str] = set()
+        t = self.topic or {}
+        blobs = [str(t.get("title") or ""), str(t.get("summary") or "")]
+        for key in ("viewpoints", "questions", "neta", "tags"):
+            for item in (t.get(key) or []):
+                blobs.append(str(item))
+        for blob in blobs:
+            for m in re.finditer(r"[一-龥]{2,8}|[ァ-ヶー]{3,16}|[A-Za-z]{3,20}|[가-힣]{2,12}", blob):
+                bag.add(m.group(0))
+            for tok in speech_echo.tokenize_hint(blob):
+                if len(tok) >= 2:
+                    bag.add(tok)
+        return bag
+
+    def _guest_content_noun_surfaces(self, text: str) -> list[str]:
+        """ゲスト発話から内容語の表面形を抽出（確認・エコー用に一字一句保持）。"""
+        raw = text or ""
+        out: list[str] = []
+        seen: set[str] = set()
+        patterns = (
+            r"[一-龥]{2,8}",
+            r"[ァ-ヶー]{3,16}",
+            r"\b[A-Za-z][A-Za-z'\-]{2,24}\b",
+            r"[가-힣]{2,12}",
+        )
+        skip = speech_echo.SHORT_KEEP | {
+            "こと", "もの", "とき", "とき", "それ", "これ", "ここ", "そこ", "なん", "なに",
+            "the", "and", "for", "that", "this", "with", "from", "your", "you",
+            "그것", "이건", "그냥", "오늘",
+        }
+        for pat in patterns:
+            for m in re.finditer(pat, raw):
+                s = m.group(0)
+                if s.lower() in skip or s in skip:
+                    continue
+                if s in seen:
+                    continue
+                seen.add(s)
+                out.append(s)
+        return out
+
+    def _looks_low_plausibility_frame(self, surface: str, guest: str) -> bool:
+        """感覚・断定フレームに載った、話題外の核か（一般ヒューリスティック）。"""
+        s = re.escape(surface)
+        if re.search(s + r"の(音|声|におい|味|光|色|感じ)", guest):
+            return True
+        if re.search(s + r"が(して|聞こえ|鳴|しる|する)", guest):
+            return True
+        if re.search(r"(heard|sound|smell|taste|noise)\s+(of\s+)?" + s, guest, re.I):
+            return True
+        if re.search(s + r"(의\s*)?(소리|맛|냄새|빛)", guest):
+            return True
+        # 短い断定で漢字2字が「Xの/が」の核（曲名カタカナは除外）
+        nouns = self._guest_content_noun_surfaces(guest)
+        if (
+            re.fullmatch(r"[一-龥]{2}", surface)
+            and re.search(s + r"[のがを]", guest)
+            and len(re.sub(r"[\s　]", "", guest)) <= 20
+            and len(nouns) <= 2
+        ):
+            return True
+        return False
+
+    def _unusual_guest_nouns(self, guest: str) -> list[str]:
+        """話題と重ならず、低妥当フレームに載った内容語（STT疑い）。"""
+        if self._is_short_reply(guest):
+            return []
+        if self.opening_stage == "await_name":
+            return []
+        lex = self._topic_lexicon()
+        for w in self._stt_confirmed_terms + self._preferred_guest_terms:
+            lex.add(w)
+            lex.update(speech_echo.tokenize_hint(w))
+        gname = (self.guest_name or "").strip()
+        unusual: list[str] = []
+        for surface in self._guest_content_noun_surfaces(guest):
+            if gname and surface == gname:
+                continue
+            if surface in self._rejected_stt_terms:
+                continue
+            if any(surface == x or surface in x or x in surface for x in lex if len(x) >= 2):
+                continue
+            # 話題語彙と重ならない
+            topic_blob = "".join(lex)
+            overlaps = bool(topic_blob) and any(ch in topic_blob for ch in surface if not ch.isspace())
+            if overlaps and not self._looks_low_plausibility_frame(surface, guest):
+                continue
+            if not self._looks_low_plausibility_frame(surface, guest):
+                continue
+            unusual.append(surface)
+        return unusual
+
+    def _plausible_topic_reading(self, heard: str) -> str | None:
+        """話題側の近い語を一つ。無ければ None（確認のみ）。"""
+        lex = [w for w in self._topic_lexicon() if 2 <= len(w) <= 12 and w != heard]
+        if not lex:
+            return None
+        # 同じ長さ・共有文字が多いものを優先
+        def score(w: str) -> tuple:
+            share = len(set(heard) & set(w))
+            return (share, -abs(len(w) - len(heard)))
+        lex.sort(key=score, reverse=True)
+        best = lex[0]
+        if score(best)[0] <= 0 and not re.search(r"[ァ-ヶーA-Za-z가-힣]", heard):
+            # 漢字で共有ゼロなら、題の代表名詞を提示
+            title = str((self.topic or {}).get("title") or "")
+            for m in re.finditer(r"[一-龥]{2,6}|[ァ-ヶー]{3,12}", title):
+                if m.group(0) != heard:
+                    return m.group(0)
+            return None
+        return best
+
+    def _stt_confirm_question(self, heard: str) -> str:
+        """確認問い。引用はゲスト表面形を一字一句そのまま。"""
+        plausible = self._plausible_topic_reading(heard)
+        if self.lang == "en":
+            if plausible:
+                return f"Did you mean {plausible}? I heard '{heard}' — is that right?"
+            return f"I heard '{heard}' — is that right?"
+        if self.lang == "ko":
+            if plausible:
+                return f"'{heard}'요, {plausible} 말씀이세요?"
+            return f"지금 '{heard}'라고 들렸는데, 맞아요?"
+        if plausible:
+            return f"『{heard}』って、{plausible}のことですか？"
+        return f"いま『{heard}』って聞こえたんですが、合ってますか？"
 
     def _is_confirming_question_about(self, text: str, term: str) -> bool:
         """誤認識語が『確認の問い』の中だけに出ているか。"""
         raw = text or ""
         t = re.escape(term)
         return bool(re.search(
-            rf"(聞こえた|合ってます|合ってる|I heard|is that right|들렸|맞아요).{{0,40}}{t}"
-            rf"|{t}.{{0,40}}(聞こえた|合ってます|合ってる|is that right|맞아요)"
+            rf"(聞こえた|合ってます|合ってる|ことですか|I heard|is that right|Did you mean|"
+            rf"들렸|맞아요|말씀이세요).{{0,48}}{t}"
+            rf"|{t}.{{0,48}}(聞こえた|合ってます|合ってる|ことですか|is that right|맞아요|말씀이세요)"
             rf"|[『「\"']{t}[』」\"']",
             raw, re.I,
         ))
 
-    def _constrain_stt_premise(self, text: str) -> str:
-        """否定済みの誤認識語を前提にしたホスト文を、確認問い or 訂正語へ寄せる。"""
-        raw = (text or "").strip()
-        if not raw or not self._rejected_stt_terms:
+    def _near_surface_variant(self, a: str, b: str) -> bool:
+        """同長・1字差など、別語へのすり替わりを検出。"""
+        if not a or not b or a == b:
+            return False
+        if abs(len(a) - len(b)) > 1:
+            return False
+        if len(a) == len(b):
+            diff = sum(1 for x, y in zip(a, b) if x != y)
+            return 1 <= diff <= 2
+        # 1字挿入/削除
+        longer, shorter = (a, b) if len(a) > len(b) else (b, a)
+        for i in range(len(longer)):
+            if longer[:i] + longer[i + 1:] == shorter:
+                return True
+        return False
+
+    def _fix_quoted_surfaces_to_guest(self, text: str, guest: str) -> str:
+        """確認エコーの引用語を、ゲスト表面形へ強制（頭部→東部のすり替わり禁止）。"""
+        raw = text or ""
+        nouns = self._guest_content_noun_surfaces(guest)
+        if not nouns:
             return raw
+
+        def repl_quote(m: re.Match) -> str:
+            op, body, cl = m.group(1), m.group(2), m.group(3)
+            for n in nouns:
+                if body == n:
+                    return m.group(0)
+                if self._near_surface_variant(body, n):
+                    return f"{op}{n}{cl}"
+            return m.group(0)
+
+        raw = re.sub(r"([「『\"“])([^」』\"”]{1,24})([」』\"”])", repl_quote, raw)
+        # 裸のすり替わり: ゲスト語に近い別漢字が前提になっている
+        for n in nouns:
+            for m in re.finditer(r"[一-龥]{2,8}", raw):
+                w = m.group(0)
+                if w != n and self._near_surface_variant(w, n):
+                    # 確認問い以外で別語が出ていたらゲスト形へ
+                    raw = raw[: m.start()] + n + raw[m.end():]
+                    break
+        return raw
+
+    def _ack_corrected_term_line(self, good: str) -> str:
+        if self.lang == "en":
+            return f"Got it — {good}. What about that stands out for you?"
+        if self.lang == "ko":
+            return f"알겠어요, {good}. 거기서 뭐가 남아요?"
+        return f"{good}、ですね。そこでは何が残りますか？"
+
+    def _guest_just_corrected(self, guest: str) -> bool:
+        if not self._preferred_guest_terms:
+            return False
+        good = self._preferred_guest_terms[-1]
+        if good and good in (guest or "") and self._rejected_stt_terms:
+            return True
+        return bool(re.search(
+            r"(じゃなくて|ではなく|아니라|말고|\bnot\b|\bbut\b|ちがう|違う)",
+            guest or "", re.I,
+        )) and bool(self._preferred_guest_terms)
+
+    def _constrain_stt_premise(self, text: str) -> str:
+        """否定済み語の前提禁止。訂正直後は訂正語で受け、未確認の奇妙語は確認問いへ。"""
+        raw = (text or "").strip()
+        guest = self._last_listener() or ""
+
+        # 訂正直後: 同じターンで訂正語を使う
+        if self._guest_just_corrected(guest):
+            good = self._preferred_guest_terms[-1]
+            return self._ack_corrected_term_line(good)
+
         for bad in self._rejected_stt_terms:
             if bad and bad in raw and not self._is_confirming_question_about(raw, bad):
                 good = (self._preferred_guest_terms[-1] if self._preferred_guest_terms else "")
-                if self.lang == "en":
-                    if good:
-                        return f"Got it — {good}. What about that stands out for you?"
-                    return f"I may have misheard earlier. What did you mean instead of '{bad}'?"
-                if self.lang == "ko":
-                    if good:
-                        return f"알겠어요, {good}. 거기서 뭐가 남아요?"
-                    return f"아까 잘못 들었을 수도 있어요. '{bad}' 대신 뭐라고 하셨어요?"
                 if good:
-                    return f"{good}、という理解で合ってますか？ そこでは何が残りますか？"
-                return f"いま『{bad}』って聞こえたんですが、合ってますか？"
+                    return self._ack_corrected_term_line(good)
+                return self._stt_confirm_question(bad)
+
+        # 未確認の低妥当な内容語 → 確認問い（前提で話を進めない）
+        unusual = self._unusual_guest_nouns(guest)
+        if unusual:
+            heard = unusual[0]
+            self._stt_pending_confirm = heard
+            return self._stt_confirm_question(heard)
+        if self._stt_pending_confirm and not self._is_short_reply(guest):
+            # 未解消のまま新しい主張が来た場合も確認を優先
+            if self._stt_pending_confirm not in self._stt_confirmed_terms:
+                return self._stt_confirm_question(self._stt_pending_confirm)
+
+        raw = self._fix_quoted_surfaces_to_guest(raw, guest)
         return raw
 
     def _guest_asked_about_host(self) -> bool:
@@ -2175,9 +2449,11 @@ class FreeTalkSession:
                    sfx=None, sfx_reason="", from_guest: bool = False) -> dict:
         text = self._strip_parrot_opener(text or "")
         text = self._strip_extra_questions(text)
+        text = self._sanitize_speech_brackets(text)
         if phase != "closing":
             text = self._constrain_after_guest_negation(text)
             text = self._constrain_stt_premise(text)
+            text = self._sanitize_speech_brackets(text)
             if self._guest_asked_about_host() and self._host_claims_personal_experience(text):
                 text = self._deflect_host_self_ask()
             text = self._avoid_repeat_host_line(text)

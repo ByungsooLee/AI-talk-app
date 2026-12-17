@@ -118,17 +118,57 @@ class ClientSim:
 
 
 PARROT_JA = re.compile(r"^[^。？?]{1,14}[、,](ですね|ですか|なんですね|なんですか|ね)[。？?]")
-PARROT_EN = re.compile(r"^[\"'“]?[A-Z][^.?!]{0,40}?\.\s+\S")
 PARROT_KO = re.compile(r"^[^.?？]{1,24}(요|군요|네요)\.\s+\S")
+# EN: "<fragment>. …" or "<fragment>, I see/okay"
+PARROT_EN_DOT = re.compile(r"^[\"'“]?([^.!?\n]{1,60}?)\.\s+\S")
+PARROT_EN_COMMA = re.compile(
+    r"^[\"'“]?([^,\n]{1,60}?),\s*(I see|okay|ok|right|yeah|huh)\b",
+    re.I,
+)
+EN_GREETING_OPEN = re.compile(
+    r"^(hi|hello|hey|thanks|thank you|good\s+(morning|evening|afternoon)|welcome)\b",
+    re.I,
+)
 
 
-def _is_parrot_line(host: str) -> bool:
+def _en_opener_fragment(host: str) -> str | None:
+    """先頭の短いオウム返し候補だけ取る。挨拶・普通の文は None。"""
+    t = (host or "").strip()
+    if not t or EN_GREETING_OPEN.match(t):
+        return None
+    m = PARROT_EN_COMMA.match(t)
+    if m:
+        return (m.group(1) or "").strip()
+    m = PARROT_EN_DOT.match(t)
+    if m:
+        return (m.group(1) or "").strip()
+    return None
+
+
+def _is_en_parrot_line(host: str, guest: str) -> bool:
+    """EN R5: 先頭断片が ≤5語で、その語がすべて直前ゲスト発話に含まれるときだけ。"""
+    frag = _en_opener_fragment(host)
+    if not frag:
+        return False
+    words = [w.lower() for w in re.findall(r"[A-Za-z']+", frag)]
+    if not words or len(words) > 5:
+        return False
+    # 普通の文（主語+動詞のフル文）はオウム返しにしない
+    if re.search(r"\b(i|we|you|they|it|that|this|there|what|how|why|when|where)\b", frag, re.I) and len(words) >= 3:
+        return False
+    guest_words = {w.lower() for w in re.findall(r"[A-Za-z']+", guest or "")}
+    if not guest_words:
+        return False
+    return all(w in guest_words for w in words)
+
+
+def _is_parrot_line(host: str, guest: str | None = None) -> bool:
     t = (host or "").strip()
     if not t:
         return False
     if PARROT_JA.match(t):
         return True
-    if PARROT_EN.match(t) and ("?" in t or "？" in t):
+    if _is_en_parrot_line(t, guest or ""):
         return True
     if PARROT_KO.match(t) and ("?" in t or "？" in t):
         return True
@@ -171,7 +211,7 @@ def auto_checks(rows, sc):
     after = [r for r in rows if r["kind"].startswith("guest_text") and not r["echo_ignored"]]
     res["R3_one_question_per_turn"] = all(len(re.findall(r"[？?]", r["host"])) <= 1 for r in host_rows[1:])
     res["R4_no_host_monologue_while_awaiting"] = not any(r["kind"].startswith("host_continue") for r in rows)
-    parrot_hits = sum(1 for r in after if _is_parrot_line(r["host"]))
+    parrot_hits = sum(1 for r in after if _is_parrot_line(r["host"], r.get("guest") or ""))
     res["R5_no_parroting"] = parrot_hits <= max(1, len(after) // 10)
     norm = lambda s: re.sub(r"[\s、。？?！!]", "", s)
     lines = [norm(r["host"]) for r in host_rows if len(norm(r["host"])) >= 8]
@@ -185,9 +225,15 @@ def auto_checks(rows, sc):
     ok_states = (
         "ok", "first_question", "invite_nudge", "keep_waiting", "idle", "echo_ignored",
         "deduped", "lottery_intro", "lottery_warn", "lottery_draw", "name_nudge", "hum",
-        "llm_retry", "llm_retry_template", "closing_template", None,
+        "llm_retry", None,
     )
-    res["R10_no_mock_fallback"] = all(r["ai_state"] in ok_states for r in rows)
+    template_states = ("llm_retry_template", "closing_template")
+    res["_R10_template_fallback_count"] = sum(
+        1 for r in rows if r.get("ai_state") in template_states
+    )
+    res["R10_no_mock_fallback"] = all(
+        r["ai_state"] in ok_states for r in rows
+    )
     res["R13_no_json_leak"] = not any(r["host"].lstrip().startswith("{") or '"text"' in r["host"] for r in rows)
     gt = [r for r in rows if r["kind"].startswith("guest_text") and r["llm_calls_this_request"] is not None]
     res["R11_one_llm_call_per_guest_turn"] = all(
