@@ -62,8 +62,11 @@ class PlayLayoutNarrow(unittest.TestCase):
             """() => {
           localStorage.setItem('ttp_automic','0');
           localStorage.setItem('ttp_llm','mock');
+          localStorage.setItem('ttp_llm_free','mock');
           localStorage.setItem('ttp_voice','browser');
           localStorage.setItem('ttp_lang','ja');
+          localStorage.setItem('ttp_cost_mode','free');
+          localStorage.setItem('ttp_scene_preset','custom');
         }"""
         )
         page.reload()

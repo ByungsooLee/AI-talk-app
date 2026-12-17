@@ -62,11 +62,6 @@ class ConversationHarness:
     def guest(self, text: str) -> dict:
         self.turns.append(Turn("guest", text))
         pack = self.session.next_chunk(listener=text)
-        # 名前 candidate 確認中なら、短い ack で確定まで進める（状態機械を実際に通す）
-        if getattr(self.session, "name_state", None) == "candidate":
-            ack = {"ja": "はい", "en": "yes", "ko": "네"}.get(self.lang, "はい")
-            self.turns.append(Turn("guest", ack, {"name_confirm_ack": True}))
-            pack = self.session.next_chunk(listener=ack)
         self.last_pack = pack
         for t in _host_texts(pack):
             self.turns.append(Turn(

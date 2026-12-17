@@ -109,8 +109,7 @@ class PrivateHarnessTest(unittest.TestCase):
                 sid = reply["session_id"]
                 sess = state.sessions[sid]
                 self.assertEqual(len(sess.rules), 2 if enabled else 0)
-                state.freetalk_chunk({"session_id": sid, "text": "みどり"})
-                state.freetalk_chunk({"session_id": sid, "text": "はい"})  # candidate 確認
+                state.freetalk_chunk({"session_id": sid, "text": "みどり"})  # 名乗りはそのまま確定
                 react = state.freetalk_chunk({"session_id": sid, "text": "あるよ"})
                 self.assertNotIn("EXAMPLE_", json.dumps(react))
                 if enabled:

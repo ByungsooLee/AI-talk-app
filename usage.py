@@ -49,6 +49,7 @@ _state: dict[str, Any] = {
         "month_llm_calls": 0, "month_tts_chars": 0,
         "month_llm_in_tokens": 0, "month_llm_out_tokens": 0,
         "month_chirp_chars": 0, "month_gemini_tts_chars": 0,
+        "month_gemini_tts_audio_tokens": 0, "month_gemini_tts_input_tokens": 0,
         "month_yen_seed": 0.0,  # Notion hydrate（内訳無しのとき）
         "reserved_yen": 0.0,
         "llm_regen": 0,
@@ -111,6 +112,7 @@ def _empty_paid_month_fields() -> dict[str, Any]:
         "month_llm_calls": 0, "month_tts_chars": 0,
         "month_llm_in_tokens": 0, "month_llm_out_tokens": 0,
         "month_chirp_chars": 0, "month_gemini_tts_chars": 0,
+        "month_gemini_tts_audio_tokens": 0, "month_gemini_tts_input_tokens": 0,
         "month_yen_seed": 0.0, "reserved_yen": 0.0, "llm_regen": 0,
     }
 
@@ -233,7 +235,9 @@ def _estimate_tts_yen(provider: str, chars: int, *, month_chirp_before: int | No
         y, _ = cost.chirp_yen(n, month_other_chars=before)
         return float(y)
     if p in ("gemini_tts",):
-        y, _ = cost.gemini_tts_yen(n)
+        # 予約は音声秒×25 トークン＋入力を保守的（多め）に見積もる
+        at, inn = cost.gemini_tts_reserve_estimate(n)
+        y, _ = cost.gemini_tts_yen(at, input_tokens=inn)
         return float(y)
     # 未知: 旧 1k 単価フォールバック
     return (n / 1000.0) * JPY_PER_PAID_TTS_1K_CHARS
@@ -254,10 +258,16 @@ def _local_paid_yen_unlocked() -> float:
     else:
         llm_y = 0.0
     chirp_n = int(_state["paid"].get("month_chirp_chars") or 0)
-    gem_n = int(_state["paid"].get("month_gemini_tts_chars") or 0)
+    gem_at = int(_state["paid"].get("month_gemini_tts_audio_tokens") or 0)
+    gem_in = int(_state["paid"].get("month_gemini_tts_input_tokens") or 0)
+    if not gem_at and not gem_in:
+        # 旧カウンタ（文字）だけのときは保守推定
+        gem_chars = int(_state["paid"].get("month_gemini_tts_chars") or 0)
+        if gem_chars:
+            gem_at, gem_in = cost.gemini_tts_reserve_estimate(gem_chars)
     # month_* は累計なので month_other=0 で「この累計」を評価
     chirp_y, _ = cost.chirp_yen(chirp_n, month_other_chars=0)
-    gem_y, _ = cost.gemini_tts_yen(gem_n)
+    gem_y, _ = cost.gemini_tts_yen(gem_at, input_tokens=gem_in)
     return float(llm_y) + float(chirp_y) + float(gem_y)
 
 
@@ -359,8 +369,20 @@ def record_llm(
                 _state["paid"]["llm_regen"] = int(_state["paid"].get("llm_regen") or 0) + 1
 
 
-def record_tts(paid: bool, provider: str, chars: int, *, from_cache: bool = False) -> None:
-    """TTS 利用記録。from_cache=True のときは円・文字を加算しない（キャッシュヒット）。"""
+def record_tts(
+    paid: bool,
+    provider: str,
+    chars: int,
+    *,
+    from_cache: bool = False,
+    audio_tokens: int | None = None,
+    audio_sec: float | None = None,
+    input_chars: int | None = None,
+) -> None:
+    """TTS 利用記録。from_cache=True のときは円・文字を加算しない（キャッシュヒット）。
+
+    Gemini TTS は音声トークン（秒×25）と入力文字を別計上する。
+    """
     if from_cache:
         return
     n = max(0, int(chars or 0))
@@ -375,7 +397,18 @@ def record_tts(paid: bool, provider: str, chars: int, *, from_cache: bool = Fals
             if p in ("chirp3_hd", "chirp", "chirp3"):
                 _state["paid"]["month_chirp_chars"] = int(_state["paid"].get("month_chirp_chars") or 0) + n
             elif p in ("gemini_tts",):
+                import usage_cost as cost
                 _state["paid"]["month_gemini_tts_chars"] = int(_state["paid"].get("month_gemini_tts_chars") or 0) + n
+                at = max(0, int(audio_tokens or 0))
+                if audio_sec is not None:
+                    at = max(at, cost.gemini_tts_audio_tokens_from_sec(audio_sec))
+                inn = max(0, int(input_chars if input_chars is not None else n))
+                _state["paid"]["month_gemini_tts_audio_tokens"] = (
+                    int(_state["paid"].get("month_gemini_tts_audio_tokens") or 0) + at
+                )
+                _state["paid"]["month_gemini_tts_input_tokens"] = (
+                    int(_state["paid"].get("month_gemini_tts_input_tokens") or 0) + inn
+                )
 
 
 def reserve_llm(paid: bool, provider: str, est_tokens: int) -> tuple[bool, str, float]:
@@ -427,12 +460,14 @@ def settle_llm(
 
 
 def reserve_tts(paid: bool, provider: str, chars: int) -> tuple[bool, str, float]:
-    """TTS 呼び出し前の予約。(ok, reason, reserved_yen)。"""
+    """TTS 呼び出し前の予約。(ok, reason, reserved_yen)。hydrate 成功まで fail-closed。"""
     if not paid:
         return True, "", 0.0
     n = max(0, int(chars or 0))
     with _lock:
         _roll()
+        if not _state.get("hydrated"):
+            return False, "hydrate_pending", 0.0
         if _is_exhausted_unlocked(provider):
             return False, "quota", 0.0
         if _state["paid"]["tts_chars"] + n > PAID_DAILY_TTS_CHARS:
@@ -453,6 +488,9 @@ def settle_tts(
     reserved_yen: float = 0.0,
     failed: bool = False,
     from_cache: bool = False,
+    audio_tokens: int | None = None,
+    audio_sec: float | None = None,
+    input_chars: int | None = None,
 ) -> None:
     with _lock:
         _roll()
@@ -463,7 +501,10 @@ def settle_tts(
         return
     if not paid and from_cache:
         return
-    record_tts(paid, provider, chars, from_cache=from_cache)
+    record_tts(
+        paid, provider, chars, from_cache=from_cache,
+        audio_tokens=audio_tokens, audio_sec=audio_sec, input_chars=input_chars,
+    )
 
 
 def can_use_stt_session(provider: str = "gemini_live") -> tuple[bool, str]:
@@ -541,9 +582,25 @@ def hydrate_month_from_notion(*, force: bool = False) -> bool:
                     int(_state["paid"].get("month_chirp_chars") or 0), int(chirp or 0)
                 )
             if gem is not None:
+                gem_i = int(gem or 0)
                 _state["paid"]["month_gemini_tts_chars"] = max(
-                    int(_state["paid"].get("month_gemini_tts_chars") or 0), int(gem or 0)
+                    int(_state["paid"].get("month_gemini_tts_chars") or 0), gem_i
                 )
+                # 旧ログは文字のみ → 音声トークンを保守推定でシード
+                gem_at = tot.get("gemini_tts_audio_tokens")
+                if gem_at is not None:
+                    _state["paid"]["month_gemini_tts_audio_tokens"] = max(
+                        int(_state["paid"].get("month_gemini_tts_audio_tokens") or 0), int(gem_at or 0)
+                    )
+                elif gem_i:
+                    import usage_cost as cost
+                    est_at, est_in = cost.gemini_tts_reserve_estimate(gem_i)
+                    _state["paid"]["month_gemini_tts_audio_tokens"] = max(
+                        int(_state["paid"].get("month_gemini_tts_audio_tokens") or 0), est_at
+                    )
+                    _state["paid"]["month_gemini_tts_input_tokens"] = max(
+                        int(_state["paid"].get("month_gemini_tts_input_tokens") or 0), est_in
+                    )
             tts_sum = int(_state["paid"].get("month_chirp_chars") or 0) + int(
                 _state["paid"].get("month_gemini_tts_chars") or 0
             )
@@ -664,6 +721,8 @@ def snapshot() -> dict:
                 "month_llm_out_tokens": int(paid.get("month_llm_out_tokens") or 0),
                 "month_chirp_chars": chirp_used,
                 "month_gemini_tts_chars": int(paid.get("month_gemini_tts_chars") or 0),
+                "month_gemini_tts_audio_tokens": int(paid.get("month_gemini_tts_audio_tokens") or 0),
+                "month_gemini_tts_input_tokens": int(paid.get("month_gemini_tts_input_tokens") or 0),
                 "llm_regen": int(paid.get("llm_regen") or 0),
                 "month_budget_jpy": PAID_MONTHLY_BUDGET_JPY,
                 "app_budget_jpy": APP_MONTHLY_BUDGET_JPY,

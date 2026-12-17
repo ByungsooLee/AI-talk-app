@@ -103,19 +103,16 @@ class NameStateMachineTests(unittest.TestCase):
         self.assertEqual(s.name_state, "confirmed")
         self.assertEqual(s.guest_name, "みどり")
 
-    def test_opening_uses_candidate_then_ack(self):
-        """名乗り → candidate 確認 → 「はい」で confirmed（即確定しない）。"""
+    def test_opening_uses_name_immediately(self):
+        """名乗りは確認往復なしでそのまま確定。"""
         s = FreeTalkSession(_TOPIC, llm="mock", lottery=True, cost_mode="free")
         s.start()
         pack = s.next_chunk(listener="みどりです")
-        self.assertEqual(s.name_state, "candidate")
-        self.assertEqual(s._name_candidate, "みどり")
-        self.assertIsNone(s.guest_name)
-        self.assertIn("みどり", pack.get("text") or "")
-        pack2 = s.next_chunk(listener="はい")
         self.assertEqual(s.name_state, "confirmed")
         self.assertEqual(s.guest_name, "みどり")
-        self.assertTrue(pack2.get("text"))
+        self.assertTrue(pack.get("text"))
+        # 「◯◯さん、でよろしいですか？」は出さない
+        self.assertNotIn("よろしい", pack.get("text") or "")
 
     def test_reject_ack_as_name(self):
         s = FreeTalkSession(_TOPIC, llm="mock", lottery=True, cost_mode="free")

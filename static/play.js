@@ -2556,12 +2556,17 @@
       let costMode = ($("setupCostMode") && $("setupCostMode").value)
         || ($("setCostMode") && $("setCostMode").value)
         || cfg("cost_mode") || "auto";
-      // 有料キーが無いとき auto を黙って free に落とす（無料キーへゲスト本番を送らないための明示モード）
+      // 有料キー無しの auto/gachi は黙って free に落とさない。開始を止めて明示選択を促す。
       try {
         const paidOpt = (S.status && S.status.llm && S.status.llm.options || [])
           .find((o) => o && o.value === "gemini_paid");
         const paidKeyOk = !!(paidOpt && paidOpt.available);
-        if (!paidKeyOk && costMode === "auto") costMode = "free";
+        if (!paidKeyOk && costMode !== "free") {
+          $("setupErr").textContent =
+            "有料キーが未設定なので本番ゲストでは始められない。開発・テストは⚙で明示的に選ぶ";
+          $("startBtn").disabled = false;
+          return;
+        }
       } catch (_) {}
       setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
@@ -2910,8 +2915,10 @@
         if (freeOnly && (o.paid && o.tier === "paid" && o.value !== "gemini_tts")) continue;
         const e = document.createElement("option");
         e.value = o.value;
-        e.textContent = o.label + (o.available === false ? "（無効）" : "");
-        e.disabled = o.available === false;
+        // 有料欄の Gemini TTS は available_paid（有料キー）を見る。無いときは選べない。
+        const avail = (paidOnly && o.available_paid !== undefined) ? o.available_paid : o.available;
+        e.textContent = o.label + (avail === false ? "（無効）" : "");
+        e.disabled = avail === false;
         if (o.hint) e.title = o.hint;
         sel.appendChild(e);
       }
@@ -3345,7 +3352,11 @@
         row.querySelector("[data-vpick-choose]").onclick = () => choose(kind, lang, name);
         const opt = ((st.voices && st.voices.options) || []).find((o) => o.value === (kind === "gemini" ? "gemini_tts" : "chirp3_hd"));
         const btn = row.querySelector("[data-vpick-btn]");
-        if (opt && opt.available === false) {
+        // Gemini 試聴は無料キー経路。有料キーだけ／未設定なら試せない表示にする。
+        const canTry = kind === "gemini"
+          ? !!(opt && opt.available !== false)
+          : !!(opt && opt.available !== false);
+        if (!canTry) {
           btn.disabled = true;
           btn.textContent = "試せません";
         } else {
@@ -3455,9 +3466,19 @@
       });
     }
     async function playServerVoice(voiceName, text, lang, signal, myGen, onFirst) {
+      // Gemini TTS の試聴は有料キーがあるときだけ paid=1。無いときは無料キー（開発・テスト）のみ。
+      let usePaid = voiceName === "chirp3_hd" ? "1" : "0";
+      if (voiceName === "gemini_tts") {
+        const gemOpt = ((S.status && S.status.voices && S.status.voices.options) || [])
+          .find((o) => o && o.value === "gemini_tts");
+        usePaid = (gemOpt && gemOpt.available_paid) ? "1" : "0";
+        if (usePaid === "0" && !(gemOpt && gemOpt.available)) {
+          throw new Error("Gemini TTS のキーが未設定です（開発・テストは無料キー、本番は有料キー）");
+        }
+      }
       const q = new URLSearchParams({
         voice: voiceName, text, lang,
-        paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
+        paid: usePaid,
         rate: String(ttsSpeakingRate(voiceName)),
       });
       let tv = "";

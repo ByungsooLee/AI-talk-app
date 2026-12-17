@@ -196,10 +196,11 @@ class ReactorRegenCapTests(unittest.TestCase):
         self.assertLessEqual(calls["n"], 2)  # 初回 + 最大1 regenerate
 
 
-class HydrateBestEffortTests(unittest.TestCase):
-    def test_hydrate_no_crash_without_notion(self):
+class HydrateFailClosedTests(unittest.TestCase):
+    """Notion が読めないとき有料呼び出しを止める（常時実行・モックのみ）。"""
+
+    def test_notion_unreadable_blocks_all_paid_calls(self):
         usage.reset_for_tests()
-        # 失敗経路を試すため hydrated を戻す
         with usage._lock:
             usage._state["hydrated"] = False
             usage._state["hydrate_next_at"] = 0.0
@@ -207,9 +208,20 @@ class HydrateBestEffortTests(unittest.TestCase):
         with mock.patch("usage_log.month_total", side_effect=RuntimeError("no network")):
             self.assertFalse(usage.hydrate_month_from_notion())
         self.assertFalse(usage.paid_budget_ready())
-        ok, reason = usage.can_use_llm(True, "gemini_paid")
-        self.assertFalse(ok)
-        self.assertEqual(reason, "hydrate_pending")
+        ok_llm, reason_llm = usage.can_use_llm(True, "gemini_paid")
+        self.assertFalse(ok_llm)
+        self.assertEqual(reason_llm, "hydrate_pending")
+        ok_tts, reason_tts = usage.can_use_tts(True, "chirp3_hd", 100)
+        self.assertFalse(ok_tts)
+        self.assertEqual(reason_tts, "hydrate_pending")
+        ok_r, reason_r, yen_r = usage.reserve_llm(True, "gemini_paid", 200)
+        self.assertFalse(ok_r)
+        self.assertEqual(reason_r, "hydrate_pending")
+        self.assertEqual(yen_r, 0.0)
+        ok_tr, reason_tr, yen_tr = usage.reserve_tts(True, "gemini_tts", 80)
+        self.assertFalse(ok_tr)
+        self.assertEqual(reason_tr, "hydrate_pending")
+        self.assertEqual(yen_tr, 0.0)
         # バックオフ中は再照会しない
         with mock.patch("usage_log.month_total") as mt:
             self.assertFalse(usage.hydrate_month_from_notion())
@@ -228,6 +240,8 @@ class HydrateBestEffortTests(unittest.TestCase):
             self.assertTrue(usage.paid_budget_ready())
             snap = usage.snapshot()
             self.assertGreaterEqual(snap["paid"]["month_yen_used_estimated"], 0)
+            self.assertTrue(usage.can_use_llm(True, "gemini_paid")[0])
+            self.assertTrue(usage.can_use_tts(True, "chirp3_hd", 50)[0])
 
 
 if __name__ == "__main__":

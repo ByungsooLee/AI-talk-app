@@ -314,6 +314,38 @@ def clamp_speaking_rate(rate) -> float:
     return round(max(MIN_SPEAKING_RATE, min(MAX_SPEAKING_RATE, r)), 2)
 
 
+def wav_duration_sec(data: bytes) -> float | None:
+    """LINEAR16 PCM WAV の長さ（秒）。非対応形式は None。"""
+    if not data or len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    i = 12
+    fmt = None
+    data_off = data_size = None
+    while i + 8 <= len(data):
+        chunk_id = data[i:i + 4]
+        chunk_sz = int.from_bytes(data[i + 4:i + 8], "little")
+        chunk_data_off = i + 8
+        if chunk_id == b"fmt " and chunk_sz >= 16:
+            fmt = data[chunk_data_off:chunk_data_off + chunk_sz]
+        elif chunk_id == b"data":
+            data_off = chunk_data_off
+            data_size = chunk_sz
+            break
+        i = chunk_data_off + chunk_sz + (chunk_sz & 1)
+    if not fmt or data_off is None or data_size is None:
+        return None
+    channels = int.from_bytes(fmt[2:4], "little")
+    sample_rate = int.from_bytes(fmt[4:8], "little")
+    bits = int.from_bytes(fmt[14:16], "little")
+    if sample_rate <= 0 or bits <= 0 or channels <= 0:
+        return None
+    frame = channels * (bits // 8)
+    if frame <= 0:
+        return None
+    n_frames = max(0, int(data_size) // frame)
+    return n_frames / float(sample_rate)
+
+
 def trim_wav_silence(data: bytes, *, thresh: int = 480, pad_ms: int = 35) -> bytes:
     """LINEAR16 PCM WAV の先頭・末尾の無音を短く切る。非対応形式はそのまま返す。"""
     if not data or len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
@@ -579,17 +611,29 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
             raise VoiceUnavailable("tts_error")
         except (urllib.error.URLError, OSError, ValueError, KeyError):
             raise VoiceUnavailable("tts_error")
-        usage_mod.record_tts(paid, "gemini_tts", len(text))
+        wav = trim_wav_silence(wav)
+        # 課金は実音声の長さ（秒×25 トークン）を優先。API の candidates は参考。
+        import usage_cost as cost
+        audio_sec = wav_duration_sec(wav)
+        if audio_sec is not None:
+            audio_tokens = cost.gemini_tts_audio_tokens_from_sec(audio_sec)
+        elif audio_tokens is None:
+            # 長さ不明時は予約と同程度の保守推定
+            audio_tokens, _ = cost.gemini_tts_reserve_estimate(len(text))
+            audio_sec = None
+        usage_mod.record_tts(
+            paid, "gemini_tts", len(text),
+            audio_tokens=audio_tokens, audio_sec=audio_sec, input_chars=len(text),
+        )
         if session_id:
             try:
                 import usage_log as _ulog
                 _ulog.note_tts(
                     session_id, paid=paid, provider="gemini_tts", chars=len(text),
-                    audio_tokens=audio_tokens,
+                    audio_tokens=audio_tokens, audio_sec=audio_sec,
                 )
             except Exception:
                 pass
-        wav = trim_wav_silence(wav)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
@@ -738,18 +782,24 @@ def status():
                  "available": ok, "paid": False, "tier": "free"})
     opts.append({"value": "algieba", "label": f"Algieba（作り置き {n} 本だけ・無い行は予備の声）",
                  "available": True, "paid": False, "tier": "free"})
+    free_gemini_key = bool((os.environ.get(GEMINI_KEY_ENV) or "").strip())
+    paid_gemini_key = bool((os.environ.get(GEMINI_PAID_KEY_ENV) or "").strip())
     opts.append({
         "value": "gemini_tts",
         "label": "Gemini TTS" + ("（有効）" if tts_on else "（未設定）"),
-        "available": bool(tts_on and (os.environ.get(GEMINI_KEY_ENV) or os.environ.get(GEMINI_PAID_KEY_ENV))),
+        # 無料欄は無料キー、有料欄は有料キー。片方だけでは「両方選べる」ように見せない。
+        "available": bool(tts_on and free_gemini_key),
+        "available_paid": bool(tts_on and paid_gemini_key),
         "hint": (
             f"モデル {GEMINI_TTS_MODEL} / 既定の声 {resolve_gemini_voice()}。TEATENDER_GEMINI_TTS=1 が必要。"
+            + (" 有料キー無しでは有料の声としては使えません。" if tts_on and not paid_gemini_key else "")
             if tts_on else "サーバーで TEATENDER_GEMINI_TTS=1 を明示しないと使えません"
         ),
         "paid": False,
         "tier": "both",
         "enabled_by_env": tts_on,
-        "key_present": bool(os.environ.get(GEMINI_KEY_ENV) or os.environ.get(GEMINI_PAID_KEY_ENV)),
+        "key_present": free_gemini_key or paid_gemini_key,
+        "paid_key_present": paid_gemini_key,
     })
     opts.append({
         "value": "chirp3_hd",

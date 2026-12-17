@@ -123,12 +123,12 @@ def live_mode_key_gate(cost_mode: str, env=None) -> tuple[bool, str]:
     if not llm_provider.llm_key_present("gemini_paid", env=env):
         if mode == "gachi":
             return False, (
-                "本番ゲストには GEMINI_PAID_API_KEY が必要です。"
-                "開発・テスト（無料キー）モードを選ぶか、有料キーを設定してください。"
+                "有料キーが未設定なので本番ゲストでは始められない。"
+                "開発・テストは設定で明示的に選んでください。"
             )
         return False, (
-            "両キー併用には GEMINI_PAID_API_KEY が必要です。"
-            "開発・テスト（無料キー）モードを選んでください。"
+            "有料キーが未設定なので本番ゲストでは始められない。"
+            "開発・テストは設定で明示的に選んでください。"
         )
     return True, ""
 
@@ -889,45 +889,6 @@ class FreeTalkSession:
         pack["invite_nudge"] = True
         return pack
 
-    def _name_confirm_pack(self) -> dict:
-        """candidate を聞き返す（確定前）。"""
-        n = (self._name_candidate or "").strip() or "あなた"
-        if self.lang == "en":
-            text = f"Shall I call you {n}?"
-        elif self.lang == "ko":
-            text = f"{n} 님, 이렇게 불러도 될까요?"
-        else:
-            text = f"{n}さん、でよろしいですか？"
-        ai = dict(self.last_ai or {}, state="name_candidate", provider=self._llm_name)
-        pack = self._build_pack(
-            text, phase="opening", invite=True, ai=ai,
-            summary_update="name_candidate", commit=True,
-        )
-        pack["opening_stage"] = self.opening_stage
-        pack["guest_name"] = self.guest_name
-        pack["name_state"] = self.name_state
-        pack["name_candidate"] = self._name_candidate
-        pack["invite_nudge"] = True
-        return pack
-
-    def _is_name_confirm_ack(self, text: str) -> bool:
-        s = re.sub(r"[\s。．！？!?、,「」\"']+", "", (text or "").strip()).lower()
-        acks = {
-            "はい", "うん", "ええ", "そう", "そうです", "よろしく", "おねがい", "お願い",
-            "yes", "yeah", "yep", "ok", "okay", "sure", "please",
-            "네", "응", "어", "좋아요", "그래요", "그래",
-        }
-        return s in acks
-
-    def _is_name_confirm_reject(self, text: str) -> bool:
-        s = re.sub(r"[\s。．！？!?、,「」\"']+", "", (text or "").strip()).lower()
-        nos = {
-            "いいえ", "いや", "ちがう", "違う", "じゃない", "だめ", "やめて",
-            "no", "nope", "nah", "wrong",
-            "아니요", "아니", "틀려요", "달라요",
-        }
-        return s in nos or s.startswith("ちが") or s.startswith("違")
-
     def _resolve_guest_name(self, raw: str) -> str | None:
         """名乗り抽出。構造ルール →（曖昧時のみ）無料 LLM → ダメなら None。
 
@@ -1344,13 +1305,9 @@ class FreeTalkSession:
                 just_heard = True
 
         # 開口：名乗り待ち（締め要求中はスキップして締める）
+        # ゲストが言った名前は確認往復なしでそのまま使う。取れないときだけ短く聞き直す。
         if self.opening_stage == "await_name" and not self.wrap_requested:
             if silence and not just_heard:
-                if self.name_state == "candidate" and self._name_candidate:
-                    # 候補確認中の沈黙 → 候補を確定せず話題へ
-                    self.reject_name_offer()
-                    self._use_default_guest_name()
-                    return self._first_question_pack()
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
@@ -1361,34 +1318,11 @@ class FreeTalkSession:
                 return self._first_question_pack()
             if just_heard:
                 raw_name = self._last_listener()
-                # candidate 確認ターン
-                if self.name_state == "candidate" and self._name_candidate:
-                    if self._is_name_confirm_ack(raw_name):
-                        self.confirm_guest_name()
-                        return self._first_question_pack()
-                    if self._is_name_confirm_reject(raw_name) or lottery_topics.is_not_a_name(raw_name, self.lang):
-                        self.reject_name_offer(raw_name)
-                        if not self.name_nudged:
-                            self.name_nudged = True
-                            return self._name_nudge_pack()
-                        self._use_default_guest_name()
-                        return self._first_question_pack()
-                    # 別の名前を言い直した
-                    alt = self._resolve_guest_name(raw_name)
-                    if alt:
-                        self._set_name_candidate(alt)
-                        return self._name_confirm_pack()
-                    self.reject_name_offer(raw_name)
-                    if not self.name_nudged:
-                        self.name_nudged = True
-                        return self._name_nudge_pack()
-                    self._use_default_guest_name()
-                    return self._first_question_pack()
                 name = self._resolve_guest_name(raw_name)
                 if name:
-                    self._set_name_candidate(name)
-                    return self._name_confirm_pack()
-                # はい／分かった等は名前ではない
+                    self.confirm_guest_name(name)
+                    return self._first_question_pack()
+                # はい／分かった等は名前ではない → もう一度短く聞く
                 if lottery_topics.is_not_a_name(raw_name, self.lang):
                     self.reject_name_offer(raw_name)
                 if not self.name_nudged:
@@ -1401,23 +1335,11 @@ class FreeTalkSession:
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
 
-        # C5: 開口後でも短い名乗りなら候補にして確認（即確定しない）
+        # C5: 開口後でも短い名乗りならそのまま確定（確認往復なし）
         if just_heard and self.opening_stage == "done" and self._name_is_unset():
-            if self.name_state == "candidate" and self._name_candidate:
-                raw = self._last_listener()
-                if self._is_name_confirm_ack(raw):
-                    self.confirm_guest_name()
-                elif self._is_name_confirm_reject(raw):
-                    self.reject_name_offer(raw)
-                else:
-                    alt = self._try_late_name(raw)
-                    if alt:
-                        self._set_name_candidate(alt)
-            else:
-                late = self._try_late_name(self._last_listener())
-                if late:
-                    self._set_name_candidate(late)
-                    return self._name_confirm_pack()
+            late = self._try_late_name(self._last_listener())
+            if late:
+                self.confirm_guest_name(late)
 
         wm_early = self.wrap_mode(just_heard_listener=just_heard)
 

@@ -252,8 +252,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertTrue(cont.get("keep_waiting") or (cont.get("hum") or {}).get("played"))
         self.assertTrue(cont.get("awaiting_listener"))
         listener_turns = [t for t in sess.turns if t.get("role") == "listener"]
-        # みどり + 名前確認の「はい」。沈黙で捏造しない
-        self.assertEqual([t.get("text") for t in listener_turns], ["みどり", "はい"])
+        # 名乗り「みどり」のみ（確認往復なし）。沈黙で捏造しない
+        self.assertEqual([t.get("text") for t in listener_turns], ["みどり"])
 
 
 class FreeTalkAiSfxSessionTests(unittest.TestCase):

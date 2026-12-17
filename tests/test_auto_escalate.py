@@ -42,11 +42,19 @@ class KeyLaneTests(unittest.TestCase):
         self.assertEqual(resolve_key_lane("auto", env=env), "live")
         ok, err = live_mode_key_gate("auto", env=env)
         self.assertFalse(ok)
-        self.assertIn("GEMINI_PAID_API_KEY", err)
-        ok2, _ = live_mode_key_gate("gachi", env=env)
+        self.assertIn("有料キーが未設定", err)
+        ok2, err2 = live_mode_key_gate("gachi", env=env)
         self.assertFalse(ok2)
+        self.assertIn("本番ゲストでは始められない", err2)
         ok3, _ = live_mode_key_gate("free", env=env)
         self.assertTrue(ok3)
+
+    def test_play_js_does_not_silently_downgrade_auto_to_free(self):
+        js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertIn("有料キーが未設定なので本番ゲストでは始められない", js)
+        self.assertIn("開発・テストは⚙で明示的に選ぶ", js)
+        self.assertNotIn("costMode === \"auto\") costMode = \"free\"", js)
+        self.assertIn("available_paid", js)
 
 
 class NoAutoEscalateTests(unittest.TestCase):

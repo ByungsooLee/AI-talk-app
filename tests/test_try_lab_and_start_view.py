@@ -135,7 +135,12 @@ class StartViewPlaywright(unittest.TestCase):
             try:
                 page.goto(self.base + "/play")
                 page.wait_for_selector("#startBtn")
-                page.evaluate("() => { localStorage.setItem('ttp_llm_free','mock'); localStorage.setItem('ttp_automic','0'); }")
+                page.evaluate("""() => {
+                  localStorage.setItem('ttp_llm_free','mock');
+                  localStorage.setItem('ttp_automic','0');
+                  localStorage.setItem('ttp_cost_mode','free');
+                  localStorage.setItem('ttp_scene_preset','custom');
+                }""")
                 page.reload()
                 page.wait_for_selector("#startBtn")
                 # ⚙ を開いたまま開始

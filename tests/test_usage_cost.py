@@ -19,6 +19,10 @@ class UsageCostMathTests(unittest.TestCase):
     def test_gemini_tts_price_cutover(self):
         self.assertEqual(cost.gemini_tts_usd_per_1m(date(2026, 12, 31)), 9.0)
         self.assertEqual(cost.gemini_tts_usd_per_1m(date(2027, 1, 1)), 18.0)
+        self.assertEqual(cost.gemini_tts_input_usd_per_1m(date(2026, 12, 31)), 0.50)
+        self.assertEqual(cost.gemini_tts_input_usd_per_1m(date(2027, 1, 1)), 1.00)
+        self.assertEqual(cost.gemini_tts_audio_tokens_from_sec(1.0), 25)
+        self.assertEqual(cost.gemini_tts_audio_tokens_from_sec(1.01), 26)
 
     def test_chirp_free_then_bill(self):
         yen0, kind0 = cost.chirp_yen(500_000, month_other_chars=0)
@@ -29,17 +33,34 @@ class UsageCostMathTests(unittest.TestCase):
         self.assertEqual(yen, expected)
         self.assertEqual(kind, "measured")
 
-    def test_gemini_tts_yen_measured(self):
-        # 出力 $9/1M + 入力 $0.50/1M（input_chars 省略時は出力文字と同長）
-        yen, kind = cost.gemini_tts_yen(1_000_000, on=date(2026, 12, 1))
+    def test_gemini_tts_yen_audio_tokens(self):
+        # 音声 1M トークン出力 $9 + 入力 1M $0.50（2026）
+        yen, kind = cost.gemini_tts_yen(
+            1_000_000, input_tokens=1_000_000, on=date(2026, 12, 1)
+        )
         self.assertEqual(kind, "measured")
         self.assertEqual(yen, round((9.0 + 0.50) * 161.87, 2))
-        # 入力 0 指定なら出力のみ
-        yen_out, _ = cost.gemini_tts_yen(1_000_000, input_chars=0, on=date(2026, 12, 1))
-        self.assertEqual(yen_out, round(9.0 * 161.87, 2))
+        # 秒からトークン（1秒=25）
+        yen_sec, _ = cost.gemini_tts_yen(
+            audio_sec=2.0, input_tokens=0, on=date(2026, 12, 1)
+        )
+        self.assertEqual(yen_sec, round((50 / 1_000_000.0) * 9.0 * 161.87, 2))
+        # 2027 入力単価 $1
+        yen27, _ = cost.gemini_tts_yen(
+            0, input_tokens=1_000_000, on=date(2027, 1, 1)
+        )
+        self.assertEqual(yen27, round(1.0 * 161.87, 2))
+        # 予約見積は実測より多め
+        at, inn = cost.gemini_tts_reserve_estimate(100)
+        self.assertGreaterEqual(at, cost.gemini_tts_audio_tokens_from_sec(1.0))
+        self.assertGreaterEqual(inn, 100)
 
     def test_show_yen_mixed(self):
-        d = cost.show_yen(paid_llm_calls=2, chirp_chars=0, gemini_tts_chars=1000, on=date(2026, 12, 1))
+        d = cost.show_yen(
+            paid_llm_calls=2, chirp_chars=0,
+            gemini_tts_audio_tokens=1000, gemini_tts_input_tokens=100,
+            on=date(2026, 12, 1),
+        )
         self.assertEqual(d["llm_kind"], "estimated")
         self.assertEqual(d["gemini_tts_kind"], "measured")
         self.assertEqual(d["kind"], "mixed")
