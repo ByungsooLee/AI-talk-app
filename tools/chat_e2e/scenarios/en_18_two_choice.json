@@ -12,7 +12,7 @@
    }
   },
   {
-   "say": "I always pack a spare charger",
+   "say": "I keep a spare charger next to the spare house key",
    "tag": "content",
    "expect": {
     "echo_ignored": false,

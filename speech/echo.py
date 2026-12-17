@@ -7,18 +7,31 @@ from __future__ import annotations
 
 import re
 
-_ECHO_STRIP = re.compile(r"[、。！？!?\s「」『』（）()・…\-ー]")
+_ECHO_STRIP = re.compile(r"[、。．.!！？?\s　「」『』（）()・…\-ー〜~,:;']+")
 _HINT_TOKEN = re.compile(
     r"[ァ-ヶー]{2,}|[一-龥]{2,}[ぁ-ん]{0,3}|[一-龥][ぁ-ん]{2,3}|[A-Za-z0-9]{2,}|[ぁ-ん]{3,}"
 )
 _TRAIL_PARTICLE = re.compile(r"(の|は|が|を|に|と|も|で|へ|や|から|まで)$")
 
 ECHO_COMPARE_LIMIT = 4
+ECHO_HOST_WINDOW = 3  # 直近ホスト発話の比較窓
 NEAR_FULL_MIN_LEN = 10
 NEAR_FULL_MIN_RATIO = 0.80
-SUBSTR_ECHO_MIN_LEN = 8
+SUBSTR_ECHO_MIN_LEN = 8  # 文中部分一致（短答・6字級フレーズは落とさない）
+SUBSTR_ECHO_PREFIX_MIN_LEN = 6  # ホスト先頭からの TTS 漏れ
 SUBSTR_ECHO_MIN_WORDS_EN = 3
 CHOICE_OPT_MAX_LEN = 12
+
+
+def _kata_to_hira(s: str) -> str:
+    out = []
+    for ch in s or "":
+        o = ord(ch)
+        if 0x30A1 <= o <= 0x30F6:
+            out.append(chr(o - 0x60))
+        else:
+            out.append(ch)
+    return "".join(out)
 
 SHORT_KEEP = frozenset({
     "ある", "あるよ", "あります", "ない", "ないよ", "うん", "ええ", "はい", "そう",
@@ -28,7 +41,10 @@ SHORT_KEEP = frozenset({
 
 
 def norm_echo(s: str) -> str:
-    return _ECHO_STRIP.sub("", (s or "")).lower()
+    """句読点除去・カタカナ→ひらがな・小文字化。"""
+    t = _ECHO_STRIP.sub("", (s or ""))
+    t = _kata_to_hira(t)
+    return t.lower()
 
 
 def tokenize_hint(s: str) -> list[str]:
@@ -171,13 +187,18 @@ def is_echo(
     *,
     limit: int = ECHO_COMPARE_LIMIT,
 ) -> bool:
-    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・狭い選択肢だけ捨てない。"""
+    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・狭い選択肢だけ捨てない。
+
+    直近ホスト（既定3本）に対し、句読点・カナ・大文字を正規化して断片漏れを検出。
+    """
     if is_short_keep_answer(heard):
         return False
     g = norm_echo(heard)
     if not g:
         return False
-    hosts = echo_compare_targets(cur_speech, recent_speech, limit=limit)
+    # 直近ホスト窓（cur + recent）を最大 ECHO_HOST_WINDOW 本に絞る
+    hosts = echo_compare_targets(cur_speech, recent_speech, limit=max(limit, ECHO_HOST_WINDOW))
+    hosts = hosts[:ECHO_HOST_WINDOW]
     if is_protected_choice_answer(heard, hosts):
         return False
     for host in hosts:
@@ -185,10 +206,19 @@ def is_echo(
             return True
         if is_contiguous_substr_echo(host, heard):
             return True
+        h = norm_echo(host)
+        if not h or not g:
+            continue
+        # 先頭からの断片漏れ（句読点・カナ正規化後）
+        if len(g) >= SUBSTR_ECHO_PREFIX_MIN_LEN and h.startswith(g):
+            return True
+        # 文中の長め断片
+        if len(g) >= SUBSTR_ECHO_MIN_LEN and g in h:
+            return True
     return False
 
 
-def recent_host_texts(turns: list[dict] | None, *, limit: int = ECHO_COMPARE_LIMIT) -> list[str]:
+def recent_host_texts(turns: list[dict] | None, *, limit: int = ECHO_HOST_WINDOW) -> list[str]:
     out: list[str] = []
     for t in reversed(turns or []):
         if t.get("role") != "host":

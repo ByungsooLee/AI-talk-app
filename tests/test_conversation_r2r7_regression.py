@@ -225,5 +225,96 @@ class R10CountingTests(unittest.TestCase):
         self.assertEqual((pack.get("ai") or {}).get("state"), "closing_short_only")
 
 
+class ShowNameClosingAllowlistTests(unittest.TestCase):
+    """R7/R9: 番組名・話題題・ゲスト名を含む普通の締めは創作不合格にしない。"""
+
+    TOPIC = {
+        "id": "t_show",
+        "title": "机のマグカップに刺さった鉛筆",
+        "summary": "",
+        "viewpoints": [], "questions": [], "tags": [], "neta": [],
+        "source": "notion",
+    }
+
+    def test_show_topic_guest_names_allowed_in_closing(self):
+        s = FreeTalkSession(self.TOPIC, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.guest_name = "みどり"
+        s.turns.append({"role": "listener", "text": "部活の帰りに聴いてた"})
+        for line in (
+            "ティーテンダーの時間、ありがとう。きょうはここまで。",
+            "Tea Tender、きょうもありがとう。",
+            "きょうの話題「机のマグカップに刺さった鉛筆」を聞けてよかったです。",
+            "みどりさん、きょうはありがとう。ここまで。",
+        ):
+            self.assertFalse(s._closing_invents_ungrounded_facts(line), line)
+
+        s_en = FreeTalkSession(self.TOPIC, lang="en", llm="mock", lottery=False, cost_mode="free")
+        s_en.guest_name = "Midori"
+        s_en.turns.append({"role": "listener", "text": "I listen on the ride home"})
+        self.assertFalse(s_en._closing_invents_ungrounded_facts(
+            "Thanks for being here on Tea Tender today."
+        ))
+        self.assertFalse(s_en._closing_invents_ungrounded_facts(
+            "Thanks for Midori's time today. Bye for now."
+        ))
+
+
+class SubstringNameKeepTests(unittest.TestCase):
+    """R7/R9: 場所/時間語の部分一致で名前を落とさない。"""
+
+    def test_names_with_place_time_chars_kept(self):
+        from freetalk import lottery_topics
+        for raw, lang in (
+            ("山本", "ja"), ("海斗", "ja"), ("朝倉", "ja"), ("夜叉", "ja"), ("家康", "ja"),
+            ("Parker", "en"), ("Nightingale", "en"),
+            ("산", "ko"), ("준", "ko"),
+        ):
+            self.assertEqual(lottery_topics.extract_guest_name(raw, lang), raw, raw)
+
+    def test_whole_place_time_still_rejected(self):
+        from freetalk import lottery_topics
+        for raw, lang in (
+            ("山", "ja"), ("海", "ja"), ("朝", "ja"), ("家", "ja"), ("うち", "ja"),
+            ("park", "en"), ("home", "en"), ("night", "en"),
+            ("집", "ko"), ("밤", "ko"), ("집이요", "ko"),
+        ):
+            self.assertIsNone(lottery_topics.extract_guest_name(raw, lang), raw)
+
+
+class OkLlmNotReplacedByTemplateTests(unittest.TestCase):
+    """R9: LLM state=ok の通常反応は定型で置き換えない。"""
+
+    def test_ok_reaction_kept_despite_negation_heuristic(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "特にない"})
+        s.last_ai = {"state": "ok", "provider": "gemini", "calls": 1, "max_calls": 30}
+        llm_line = "近いものか、まだ特にないままか、どちらですか？"
+        # 否定後でも ok なら定型差し替えしない（ヒューリスティック定型にしない）
+        pack = s._emit_host(
+            llm_line, phase="react", invite=True, from_llm=True,
+            reason="", summary_update="",
+        )
+        self.assertEqual(pack.get("text"), llm_line)
+        self.assertEqual((pack.get("ai") or {}).get("state"), "ok")
+
+
+class EchoFragmentNoLlmTests(unittest.TestCase):
+    """R9: ホスト断片のエコーは LLM を呼ばない。"""
+
+    def test_host_fragment_echo_ignored_zero_calls(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(listener="みどり")
+        host = (s.turns[-1].get("text") if s.turns else "") or ""
+        # ホスト文の前方断片
+        frag = host[:12] if len(host) >= 12 else host
+        if len(frag) < 6:
+            self.skipTest("host too short for fragment test")
+        before = s.calls
+        pack = s.next_chunk(listener=frag)
+        self.assertTrue(pack.get("echo_ignored"))
+        self.assertEqual(s.calls, before)
+
+
 if __name__ == "__main__":
     unittest.main()

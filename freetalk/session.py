@@ -905,13 +905,20 @@ class FreeTalkSession:
             ):
                 return name
             return None
-        # EN: I'm X / Call me X / you can call me / my name's / I go by / It's X here
+        # EN: I'm X / Call me X / you can call me / my name's / I go by（大文字小文字無視）
         if re.search(
-            r"(i(?:'m| am)|call me|you can call me|i go by|my name|it'?s\s+\w+(\s+here)?)",
+            r"(i(?:'m| am)|call me|you can call me|i go by|my name)",
             t, re.I,
         ):
             return name
-        # KO: X예요 / 제 이름은 X / …라고 불러 주세요
+        # EN: It's NAME / NAME here（固有名は先頭大文字のまま判定）
+        if re.search(
+            r"(it'?s\s+[A-Z][a-zA-Z0-9_\-]+(?:\s+here)?|"
+            r"\b[A-Z][a-zA-Z0-9_\-]{1,20}\s+here\b)",
+            t,
+        ):
+            return name
+        # KO: X예요 / 제 이름은 X / …라고 불러 주세요（집이요 等の短答は extract 側で拒否）
         if re.search(r"(입니다|이에요|예요|라고\s*해|불러|제\s*이름은)", t):
             return name
         if len(compact) <= len(name) + 2:
@@ -2766,24 +2773,30 @@ class FreeTalkSession:
         text = self._strip_parrot_opener(text or "")
         text = self._strip_extra_questions(text)
         text = self._sanitize_speech_brackets(text)
+        llm_ok = from_llm and (self.last_ai or {}).get("state") in ("ok", None)
         if phase != "closing":
-            text, neg_over = self._constrain_after_guest_negation(text)
-            if neg_over and from_llm:
-                self._mark_template_override("template_override")
-            text, stt_over = self._constrain_stt_premise(text)
-            if stt_over and from_llm:
-                self._mark_template_override("template_override")
+            # 通常の LLM ok 出力は定型で置き換えない。無効／空（state!=ok）のときだけ定型。
+            if not llm_ok:
+                text, neg_over = self._constrain_after_guest_negation(text)
+                if neg_over and from_llm:
+                    self._mark_template_override("template_override")
+                text, stt_over = self._constrain_stt_premise(text)
+                if stt_over and from_llm:
+                    self._mark_template_override("template_override")
+            else:
+                # ok 時は語のすり替わりなどソフト修正のみ（state は ok のまま）
+                text, _ = self._constrain_stt_premise(text)
             text = self._sanitize_speech_brackets(text)
             # ゲストがホストに聞いたとき: LLM の有効出力はそのまま使う。
-            # 定型差し替えは LLM 失敗／非 LLM 経路だけで、通常の ok 行は上書きしない。
             if (
-                (not from_llm or (self.last_ai or {}).get("state") not in ("ok", None))
+                not llm_ok
                 and self._guest_asked_about_host()
                 and self._host_claims_personal_experience(text)
             ):
                 text = self._deflect_host_self_ask()
                 self._mark_template_override("template_override")
-            text = self._avoid_repeat_host_line(text)
+            if not llm_ok:
+                text = self._avoid_repeat_host_line(text)
         if phase == "closing":
             if not from_llm:
                 if not (text or "").strip():

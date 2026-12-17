@@ -804,9 +804,11 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
 
         reject = [
             ("駅で", "ja"), ("朝に", "ja"), ("公園", "ja"), ("カフェで", "ja"), ("夜まで", "ja"),
-            ("山", "ja"), ("海", "ja"), ("朝", "ja"), ("夜", "ja"), ("家", "ja"),
-            ("park", "en"), ("home", "en"), ("night", "en"), ("Park", "en"),
+            ("山", "ja"), ("海", "ja"), ("朝", "ja"), ("夜", "ja"), ("家", "ja"), ("うち", "ja"),
+            ("park", "en"), ("home", "en"), ("night", "en"), ("Park", "en"), ("Tonight", "en"),
             ("today", "en"), ("학교", "ko"), ("집", "ko"), ("밤", "ko"),
+            ("집이요", "ko"), ("과자요", "ko"), ("아침이요", "ko"),
+            ("It's cold", "en"), ("It's rainy", "en"), ("it's nice", "en"),
         ]
         for raw, lang in reject:
             self.assertIsNone(lottery_topics.extract_guest_name(raw, lang), raw)
@@ -828,6 +830,9 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
             ("My name's Alex", "en", "Alex"),
             ("I go by Riley", "en", "Riley"),
             ("It's Pat here", "en", "Pat"),
+            ("It's Pat", "en", "Pat"),
+            ("Pat here", "en", "Pat"),
+            ("Alex here", "en", "Alex"),
             ("Call me Drew", "en", "Drew"),
             ("준이라고 불러 주세요", "ko", "준"),
             ("제 이름은 민수예요", "ko", "민수"),
@@ -850,12 +855,15 @@ class PlaceTimeNameRejectTests(unittest.TestCase):
         self.assertEqual(s_en._try_late_name("My name's Alex"), "Alex")
         self.assertEqual(s_en._try_late_name("I go by Riley"), "Riley")
         self.assertEqual(s_en._try_late_name("It's Pat here"), "Pat")
+        self.assertEqual(s_en._try_late_name("Alex here"), "Alex")
+        self.assertIsNone(s_en._try_late_name("It's cold"))
         self.assertIsNone(s_en._try_late_name("yeah"))
         self.assertIsNone(s_en._try_late_name("I was listening to music"))
 
         s_ko = FreeTalkSession(SONG, lang="ko", llm="mock", lottery=False, cost_mode="free")
         self.assertEqual(s_ko._try_late_name("준이라고 불러 주세요"), "준")
         self.assertEqual(s_ko._try_late_name("제 이름은 민수예요"), "민수")
+        self.assertIsNone(s_ko._try_late_name("집이요"))
         self.assertIsNone(s_ko._try_late_name("네"))
         self.assertIsNone(s_ko._try_late_name("알겠습니다"))
 

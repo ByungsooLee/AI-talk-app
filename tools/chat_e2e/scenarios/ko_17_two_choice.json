@@ -12,7 +12,7 @@
    }
   },
   {
-   "say": "빵 부스러기 과자가 생각나요",
+   "say": "지우개 가루가 과자 부스러기처럼 보여요",
    "tag": "content",
    "expect": {
     "echo_ignored": false,
