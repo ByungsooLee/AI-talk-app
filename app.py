@@ -323,11 +323,25 @@ class AppState:
         listener = str(body.get("text") or body.get("listener") or "")[:MAX_FIELD]
         silence = truthy(body.get("silence"))
         lang = body.get("lang")
+        utterance_id = str(
+            body.get("utterance_id") or body.get("client_utterance_id") or ""
+        ).strip() or None
+        supersedes = str(
+            body.get("supersedes") or body.get("cancel_utterance_id") or ""
+        ).strip() or None
         if truthy(body.get("wrap_up") or body.get("wrap")):
             sess.request_wrap()
         with self.lock:
             # C2: 同期プリフェッチ廃止 — ゲストターンで LLM は最大1回
-            res = sess.next_chunk(listener or None, silence=silence, lang=lang)
+            res = sess.next_chunk(
+                listener or None,
+                silence=silence,
+                lang=lang,
+                utterance_id=utterance_id,
+                supersedes=supersedes,
+            )
+        if utterance_id:
+            res["utterance_id"] = utterance_id
         res.update(mode="freetalk", autoplay_music=False, prefetch_ready=False)
         try:
             sid = getattr(sess, "session_id", None) or body.get("session_id")

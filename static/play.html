@@ -247,6 +247,10 @@
           <p class="hint"><a href="/usage" target="_blank" rel="noopener">利用分析（実測・予測）</a></p>
         </details>
         <label class="chk"><input type="checkbox" id="setSpeechDebug"> デバッグログを表示</label>
+        <label class="field">TTS終了後ガード (ms)
+          <input type="number" id="setPostTtsGuardMs" min="0" max="2500" step="50" placeholder="900（開口は1200）">
+        </label>
+        <p class="hint">空欄で既定（通常900／開口1200）。localStorage <code>ttp_post_tts_guard_ms</code></p>
         <div id="speechDebugBox" class="speech-debug hidden">
           <pre id="speechDebugLog" class="speech-debug-log" aria-live="polite"></pre>
           <div class="notion-row">

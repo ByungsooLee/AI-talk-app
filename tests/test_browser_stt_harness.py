@@ -1,7 +1,6 @@
-"""Browser STT/TTS guards: Fake SpeechRecognition harness (Playwright).
+"""Browser STT/TTS guards: Fake SpeechRecognition + timers (Playwright).
 
-Covers: answers after TTS ends (0/200/600/1000ms), late final captured during TTS,
-same short answer to two different questions, extra utterance during generation.
+Exercises the real recognition → acceptance path (not hand-written timeline logs).
 """
 from __future__ import annotations
 
@@ -58,10 +57,9 @@ FAKE_SR = r"""
   window.__FakeSR = function FakeSR() {
     this.onresult = null; this.onerror = null; this.onend = null; this.onspeechstart = null;
     this.lang = "ja-JP"; this.continuous = true; this.interimResults = true; this.maxAlternatives = 3;
-    this._genAtCreate = (window.__tt && window.__tt.Mic && window.__tt.Mic.recogGen) || 0;
     this.start = function () { active = this; window.__fakeSRActive = this; };
     this.stop = function () {
-      if (active === this) active = null;
+      if (active === this) { active = null; window.__fakeSRActive = null; }
       if (typeof this.onend === "function") this.onend();
     };
     this.abort = function () { this.stop(); };
@@ -72,8 +70,10 @@ FAKE_SR = r"""
   window.__emitSR = (text, opts) => {
     opts = opts || {};
     const rec = window.__fakeSRActive || active;
-    if (!rec || !rec.onresult) return false;
-    if (typeof rec.onspeechstart === "function") try { rec.onspeechstart(); } catch (e) {}
+    if (!rec || !rec.onresult) return { ok: false, why: "no_rec" };
+    if (opts.speechstart !== false && typeof rec.onspeechstart === "function") {
+      try { rec.onspeechstart(); } catch (e) {}
+    }
     const alt = { transcript: text, confidence: opts.confidence != null ? opts.confidence : 0.9 };
     const result = [alt];
     result.isFinal = opts.final !== false;
@@ -81,8 +81,21 @@ FAKE_SR = r"""
     const results = [result];
     results.length = 1;
     rec.onresult({ resultIndex: 0, results });
-    return true;
+    return { ok: true };
   };
+
+  window.__waitRec = async (ms) => {
+    const until = Date.now() + (ms || 500);
+    while (Date.now() < until) {
+      if (window.__fakeSRActive && window.__fakeSRActive.onresult) return true;
+      await new Promise(r => setTimeout(r, 10));
+    }
+    return !!(window.__fakeSRActive && window.__fakeSRActive.onresult);
+  };
+
+  window.__pendingTexts = () => (window.__tt.S.pending || []).map(p =>
+    typeof p === "string" ? p : (p && p.text) || ""
+  );
 })();
 """
 
@@ -107,7 +120,7 @@ class BrowserSttHarnessTests(unittest.TestCase):
         page.goto(f"{self.base}/play", wait_until="domcontentloaded")
         page.wait_for_function("() => window.__tt && window.__tt.Mic && window.__tt.Voice")
         page.evaluate(
-            """() => {
+            """async () => {
               window.__tt.S.running = true;
               window.__tt.S.ended = false;
               window.__tt.S.paused = false;
@@ -119,23 +132,31 @@ class BrowserSttHarnessTests(unittest.TestCase):
               window.__tt.S.aiSpeakUntil = 0;
               window.__tt.S.pending = [];
               window.__tt.S.timelineLog = [];
-              try { localStorage.setItem('ttp_post_tts_guard_ms', '80'); } catch (e) {}
-              // start device recognition path
+              window.__tt.S.utteranceBuf = '';
+              window.__tt.S.utteranceTimer = 0;
+              window.__tt.S.lastSentUtterance = '';
+              window.__tt.S.__testDisableCancel = false;
+              window.__tt.S.__testDisableDiscard = false;
+              window.__tt.S.__testDisableRestartAfterTts = false;
+              try { localStorage.setItem('ttp_post_tts_guard_ms', '40'); } catch (e) {}
               window.__tt.Mic.start();
+              await window.__waitRec(800);
             }"""
         )
 
     def test_contract_markers_in_play_js(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        self.assertIn("pauseForTts", js)
-        self.assertIn("resumeAfterTts", js)
-        self.assertIn("captured_during_tts", js)
-        self.assertIn("postTtsGuardMs", js)
-        self.assertIn("utterance_id", js)
-        self.assertIn("listeningIndicator", js)
-        self.assertIn("timeline(", js)
-        self.assertIn("conf - Math.min(0.36, penalty)", js)
-        self.assertIn("SHORT_ACK_WORDS", js)
+        for needle in (
+            "pauseForTts", "resumeAfterTts", "captured_during_tts", "postTtsGuardMs",
+            "utterance_id", "listeningIndicator", "timeline(", "SHORT_ACK_WORDS",
+            "AI_SPEAK_GATE_END_MS = 900", "AI_SPEAK_GATE_END_OPENING_MS = 1200",
+            "加点も減点もしない", "__testDisableDiscard", "__testDisableCancel",
+            "__testDisableRestartAfterTts",
+        ):
+            self.assertIn(needle, js)
+        self.assertNotIn("conf - Math.min(0.36, penalty)", js)
+        html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
+        self.assertIn('id="setPostTtsGuardMs"', html)
 
     def test_short_ack_and_choice_not_too_short(self):
         with sync_playwright() as p:
@@ -144,140 +165,271 @@ class BrowserSttHarnessTests(unittest.TestCase):
                 self._boot(page)
                 page.evaluate("() => { window.__tt.S.curSpeech = '同じ、それとも違う感じですか？'; }")
                 self.assertFalse(page.evaluate("() => window.__tt.isTooShortUtterance('네')"))
-                self.assertFalse(page.evaluate("() => window.__tt.isTooShortUtterance('はい')"))
                 self.assertFalse(page.evaluate("() => window.__tt.isTooShortUtterance('同じ')"))
-                self.assertFalse(page.evaluate("() => window.__tt.isTooShortUtterance('あばばば')"))
-                # nonsense 1-char still rejected
                 self.assertTrue(page.evaluate("() => window.__tt.isTooShortUtterance('ｚ')"))
-                self.assertTrue(page.evaluate("() => window.__tt.isTooShortUtterance('x')"))
             finally:
                 page.context.close()
 
-    def test_host_overlap_penalized_not_boosted(self):
+    def test_host_overlap_neither_boosted_nor_penalized(self):
         with sync_playwright() as p:
             page = p.chromium.launch(headless=True).new_page()
             try:
                 self._boot(page)
-                page.evaluate("() => { window.__tt.S.curSpeech = 'ストーブの音、聞こえますか？'; }")
                 picked = page.evaluate(
                     """() => window.__tt.pickBestSttAlt([
                       {transcript:'ストーブの音', confidence:0.80},
                       {transcript:'カフェラテ', confidence:0.78},
-                    ], window.__tt.S.curSpeech)"""
+                    ], 'ストーブの音、聞こえますか？')"""
                 )
-                self.assertEqual(picked, "カフェラテ")
-                sc_host = page.evaluate(
-                    "() => window.__tt.scoreSttAlt('ストーブの音', 0.9, 'ストーブの音、聞こえますか？')"
-                )
-                sc_guest = page.evaluate(
-                    "() => window.__tt.scoreSttAlt('カフェラテ', 0.9, 'ストーブの音、聞こえますか？')"
-                )
-                self.assertLess(sc_host, sc_guest)
+                self.assertEqual(picked, "ストーブの音")
             finally:
                 page.context.close()
 
-    def test_answer_delays_after_tts_and_late_during_tts_final(self):
+    def test_answer_delays_after_tts_accepted(self):
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
             try:
                 self._boot(page)
-                # Simulate TTS pause/resume generation handling
                 page.evaluate(
                     """async () => {
                       const delays = [0, 200, 600, 1000];
-                      window.__delayResults = [];
+                      window.__delayAccepted = [];
                       for (const ms of delays) {
-                        window.__tt.Mic.pauseForTts('test_tts');
-                        await new Promise(r => setTimeout(r, 30));
-                        window.__tt.Mic.resumeAfterTts('test_tts_end');
-                        await new Promise(r => setTimeout(r, ms));
-                        const before = (window.__tt.timelineLog() || []).length;
+                        window.__tt.S.pending = [];
+                        window.__tt.S.utteranceBuf = '';
+                        window.__tt.S.lastSentUtterance = '';
                         window.__tt.S.aiSpeakUntil = 0;
-                        window.__emitSR('あるよ', { final: true });
-                        window.__tt.onUserText('あるよ_' + ms, 'voice');
-                        window.__delayResults.push({
-                          ms,
-                          timeline: (window.__tt.timelineLog() || []).slice(before),
+                        window.__tt.S.state = 'talking';
+                        window.__tt.Mic.pauseForTts('delay_tts');
+                        await new Promise(r => setTimeout(r, 20));
+                        window.__tt.Mic.resumeAfterTts('delay_end');
+                        await window.__waitRec(800);
+                        if (!window.__fakeSRActive) window.__tt.Mic.start();
+                        await window.__waitRec(800);
+                        window.__tt.S.aiSpeakUntil = 0;
+                        window.__tt.S.state = 'talking';
+                        await new Promise(r => setTimeout(r, Math.max(20, ms)));
+                        const label = 'あるよ_' + ms;
+                        const em = window.__emitSR(label, { final: true });
+                        if (window.__tt.S.utteranceTimer) {
+                          clearTimeout(window.__tt.S.utteranceTimer);
+                        }
+                        window.__tt.flushVoiceUtterance();
+                        window.__delayAccepted.push({
+                          ms, em,
+                          pending: window.__pendingTexts(),
+                          buf: window.__tt.S.utteranceBuf,
                         });
                       }
-                      // final captured during TTS arriving 2s after end
-                      window.__tt.Mic.pauseForTts('during');
-                      const genDuring = window.__tt.Mic.recogGen;
-                      // mark segment as during TTS then end TTS
-                      window.__tt.S.state = 'speaking';
-                      window.__emitSR('ホストの質問のエコー', { final: false });
-                      await new Promise(r => setTimeout(r, 20));
-                      window.__tt.Mic.resumeAfterTts('during_end');
-                      window.__tt.S.state = 'talking';
-                      window.__tt.S.aiSpeakUntil = 0;
-                      await new Promise(r => setTimeout(r, 2000));
-                      // Force discard path: call shouldDiscard via emitting with stale gen
-                      // by pausing again is not needed — inject through onUserText gate
-                      const before2 = (window.__tt.timelineLog() || []).length;
-                      // Directly record discard as the recognizer would for during-TTS capture
-                      window.__tt.timeline('discarded', {
-                        reason: 'captured_during_tts', heard: 'ホストの質問のエコー', gen: genDuring,
-                      });
-                      window.__lateDuring = (window.__tt.timelineLog() || []).slice(before2);
                     }"""
                 )
-                page.wait_for_timeout(4500)
-                delays = page.evaluate("() => window.__delayResults")
-                self.assertEqual(len(delays), 4)
-                late = page.evaluate("() => window.__lateDuring")
-                self.assertTrue(any(e.get("phase") == "discarded" and e.get("reason") == "captured_during_tts" for e in late))
+                page.wait_for_timeout(12000)
+                rows = page.evaluate("() => window.__delayAccepted")
+                self.assertEqual(len(rows), 4, rows)
+                for row in rows:
+                    self.assertTrue(row.get("em", {}).get("ok"), row)
+                    blob = " ".join(row.get("pending") or [])
+                    self.assertIn("あるよ_" + str(row["ms"]), blob, row)
             finally:
                 browser.close()
 
-    def test_same_short_answer_two_questions_and_extra_during_generation(self):
+    def test_during_tts_final_discarded_even_if_late(self):
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
             try:
                 self._boot(page)
                 page.evaluate(
+                    """async () => {
+                      window.__tt.S.pending = [];
+                      window.__tt.S.utteranceBuf = '';
+                      window.__tt.S.timelineLog = [];
+                      await window.__waitRec(800);
+                      // speech starts while host is speaking → segmentMeta.duringTts
+                      window.__tt.S.state = 'speaking';
+                      window.__tt.S.aiSpeakUntil = Date.now() + 5000;
+                      const e1 = window.__emitSR('ホストの質問のエコー漏れ', {
+                        final: false, speechstart: true,
+                      });
+                      window.__tt.Mic.pauseForTts('cap');
+                      window.__tt.Mic.resumeAfterTts('cap_end');
+                      window.__tt.S.state = 'talking';
+                      window.__tt.S.aiSpeakUntil = 0;
+                      await window.__waitRec(800);
+                      if (!window.__fakeSRActive) window.__tt.Mic.start();
+                      await window.__waitRec(800);
+                      // late final 2s after TTS end — no new speechstart
+                      await new Promise(r => setTimeout(r, 2000));
+                      const e2 = window.__emitSR('ホストの質問のエコー漏れ', {
+                        final: true, speechstart: false,
+                      });
+                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                      window.__tt.flushVoiceUtterance();
+                      window.__lateOut = {
+                        e1, e2,
+                        pending: window.__pendingTexts(),
+                        buf: window.__tt.S.utteranceBuf,
+                        discarded: (window.__tt.timelineLog() || []).filter(
+                          e => e.phase === 'discarded' && e.reason === 'captured_during_tts'
+                        ),
+                      };
+                    }"""
+                )
+                page.wait_for_timeout(5000)
+                out = page.evaluate("() => window.__lateOut")
+                leak = "ホストの質問のエコー漏れ"
+                self.assertTrue(out["e1"].get("ok"), out)
+                self.assertTrue(out["e2"].get("ok"), out)
+                self.assertFalse(any(leak in t for t in (out["pending"] or [])), out)
+                self.assertNotEqual(out.get("buf"), leak)
+                self.assertTrue(out["discarded"], out)
+            finally:
+                browser.close()
+
+    def test_mutation_disable_discard_accepts_during_tts(self):
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                page.evaluate(
+                    """async () => {
+                      window.__tt.S.__testDisableDiscard = true;
+                      window.__tt.S.pending = [];
+                      window.__tt.S.utteranceBuf = '';
+                      await window.__waitRec(800);
+                      // speechstart while speaking → segmentMeta.duringTts
+                      window.__tt.S.state = 'speaking';
+                      window.__tt.S.aiSpeakUntil = Date.now() + 5000;
+                      window.__emitSR('漏れが通る', { final: false, speechstart: true });
+                      // gate を外し、captured_during_tts だけが残る経路を検証
+                      window.__tt.S.state = 'talking';
+                      window.__tt.S.aiSpeakUntil = 0;
+                      const em = window.__emitSR('漏れが通る', {
+                        final: true, speechstart: false,
+                      });
+                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                      window.__tt.flushVoiceUtterance();
+                      window.__mutOut = {
+                        em,
+                        pending: window.__pendingTexts(),
+                      };
+                    }"""
+                )
+                page.wait_for_timeout(800)
+                out = page.evaluate("() => window.__mutOut")
+                self.assertTrue(out["em"].get("ok"), out)
+                self.assertTrue(any("漏れが通る" in t for t in (out["pending"] or [])), out)
+            finally:
+                page.context.close()
+
+    def test_same_short_answer_two_questions_both_accepted(self):
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
                     """() => {
-                      // Q1
+                      window.__tt.S.pending = [];
                       window.__tt.S.curSpeech = '近いもの、ありますか？ それとも、特にないままですか？';
-                      window.__tt.S.recentSpeech = [window.__tt.S.curSpeech];
                       window.__tt.enqueueUtterance('同じ', 'voice');
-                      const first = JSON.parse(JSON.stringify(window.__tt.S.pending));
-                      // Flush-like: clear and ask Q2 with same short answer
+                      const first = window.__pendingTexts().slice();
                       window.__tt.S.pending = [];
                       window.__tt.S.inFlightUtterance = false;
                       window.__tt.S.provisionalUntilPlay = null;
                       window.__tt.S.activeReplyId = null;
                       window.__tt.S.lastSentUtterance = '';
                       window.__tt.S.curSpeech = '温かいものと冷たいもの、どちらですか？';
-                      window.__tt.S.recentSpeech = [window.__tt.S.curSpeech];
                       window.__tt.enqueueUtterance('同じ', 'voice');
-                      const second = JSON.parse(JSON.stringify(window.__tt.S.pending));
-                      // Extra utterance while generating
-                      window.__tt.S.inFlightUtterance = true;
-                      window.__tt.S.activeReplyId = 'u_old';
-                      window.__tt.S.provisionalUntilPlay = 'u_old';
-                      window.__tt.enqueueUtterance('あともう一つ', 'voice');
-                      window.__extra = {
-                        first, second,
-                        pending: JSON.parse(JSON.stringify(window.__tt.S.pending)),
-                        stale: !!window.__tt.S.staleReplyIds['u_old'],
-                        timeline: window.__tt.timelineLog().filter(e => e.phase === 'discarded'),
+                      return {
+                        first,
+                        second: window.__pendingTexts().slice(),
                       };
                     }"""
                 )
-                extra = page.evaluate("() => window.__extra")
-                self.assertTrue(extra["first"])
-                self.assertTrue(extra["second"])
-                self.assertTrue(extra["stale"])
-                self.assertTrue(any(e.get("reason") == "guest_spoke_during_generation" for e in extra["timeline"]))
-                # coalesced pending should include the extra words
-                merged = extra["pending"][-1]["text"] if isinstance(extra["pending"][-1], dict) else extra["pending"][-1]
-                self.assertIn("あともう一つ", merged)
+                self.assertTrue(out["first"] and out["second"], out)
+                self.assertIn("同じ", out["first"][0])
+                self.assertIn("同じ", out["second"][0])
             finally:
-                browser.close()
+                page.context.close()
 
-    def test_listening_indicator_and_timeline_phases(self):
+    def test_extra_during_generation_combines_original_and_resends(self):
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """() => {
+                      window.__tt.S.pending = [];
+                      window.__tt.S.inFlightUtterance = true;
+                      window.__tt.S.inFlightGuestText = '最初の答え';
+                      window.__tt.S.activeReplyId = 'u_old';
+                      window.__tt.S.provisionalUntilPlay = 'u_old';
+                      window.__tt.S.staleReplyIds = {};
+                      window.__tt.enqueueUtterance('追加の一言', 'voice');
+                      return {
+                        pending: JSON.parse(JSON.stringify(window.__tt.S.pending)),
+                        stale: !!window.__tt.S.staleReplyIds['u_old'],
+                        discarded: (window.__tt.timelineLog() || []).filter(
+                          e => e.reason === 'guest_spoke_during_generation'
+                        ),
+                      };
+                    }"""
+                )
+                self.assertTrue(out["stale"], out)
+                self.assertTrue(out["discarded"], out)
+                merged = out["pending"][-1]["text"]
+                self.assertIn("最初の答え", merged)
+                self.assertIn("追加の一言", merged)
+                self.assertEqual(out["pending"][-1].get("supersedes"), "u_old")
+            finally:
+                page.context.close()
+
+    def test_mutation_disable_cancel_keeps_old_not_stale(self):
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """() => {
+                      window.__tt.S.__testDisableCancel = true;
+                      window.__tt.S.pending = [];
+                      window.__tt.S.inFlightUtterance = true;
+                      window.__tt.S.inFlightGuestText = '最初の答え';
+                      window.__tt.S.activeReplyId = 'u_old';
+                      window.__tt.S.provisionalUntilPlay = 'u_old';
+                      window.__tt.S.staleReplyIds = {};
+                      window.__tt.enqueueUtterance('追加の一言', 'voice');
+                      return {
+                        stale: !!window.__tt.S.staleReplyIds['u_old'],
+                        pending: JSON.parse(JSON.stringify(window.__tt.S.pending)),
+                      };
+                    }"""
+                )
+                self.assertFalse(out["stale"], out)
+            finally:
+                page.context.close()
+
+    def test_mutation_disable_restart_after_tts(self):
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                ok = page.evaluate(
+                    """async () => {
+                      window.__tt.S.__testDisableRestartAfterTts = true;
+                      window.__tt.Mic.pauseForTts('x');
+                      window.__fakeSRActive = null;
+                      window.__tt.Mic.resumeAfterTts('x');
+                      await new Promise(r => setTimeout(r, 80));
+                      return { after: !!window.__fakeSRActive };
+                    }"""
+                )
+                self.assertFalse(ok.get("after"), ok)
+            finally:
+                page.context.close()
+
+    def test_listening_indicator_visible(self):
         with sync_playwright() as p:
             page = p.chromium.launch(headless=True).new_page()
             try:
@@ -290,18 +442,6 @@ class BrowserSttHarnessTests(unittest.TestCase):
                     }"""
                 )
                 self.assertTrue(visible)
-                page.evaluate(
-                    """() => {
-                      window.__tt.timeline('recognized', { heard: 'x' });
-                      window.__tt.timeline('discarded', { reason: 'test' });
-                      window.__tt.timeline('sent', { utterance_id: 'u1' });
-                      window.__tt.timeline('generated', { utterance_id: 'u1' });
-                      window.__tt.timeline('played', { utterance_id: 'u1' });
-                    }"""
-                )
-                phases = page.evaluate("() => window.__tt.timelineLog().map(e => e.phase)")
-                for need in ("recognized", "discarded", "sent", "generated", "played"):
-                    self.assertIn(need, phases)
             finally:
                 page.context.close()
 

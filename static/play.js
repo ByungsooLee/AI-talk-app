@@ -666,6 +666,7 @@
     return typeof item === "string" ? null : (item.id || null);
   }
   function invalidateInFlightReply(reason) {
+    if (S.__testDisableCancel) return; // harness mutation
     const id = S.activeReplyId || S.provisionalUntilPlay;
     if (id) {
       S.staleReplyIds[id] = reason || "stale";
@@ -1429,9 +1430,9 @@
     }
     return out;
   }
-  /** 候補スコア：confidence − 直前ホスト発話との重なりペナルティ（ホスト由来ブーストはしない）。 */
+  /** 候補スコア：confidence のみ（ホスト語との重なりで加点も減点もしない）。 */
   function scoreSttAlt(transcript, confidence, hostText) {
-    // ホスト語との重なりで加点も減点もしない（二択の本物答えが不利にならない）。
+    // 二択の本物答えがホスト語を含む場合に不利にならない。
     // TTS 漏れは recog gen / echo / gate 側で落とす。
     void hostText;
     void transcript;
@@ -1480,6 +1481,7 @@
       pausedForTts = false;
       bumpRecogGen(reason || "tts_end");
       markAiSpeakEnd();
+      if (S.__testDisableRestartAfterTts) return; // harness mutation
       if (wantRec && S.running && !S.ended && !useLiveEngine()) {
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
         restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
@@ -1492,6 +1494,7 @@
       };
     }
     function shouldDiscardResult(kind, heard) {
+      if (S.__testDisableDiscard) return false; // harness mutation
       if (segmentMeta.duringTts || (segmentMeta.gen && segmentMeta.gen <= ttsCaptureGen && ttsCaptureGen > 0)) {
         timeline("discarded", {
           reason: "captured_during_tts", kind, heard: String(heard || "").slice(0, 80),
@@ -2080,29 +2083,41 @@
       return;
     }
     const voiceOpts = (how === "voice") ? { voice: true } : null;
-    // 生成中／キュー待ちのホスト返答は仮扱い → 追加発話で無効化し結合送信
+    // 生成中／キュー待ちのホスト返答は仮扱い → 追加発話で無効化し、元発話+追加を結合して再送
     if (S.pending.length || S.inFlightUtterance || S.state === "thinking" || S.provisionalUntilPlay) {
+      const superseded = S.activeReplyId || S.provisionalUntilPlay || null;
       invalidateInFlightReply("guest_spoke_during_generation");
       let merged = t;
+      let mergeId = nextUtteranceId();
       if (S.pending.length) {
         const lastItem = S.pending[S.pending.length - 1];
         const last = pendingText(lastItem);
-        const lastId = pendingId(lastItem) || nextUtteranceId();
+        mergeId = pendingId(lastItem) || mergeId;
         if (t !== last && !last.endsWith(t)) {
           merged = (last + " " + t).trim();
-          S.pending[S.pending.length - 1] = { text: merged, id: lastId };
         } else {
-          merged = last;
-          S.pending[S.pending.length - 1] = { text: merged, id: lastId };
+          merged = last || t;
         }
+        S.pending[S.pending.length - 1] = {
+          text: merged, id: mergeId, supersedes: superseded || lastItem.supersedes || null,
+        };
       } else {
-        const id = nextUtteranceId();
-        S.pending.push({ text: t, id });
-        merged = t;
+        // 既に送信済みの元発話があっても、元+追加を結合して再送する
+        const orig = String(S.inFlightGuestText || "").trim();
+        if (orig && t !== orig && !orig.endsWith(t)) {
+          merged = (orig + " " + t).trim();
+        } else if (orig) {
+          merged = orig;
+        }
+        S.pending.push({ text: merged, id: mergeId, supersedes: superseded || null });
       }
       if (!updateLastGuestBubble(merged)) add("user", merged, voiceOpts);
-      log("user_text_coalesced", { text: t, merged, how, utterance_id: pendingId(S.pending[S.pending.length - 1]) });
-      timeline("recognized", { heard: t.slice(0, 80), coalesced: merged.slice(0, 80), how });
+      log("user_text_coalesced", {
+        text: t, merged, how, utterance_id: mergeId, supersedes: superseded || null,
+      });
+      timeline("recognized", {
+        heard: t.slice(0, 80), coalesced: merged.slice(0, 80), how, supersedes: superseded || null,
+      });
       setState("thinking");
       wake();
       return;
@@ -2662,6 +2677,7 @@
         const item = S.pending.shift();
         const text = pendingText(item);
         const utteranceId = pendingId(item) || nextUtteranceId();
+        const supersedes = (item && item.supersedes) || null;
         setState("thinking"); userTurnBgm(true);
         S.cutPending = false;
         S.inFlightUtterance = true;
@@ -2671,13 +2687,15 @@
         delete S.staleReplyIds[utteranceId];
         const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
         S.inFlightAbort = ctrl;
-        timeline("sent", { utterance_id: utteranceId, text: text.slice(0, 80) });
+        timeline("sent", { utterance_id: utteranceId, text: text.slice(0, 80), supersedes: supersedes || null });
         let r;
         try {
           r = await api("/api/freetalk/chunk", {
             session_id: S.sid, text, lang: S.lang, wrap_up: S.wrapPending || undefined,
             utterance_id: utteranceId,
             client_utterance_id: utteranceId,
+            supersedes: supersedes || undefined,
+            cancel_utterance_id: supersedes || undefined,
           }, ctrl ? { signal: ctrl.signal } : undefined);
           S.wrapPending = false;
         }
@@ -3081,6 +3099,10 @@
     if ($("setPushToTalk")) $("setPushToTalk").checked = cfg("pushtotalk") === "1";
     $("setTalkBgm").value = cfg("talkbgm") === "mute" ? "mute" : "duck";
     $("setSpeechDebug").checked = cfg("speechdbg") === "1";
+    if ($("setPostTtsGuardMs")) {
+      const g = cfg(POST_TTS_GUARD_LS_KEY);
+      $("setPostTtsGuardMs").value = (g !== "" && g != null) ? String(g) : "";
+    }
     if ($("setSttEngine")) {
       const eng = cfg("stt_engine") || "device";
       $("setSttEngine").value = (eng === "gemini_live") ? "gemini_live" : "device";
@@ -3201,6 +3223,14 @@
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value);
       setLS("duration", $("setDuration").value);
       setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
+      if ($("setPostTtsGuardMs")) {
+        const raw = String($("setPostTtsGuardMs").value || "").trim();
+        if (raw === "") setLS(POST_TTS_GUARD_LS_KEY, "");
+        else {
+          const v = +raw;
+          setLS(POST_TTS_GUARD_LS_KEY, (Number.isFinite(v) && v >= 0 && v <= 2500) ? String(v) : "");
+        }
+      }
       if ($("setSttEngine")) setLS("stt_engine", $("setSttEngine").value || "device");
       if ($("setWebAudioVoice")) setLS("webaudio_voice", $("setWebAudioVoice").checked ? 1 : 0);
       if ($("setTempo")) {
