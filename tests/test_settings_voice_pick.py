@@ -104,10 +104,11 @@ class TtsVoiceQueryParam(unittest.TestCase):
     def test_api_tts_passes_validated_voice(self):
         seen = {}
 
-        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None, tts_style=None):
+        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None, tts_style=None, **kwargs):
             seen["tts_voice"] = tts_voice
             seen["tts_style"] = tts_style
             seen["voice"] = vox
+            seen["speaking_rate"] = kwargs.get("speaking_rate")
             return b"RIFF", "audio/wav"
 
         q = urllib.parse.urlencode({

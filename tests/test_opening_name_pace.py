@@ -104,13 +104,14 @@ class PaceDefaultsTests(unittest.TestCase):
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         self.assertIn('window: "6"', js)
         self.assertIn('value="6"', html)
-        self.assertIn("UTTERANCE_DEBOUNCE_MS = 400", js)
+        self.assertIn("UTTERANCE_DEBOUNCE_MS = 1100", js)
         self.assertIn("splitSentences", js)
         self.assertIn("topicHeader", html)
         self.assertIn("syncTopicHeader", js)
 
     def test_prompt_prefers_short_and_topic(self):
         self.assertIn("1–2 short sentences", SYSTEM_PROMPT)
+        self.assertIn("5–8 seconds", SYSTEM_PROMPT)
         self.assertIn("Stay clearly connected to today's topic", SYSTEM_PROMPT)
 
 

@@ -55,6 +55,12 @@
       }
       const src = c.createBufferSource();
       src.buffer = buf;
+      // playbackRate: Gemini TTS 等で話速を上げる（ピッチは多少上がるが、自然さ優先で rate のみ）
+      let rate = 1;
+      try {
+        rate = Math.max(0.7, Math.min(1.4, +(opts && opts.playbackRate != null ? opts.playbackRate : 1) || 1));
+      } catch (_) { rate = 1; }
+      try { src.playbackRate.value = rate; } catch (_) {}
       src.connect(vg);
       voiceSrc = src;
       vg.gain.cancelScheduledValues(c.currentTime);
@@ -70,10 +76,11 @@
       const t0 = c.currentTime;
       try { src.start(t0); } catch (_) { finish(); return { ok: false, stop: () => {} }; }
       if (opts && opts.onStart) opts.onStart();
-      log.push({ type: "voice", t: +t0.toFixed(2), dur: +(buf.duration || 0).toFixed(2) });
+      const dur = (buf.duration || 0) / (rate || 1);
+      log.push({ type: "voice", t: +t0.toFixed(2), dur: +dur.toFixed(2), rate });
       return {
         ok: true,
-        duration: buf.duration || 0,
+        duration: dur,
         stop: (fadeSec) => stopVoice(fadeSec != null ? fadeSec : 0.08),
       };
     }

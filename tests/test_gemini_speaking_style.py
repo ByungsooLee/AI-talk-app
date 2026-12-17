@@ -178,7 +178,7 @@ class SpeakingStyleApiAndUi(unittest.TestCase):
     def test_api_tts_passes_style(self):
         seen = {}
 
-        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None, tts_style=None):
+        def fake_synth(vox, txt, *, lang="ja", paid=False, tts_voice=None, tts_style=None, **kwargs):
             seen.update(tts_style=tts_style, tts_voice=tts_voice, voice=vox)
             return b"RIFF", "audio/wav"
 
