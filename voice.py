@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -271,13 +272,23 @@ def clean(text):
     return t
 
 
+# 読み上げ専用。表示ラベルは Latin のままでもよい。
+SHOW_NAME_SPOKEN = {
+    "ja": "ティーテンダー",
+    "en": "Tea Tender",
+    "ko": "티텐더",
+}
+
+
+def normalize_spoken_show_name(text: str, lang: str = "ja") -> str:
+    """TTS 直前の番組名正規化。/tea\\s*tender/i → 言語ごとの読み。"""
+    spoken = SHOW_NAME_SPOKEN.get(lang) or SHOW_NAME_SPOKEN["ja"]
+    return re.sub(r"tea\s*tender", spoken, text or "", flags=re.I)
+
+
 def chirp_pronounce(text: str, lang: str = "ja") -> str:
-    """番組名の読みを安定させる（Chirp 向けエイリアス）。"""
-    t = text or ""
-    # 英語綴りを日本語読みへ（JA）。他言語は teatender のまま自然に。
-    if lang == "ja":
-        t = t.replace("teatender", "ティーテンダー")
-    return t
+    """番組名の読みを安定させる（全 TTS 共通）。"""
+    return normalize_spoken_show_name(text, lang)
 
 
 def aivis_ok(timeout=0.6):
@@ -317,8 +328,8 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None)
     if voice not in VOICES or voice in ("browser", "aida"):
         raise ValueError("voice が不正です")
     text = clean(text)
-    if voice in ("chirp3_hd", "gemini_tts"):
-        text = chirp_pronounce(text, lang)
+    # 全エンジン共通：teatender を言語ごとの読みに揃えてから合成
+    text = normalize_spoken_show_name(text, lang)
     style_id, style_text = ("none", "")
     if voice == "gemini_tts":
         style_id, style_text = resolve_speaking_style(tts_style, lang)
@@ -507,7 +518,7 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None):
 # 固定文での声比較（⚙）。言語ごとに同一テキスト。
 VOICE_COMPARE_LINES = {
     "ja": "きょうはティーテンダーの時間です。短い意見を、ひとつ聞かせてください。",
-    "en": "This is teatender. Tell me one short thought of yours.",
+    "en": "This is Tea Tender. Tell me one short thought of yours.",
     "ko": "오늘은 티텐더 시간이에요. 짧은 생각 하나만 들려주세요.",
 }
 

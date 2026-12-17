@@ -118,7 +118,8 @@ class SpeakingStyleSynthRequest(unittest.TestCase):
         finally:
             voice.CACHE_DIR = old
         part = seen["body"]["contents"][0]["parts"][0]
-        self.assertEqual(part["text"], "hello teatender")
+        self.assertEqual(part["text"], "hello Tea Tender")
+        self.assertNotRegex(part["text"], r"(?i)teatender")
         self.assertNotIn("speechMetadata", part)
         self.assertEqual(
             seen["body"]["generationConfig"]["speechConfig"]["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"],

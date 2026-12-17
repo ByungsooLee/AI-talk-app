@@ -768,7 +768,11 @@ class FreeTalkSession:
             "mode": "freetalk",
             "guest_name": self.guest_name,
             "opening_stage": self.opening_stage,
-            "lottery": {"stage": "warmup", "chat_sec": self.lottery_chat_sec, "enabled": True},
+            "lottery": {
+                "stage": "warmup" if self.lottery_enabled else "off",
+                "chat_sec": self.lottery_chat_sec,
+                "enabled": self.lottery_enabled,
+            },
             "hum": {
                 "enabled": self.hum.enabled,
                 "pick": self.hum.pick,
@@ -874,9 +878,13 @@ class FreeTalkSession:
 
     # ---- public ----
     def start(self) -> dict:
+        """全モード共通：ジングル＋タイトルコール＋名乗り依頼のラジオ開口。
+
+        冒頭くじは話題ボックス抽選のON/OFFのみ。開口そのものはくじ設定に依存しない。
+        """
         self.started_at = self.clock()
         if self.lottery_enabled:
-            # くじ前は話題を深掘りしない（プレースホルダ）
+            # くじ前は話題を深掘りしない（プレースホルダ）。選ばれた話題は抽選後に差し替え。
             if not (self.topic and self.topic.get("source") == "builtin_lottery"):
                 self.topic = {
                     "id": "warmup",
@@ -885,10 +893,8 @@ class FreeTalkSession:
                     "viewpoints": [], "questions": [], "tags": ["warmup"], "neta": [],
                     "source": "warmup",
                 }
-            self.opening_stage = "await_name"
-            return self._opening_radio_pack()
-        self.opening_stage = "off"
-        return self.next_chunk(force_phase="opening")
+        self.opening_stage = "await_name"
+        return self._opening_radio_pack()
 
     def next_chunk(self, listener: str | None = None, *, silence: bool = False,
                    force_phase: str | None = None, lang: str | None = None) -> dict:
@@ -1213,6 +1219,17 @@ class FreeTalkSession:
         t = re.sub(r"\s+", " ", t).strip().strip("\"'")
         # drop emoji
         t = re.sub(r"[\U0001F300-\U0001FAFF]", "", t)
+        # 読み上げ用：teatender → 言語ごとの読み（TTS 側でも再正規化する）
+        try:
+            import voice as voice_mod
+            t = voice_mod.normalize_spoken_show_name(t, self.lang)
+        except Exception:
+            if self.lang == "en":
+                t = re.sub(r"tea\s*tender", "Tea Tender", t, flags=re.I)
+            elif self.lang == "ko":
+                t = re.sub(r"tea\s*tender", "티텐더", t, flags=re.I)
+            else:
+                t = re.sub(r"tea\s*tender", "ティーテンダー", t, flags=re.I)
         return t[:800]
 
     def _theme_plain(self) -> str:
@@ -1312,7 +1329,7 @@ class FreeTalkSession:
         if lang == "en":
             lines = {
                 "opening": (
-                    f"Hi. This is teatender. I'm an AI, and this show is for exchanging views with you. "
+                    f"Hi. This is Tea Tender. I'm an AI, and this show is for exchanging views with you. "
                     f"Is there a moment when something like this comes up for you — {theme}? "
                     f"What crosses your mind in that moment?"
                 ),
@@ -1351,10 +1368,10 @@ class FreeTalkSession:
         else:
             lines = {
                 "opening": (
-                    f"{AIDA_GREETING_JA}"
-                    f"AIの私が話して、あなたと意見を交換するラジオ、ティーテンダーです。"
+                    "どうも、こんにちは。ティーテンダーの時間です。"
+                    "AIの私が話して、あなたと意見を交換するラジオ、ティーテンダーです。"
                     f"{theme}、みたいな瞬間、ありますか。"
-                    f"そのとき、いまの自分は何を思いますか？"
+                    "そのとき、いまの自分は何を思いますか？"
                 ),
                 "develop": (
                     f"参考までに、こんな見方もあります。{v0[:70]}。"

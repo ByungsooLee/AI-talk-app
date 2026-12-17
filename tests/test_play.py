@@ -462,7 +462,11 @@ class Frontend(unittest.TestCase):
         for k in ("LISTEN_DUCK_BGM", "beginUserTurn", "endUserTurn", "userTurnMode", 'key === "voice"'):
             self.assertIn(k, mx)
         self.assertIn('profile: "dandy"', js)
-        self.assertIn('voicebarge: "0"', js)          # 声で割り込みは既定オフ（スピーカーエコー対策）
+        self.assertIn('voicebarge: "1"', js)          # 声で割り込みは既定オン（VAD+エコーキャンセル）
+        self.assertIn("BARGE_VAD_MS", js)
+        self.assertIn("BARGE_FADE_MS", js)
+        self.assertIn("うん、聞いてます", js)
+        self.assertIn("fadeMs", js)
         self.assertIn('talkbgm: "duck"', js)          # 話しかけ中は既定で小さく流す
         self.assertNotIn("spotify", js.lower().replace("// 商用曲は絶対に流さない", ""))
 

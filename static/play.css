@@ -648,6 +648,10 @@ input[type="range"] { width: 100%; min-height: 32px; accent-color: var(--accent)
   cursor: pointer;
 }
 .now.cut { opacity: 0.55; }
+.now.listening-cue {
+  background: rgba(40, 120, 180, 0.12);
+  font-weight: 600;
+}
 .now:focus-visible { outline: 2px solid var(--accent, #2a7); outline-offset: 2px; }
 
 .log {
