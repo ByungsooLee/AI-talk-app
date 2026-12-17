@@ -1,0 +1,43 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "否定のみ（思い浮かばない）。決めつけ質問を誘発しない。歌以外。中身の創作なし。",
+ "steps": [
+  {
+   "say": "なつきです",
+   "tag": "name",
+   "expect": {
+    "name": "なつき"
+   }
+  },
+  {
+   "say": "思い浮かばないです",
+   "tag": "neg",
+   "expect": {
+    "echo_ignored": false,
+    "host_not_contains": [
+     "トースト",
+     "卵",
+     "カフェラテ",
+     "ウォークマン"
+    ]
+   }
+  },
+  {
+   "say": "特にないままかな",
+   "tag": "neg2",
+   "expect": {
+    "echo_ignored": false,
+    "host_not_contains": [
+     "トースト",
+     "卵",
+     "カフェラテ"
+    ]
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

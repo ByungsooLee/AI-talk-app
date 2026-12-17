@@ -1,0 +1,34 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "e2e_ja_ice_glass",
+ "persona": "名前でない返事(はい/分かりました/ええと)→最終的に名乗る or 既定名",
+ "steps": [
+  {
+   "say": "はい",
+   "tag": "ack",
+   "expect": {
+    "name": null
+   }
+  },
+  {
+   "say": "分かりました",
+   "tag": "ack2"
+  },
+  {
+   "say": "それで、何を話すの？",
+   "tag": "question_back"
+  },
+  {
+   "say": "ええと",
+   "tag": "filler"
+  },
+  {
+   "say": "グラスの氷がカランって鳴る音、あるよ",
+   "tag": "answer"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

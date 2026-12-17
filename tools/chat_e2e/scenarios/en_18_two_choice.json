@@ -1,0 +1,54 @@
+{
+ "lang": "en",
+ "lottery": false,
+ "topic_id": "e2e_en_spare_key",
+ "persona": "English two-choice answers only after host offers a seeded choice. Non-song topic.",
+ "steps": [
+  {
+   "say": "Call me Drew",
+   "tag": "name",
+   "expect": {
+    "name": "Drew"
+   }
+  },
+  {
+   "say": "I keep a spare charger next to the spare house key",
+   "tag": "content",
+   "expect": {
+    "echo_ignored": false,
+    "must_pickup": [
+     "charger"
+    ],
+    "host_not_contains": [
+     "playlist",
+     "umbrella song"
+    ]
+   }
+  },
+  {
+   "seed_host": "Does that feel the same as before, or different for you now?",
+   "tag": "offer_choice"
+  },
+  {
+   "say": "same",
+   "tag": "choice_same",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "seed_host": "More like packing light, or bringing extras just in case?",
+   "tag": "offer_choice_2"
+  },
+  {
+   "say": "different",
+   "tag": "choice_diff",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

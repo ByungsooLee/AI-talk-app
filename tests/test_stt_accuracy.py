@@ -127,10 +127,11 @@ class SttHeuristicPickTests(unittest.TestCase):
 class SttPromptGuardTests(unittest.TestCase):
     def test_prompt_mentions_mishear_and_ask_back(self):
         self.assertIn("SPEECH RECOGNITION", SYSTEM_PROMPT)
-        self.assertIn("ストーブ", SYSTEM_PROMPT)
-        self.assertIn("東部", SYSTEM_PROMPT)
-        self.assertIn("いま『東部』って聞こえたんですが、合ってますか？", SYSTEM_PROMPT)
-        self.assertIn("I heard 'eastern'", SYSTEM_PROMPT)
+        self.assertIn("unclear_word", SYSTEM_PROMPT)
+        self.assertIn("katakana loanwords", SYSTEM_PROMPT)
+        self.assertIn("いま『X』って聞こえたんですが、合ってますか？", SYSTEM_PROMPT)
+        self.assertIn("I heard 'X'", SYSTEM_PROMPT)
+        self.assertIn("のことですか", SYSTEM_PROMPT)  # banned pattern called out
         self.assertIn("all languages", SYSTEM_PROMPT.lower())
         # 既存ルール維持
         self.assertIn("RECEIVE", SYSTEM_PROMPT)

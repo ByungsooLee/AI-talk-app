@@ -1,0 +1,133 @@
+{
+  "exported_at": "2026-12-17T00:00:00+09:00",
+  "source": "e2e test fixture (not lottery / not Notion)",
+  "notes": "Public chat_e2e only. Distinct from freetalk.lottery_topics and Notion 話題DB. Distinct from SYSTEM_PROMPT few-shots.",
+  "topics": [
+    {
+      "id": "e2e_ja_mug_pencils",
+      "title": "机のマグカップに刺さった鉛筆",
+      "status": "合格",
+      "summary": "机の上のマグカップに鉛筆が刺さっている光景について話す。歌・図書館返却・雨の習慣とは別。",
+      "viewpoints": [
+        "マグカップは飲み物用なのに文具入れになっていることがある。",
+        "刺さっている本数や色で机の雰囲気が変わる。"
+      ],
+      "questions": [
+        "机にマグカップで文具をまとめていますか？",
+        "いちばんよく使うのはどの鉛筆ですか？"
+      ],
+      "tags": [
+        "e2e",
+        "desk"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    },
+    {
+      "id": "e2e_ja_ice_glass",
+      "title": "グラスの中で鳴る氷の音",
+      "status": "合格",
+      "summary": "グラスの中で氷がぶつかる音について。歌・音楽トピックではない。",
+      "viewpoints": [
+        "氷の音は温度やグラスの厚みで違う。",
+        "静かな部屋だとよく聞こえる。"
+      ],
+      "questions": [
+        "氷の音、気になったことありますか？",
+        "どんな飲み物のときが多いですか？"
+      ],
+      "tags": [
+        "e2e",
+        "sound"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    },
+    {
+      "id": "e2e_en_coat_buttons",
+      "title": "The buttons on a winter coat",
+      "status": "合格",
+      "summary": "Noticing the buttons on a winter coat. Not about rainy-day habits, mail sorting, or songs.",
+      "viewpoints": [
+        "Some coats lose a button and get a mismatched replacement.",
+        "Button material can feel cold or warm in winter."
+      ],
+      "questions": [
+        "Have you ever noticed the buttons on a winter coat?",
+        "Do you prefer big buttons or small ones?"
+      ],
+      "tags": [
+        "e2e",
+        "clothing"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    },
+    {
+      "id": "e2e_en_spare_key",
+      "title": "Where you keep a spare house key",
+      "status": "合格",
+      "summary": "A spare house key hiding place. Not travel packing, not songs.",
+      "viewpoints": [
+        "Some people leave one with a neighbor; others hide one outdoors.",
+        "The hiding place can feel safer or riskier over time."
+      ],
+      "questions": [
+        "Do you keep a spare house key somewhere?",
+        "Has that place stayed the same?"
+      ],
+      "tags": [
+        "e2e",
+        "home"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    },
+    {
+      "id": "e2e_ko_eraser_crumbs",
+      "title": "책상 위 지우개 가루",
+      "status": "合格",
+      "summary": "책상 위 지우개 가루에 대한 이야기. 노래·어린 시절 간식 few-shot과 다름.",
+      "viewpoints": [
+        "지우개 가루는 손으로 쓸어내거나 입으로 후 하고 부는 사람이 있다.",
+        "시험 전후로 가루가 많아지기도 한다."
+      ],
+      "questions": [
+        "책상에 지우개 가루 남는 편이에요?",
+        "어떻게 치워요?"
+      ],
+      "tags": [
+        "e2e",
+        "desk"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    },
+    {
+      "id": "e2e_ko_bus_window",
+      "title": "버스 창문에 김이 서릴 때",
+      "status": "合格",
+      "summary": "겨울 버스 창문에 김이 서리는 순간. 공원·노래 화제 아님.",
+      "viewpoints": [
+        "손가락으로 그림을 그리는 사람도 있다.",
+        "밖이 잘 안 보이면 정류장을 놓치기 쉽다."
+      ],
+      "questions": [
+        "버스 창문에 김 서린 적 있어요?",
+        "그때 뭐가 제일 기억나요?"
+      ],
+      "tags": [
+        "e2e",
+        "bus"
+      ],
+      "neta": [],
+      "neta_candidates_text_only": [],
+      "redacted": []
+    }
+  ]
+}

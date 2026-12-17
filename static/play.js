@@ -14,7 +14,7 @@
     } catch (_) {}
   })();
   const DEF = {
-    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "1",
+    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "6", speechdbg: "0", rate: "120", pitch: "100",
     tempo: "fast",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
@@ -37,8 +37,8 @@
   const LIVE_SEGMENT_SILENCE_MS = 1000;
   const AI_SPEAK_GATE_START_MS = 350;
   // 1.2x テンポ＋遅延 STT で TTS 尾が認識に乗るのを抑止（旧 180ms は短すぎた）
-  const AI_SPEAK_GATE_END_MS = 900;
-  const AI_SPEAK_GATE_END_OPENING_MS = 1200;
+  const AI_SPEAK_GATE_END_MS = 600; // C3: TTS終了後600msハードゲート
+  const AI_SPEAK_GATE_END_OPENING_MS = 800;
   const ECHO_COMPARE_LIMIT = 4; // 開口3ビートをカバー
   const PARTIAL_ECHO_MAX_LEN = 18;
   const PARTIAL_ECHO_MIN_LEN = 2;
@@ -126,7 +126,9 @@
     pending: [], cutPending: false, events: [], loopId: 0, queued: [],
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
-    openingStage: "", phase: "", guestName: null,
+    openingStage: "", phase: "", guestName: null, awaitingGuest: true, recGen: 0,
+    needRecRebuild: false, recRebuildTimer: 0, echoWindowUntil: 0,
+    bargeFloorRms: 0, bargeFloorUntil: 0,
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
     paid: false, tts: "browser", paidNotice: "", costMode: "auto",
     // 計測・発話デバウンス
@@ -807,15 +809,37 @@
     const opening = S.openingStage === "await_name" || S.phase === "opening";
     const tail = opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
     S.aiSpeakUntil = Date.now() + tail;
+    // C3: 文字列エコーはゲート終了直後の3秒だけ
+    S.echoWindowUntil = Date.now() + tail + 3000;
+    scheduleRecRebuildAfterGate(tail);
   }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+  }
+  function scheduleRecRebuildAfterGate(delayMs) {
+    if (!S.needRecRebuild) return;
+    if (S.recRebuildTimer) clearTimeout(S.recRebuildTimer);
+    S.recRebuildTimer = setTimeout(() => {
+      S.recRebuildTimer = 0;
+      if (!S.needRecRebuild) return;
+      S.needRecRebuild = false;
+      try { Mic.rebuildRecAfterGate && Mic.rebuildRecAfterGate(); } catch (_) {}
+    }, Math.max(0, delayMs | 0));
+  }
+  function noteGateSttDrop() {
+    S.needRecRebuild = true;
+    if (!Voice.speaking() && S.state !== "speaking") {
+      const rem = Math.max(0, (S.aiSpeakUntil || 0) - Date.now());
+      scheduleRecRebuildAfterGate(rem);
+    }
   }
   function applyChunkMeta(r) {
     if (!r) return;
     if (r.opening_stage != null) S.openingStage = r.opening_stage;
     if (r.phase) S.phase = r.phase;
     if (r.guest_name != null) S.guestName = r.guest_name;
+    if (r.awaiting_guest != null) S.awaitingGuest = !!r.awaiting_guest;
+    else if (r.awaiting_listener != null) S.awaitingGuest = !!r.awaiting_listener;
   }
   function applyChunkLang(r) {
     applyChunkMeta(r);
@@ -1276,7 +1300,7 @@
     let lastResultAt = 0, highRmsSince = 0, stallBackoffMs = 300, stallTimer = 0;
     let live = null, liveSpeechOpen = false, liveFallback = false, speechOpenAt = 0;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
-    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
+    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, "").toLowerCase(); }
     function echoCompareTargets() {
       const out = [];
       const seen = new Set();
@@ -1290,58 +1314,52 @@
       }
       return out;
     }
-    const SHORT_ACK_ALLOW = new Set([
-      "ある", "あるよ", "あります", "ない", "うん", "ええ", "はい", "そう",
-      "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope",
-      "네", "응", "어", "있어요", "없어요",
-    ]);
-    function guestStems(g) {
-      const out = [g];
-      const trimmed = g.replace(/(ましたか|ました|ますか|ます|でしたか|でした|ですか|です|でしょうか|った|んだ|たよ|だよ|た|だ|って|という|ですかね)$/u, "");
-      if (trimmed && trimmed !== g) out.push(trimmed);
-      const soft = (trimmed || g).replace(/[っり]/g, "");
-      if (soft && !out.includes(soft)) out.push(soft);
-      return out.filter((x) => x && x.length >= PARTIAL_ECHO_MIN_LEN);
+    function extractChoiceOptions(host) {
+      const raw = String(host || "");
+      const opts = [];
+      const pats = [
+        /(.+?)[、,]?\s*それとも\s*(.+?)(?:[？?]|$)/,
+        /(.+?)[、,]?\s*か\s*(.+?)(?:[？?]|$)/,
+        /(.+?)\s+or\s+(.+?)(?:[?？]|$)/i,
+        /(.+?)\s+아니면\s*(.+?)(?:[?？]|$)/,
+      ];
+      for (const re of pats) {
+        const m = raw.match(re);
+        if (!m) continue;
+        for (let i = 1; i < m.length; i++) {
+          let t = String(m[i] || "").replace(/[。．.！!？?\s　]+$/g, "").trim();
+          t = t.replace(/^(いま|今|それとも|or|아니면)\s*/i, "");
+          if (normEcho(t).length >= 1 && normEcho(t).length <= 24) opts.push(t);
+        }
+      }
+      return opts;
     }
-    /** ホスト文の部分フレーズ・語幹がゲストとして返ってきたらエコー。 */
-    function isPartialPhraseEcho(host, guest) {
-      const H = normEcho(host), G = normEcho(guest);
-      if (!H || !G || G.length < PARTIAL_ECHO_MIN_LEN || G.length > PARTIAL_ECHO_MAX_LEN) return false;
-      if (SHORT_ACK_ALLOW.has(G) || SHORT_ACK_ALLOW.has(G.toLowerCase())) {
-        return H.includes(G) && G.length >= 4;
-      }
-      if (H.includes(G)) return true;
-      const past = G.match(/^(.+?)[っん]?た$/u);
-      if (past && G.length <= 8) {
-        const base = past[1];
-        if (base && base.length >= 2 && (
-          H.includes(base) || H.includes(base + "り") || H.includes(base + "っ") || H.includes(base + "りました")
-        )) return true;
-      }
-      for (const stem of guestStems(G)) {
-        if (stem.length >= 3 && H.includes(stem)) return true;
-      }
-      const re = /([\w一-龥ぁ-んァ-ヶー]{3,12})(ですか|ますか|ましたか|でしょうか)/gu;
-      let m;
-      while ((m = re.exec(String(host || "")))) {
-        const core = normEcho(m[1]);
-        if (!core || core.length < 3 || SHORT_ACK_ALLOW.has(core)) continue;
-        if (G === core || core.includes(G)) return true;
-        if (G.includes(core) && G.length <= core.length + 4) return true;
+    function isProtectedChoiceAnswer(heard) {
+      const G = normEcho(heard);
+      if (!G || G.length > 24) return false;
+      for (const host of echoCompareTargets()) {
+        for (const opt of extractChoiceOptions(host)) {
+          const O = normEcho(opt);
+          if (!O) continue;
+          if (G === O || O.includes(G) || G.includes(O)) return true;
+        }
       }
       return false;
     }
+    /** C3: ほぼ全文一致のみ（10文字以上・ホストの80%）。短い答えは捨てない。 */
     function isNearFullContainmentEcho(host, guest) {
       const H = normEcho(host), G = normEcho(guest);
-      if (!H || !G || G.length < 6) return false;
+      if (!H || !G || G.length < 10) return false;
       if (!H.includes(G)) return false;
-      return (G.length / H.length) >= 0.55;
+      return (G.length / H.length) >= 0.80;
     }
     function isEcho(heard) {
+      // ゲート直後3秒以外は文字列エコー判定しない（ハードゲートが主防衛）
+      if (Date.now() > (S.echoWindowUntil || 0) && !aiSpeakingGate()) return false;
       const G = normEcho(heard);
-      if (!G || G.length < PARTIAL_ECHO_MIN_LEN) return false;
+      if (!G || G.length < 10) return false;
+      if (isProtectedChoiceAnswer(heard)) return false;
       for (const host of echoCompareTargets()) {
-        if (isPartialPhraseEcho(host, heard)) return true;
         if (isNearFullContainmentEcho(host, heard)) return true;
       }
       return false;
@@ -1390,15 +1408,18 @@
     function handleLiveHeard(heard, isFinal) {
       const t = (heard || "").trim();
       if (!t) return;
+      const gate = aiSpeakingGate();
+      // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
+      if (gate && !voiceBargeOn() && !manual) {
+        noteGateSttDrop();
+        metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live", why: "gate" });
+        micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
+        return;
+      }
       if (isEcho(t)) {
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live" });
         micLog("ignored_echo", { heard: t.slice(0, 80), engine: "gemini_live" });
         log("echo_ignored", { heard: t, engine: "gemini_live" });
-        return;
-      }
-      const gate = aiSpeakingGate();
-      if (gate && !voiceBargeOn() && !manual) {
-        micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
         return;
       }
       if (gate && voiceBargeOn() && !manual) {
@@ -1500,15 +1521,27 @@
             if (useLiveEngine() && Date.now() - aboveSince >= 120) {
               beginLiveSpeechSegment();
             }
-            // 約 300ms 以上の連続発話のみ割り込み（短いノイズ・ホスト漏れは無視）
-            if (
-              Date.now() - aboveSince >= BARGE_VAD_MS
-              && voiceBargeOn()
-              && aiSpeakingGate()
-              && Date.now() > S.bargeCooldownUntil
-            ) {
-              aboveSince = Date.now();
-              onSpeechStart("vad");
+            // C3-6: イヤホンON時のみ。TTS開始1.5秒で測った床×2.5かつ400ms継続
+            if (voiceBargeOn() && aiSpeakingGate()) {
+              if (!S.bargeFloorUntil) {
+                S.bargeFloorUntil = Date.now() + 1500;
+                S.bargeFloorRms = rms;
+              } else if (Date.now() < S.bargeFloorUntil) {
+                S.bargeFloorRms = Math.min(S.bargeFloorRms || rms, rms);
+              }
+              const floor = Math.max(0.01, (S.bargeFloorRms || 0.02) * 2.5);
+              const holdMs = 400;
+              if (
+                rms > floor
+                && Date.now() - aboveSince >= holdMs
+                && Date.now() > S.bargeCooldownUntil
+              ) {
+                aboveSince = Date.now();
+                onSpeechStart("vad");
+              }
+            } else if (!aiSpeakingGate()) {
+              S.bargeFloorUntil = 0;
+              S.bargeFloorRms = 0;
             }
             // 固まり検知: 音量大なのに結果が来ないときだけ再起動（割り込みでは認識を作り直さない）
             if (
@@ -1582,6 +1615,7 @@
       if (useLiveEngine()) return;
       if (!SR || !wantRec) return;
       if (rec) return;
+      const gen = S.recGen || 0;
       rec = new SR();
       rec.lang = sessionSttLang();
       rec.continuous = true;
@@ -1591,6 +1625,10 @@
         rec.onspeechstart = () => { speechOpenAt = Date.now(); noteSttResult("speechstart"); };
       } catch (_) {}
       rec.onresult = (ev) => {
+        if (gen !== (S.recGen || 0)) {
+          micLog("ignored_stale_gen", { gen, cur: S.recGen });
+          return;
+        }
         noteSttResult("result");
         stallBackoffMs = 300;
         let fin = ""; interim = "";
@@ -1616,16 +1654,18 @@
           }
         }
         const heard = (fin || interim).trim();
+        const gate = aiSpeakingGate();
+        // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
+        if (gate && !voiceBargeOn() && !manual) {
+          noteGateSttDrop();
+          metricBump("echo_drops", { heard: (heard || "").slice(0, 80), engine: "device", why: "gate" });
+          micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
+          return;
+        }
         if (heard && isEcho(heard)) {
           metricBump("echo_drops", { heard: heard.slice(0, 80), engine: "device" });
           micLog("ignored_echo", { heard: heard.slice(0, 80), engine: "device", full: heard });
           log("echo_ignored", { heard, engine: "device" });
-          return;
-        }
-        const gate = aiSpeakingGate();
-        // 既定: AI発話中は声の結果を無視（ボタン／字幕タップのみ割り込み可）
-        if (gate && !voiceBargeOn() && !manual) {
-          micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
           return;
         }
         if (gate && voiceBargeOn() && !manual) {
@@ -1691,12 +1731,27 @@
         try { rec.lang = code; } catch (_) {}
       }
     }
+    /** C3: ゲート中に捨てたら世代を上げて認識を作り直す（遅延確定の漏れ防止）。 */
+    function rebuildRecAfterGate() {
+      if (useLiveEngine() || !wantRec || !S.running || S.ended) return;
+      S.recGen = (S.recGen || 0) + 1;
+      interim = "";
+      metricBump("stalls", { why: "gate_rebuild", gen: S.recGen });
+      micLog("rec_rebuild_after_gate", { gen: S.recGen });
+      log("stt_rebuild", { gen: S.recGen });
+      try { if (rec) rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
+      rec = null;
+      // 作り直し直後〜300ms は聞こえない前提（ゲート終了=600ms後に呼ぶ）
+      setTimeout(() => { if (wantRec && !useLiveEngine() && !rec) startRec(); }, 0);
+    }
     function shutdown() {
       wantRec = false; manual = false;
       endLiveSpeechSegment();
       if (live) { try { live.stop(); } catch (_) {} live = null; }
       if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
       if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
+      if (S.recRebuildTimer) { clearTimeout(S.recRebuildTimer); S.recRebuildTimer = 0; }
+      S.needRecRebuild = false;
       cancelAnimationFrame(vadTimer); vadTimer = 0;
       try { if (ringProc) { ringProc.onaudioprocess = null; ringProc.disconnect(); } } catch (_) {}
       try { if (ringSilent) ringSilent.disconnect(); } catch (_) {}
@@ -1733,7 +1788,7 @@
     return {
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
-      beginLiveSpeechSegment, ensureLive,
+      beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate,
       get interim() { return interim; },
       get ringLen() { return ringChunks.length; },
     };
@@ -1931,7 +1986,7 @@
     }
   }
   async function awaitListenerAfterInvite(r) {
-    if (!r || !r.awaiting_listener) return { done: !!r && r.done };
+    if (!r || !(r.awaiting_guest || r.awaiting_listener)) return { done: !!r && r.done };
     setState("talking");
     userTurnBgm(true);
     add("sys", "（あなたの意見を待っています）");
@@ -1947,7 +2002,19 @@
       S.cutPending = false;
       userTurnBgm(false);
       if (silenceRounds >= 3) {
-        // これ以上 silence API で進行させず、ただ待つ
+        add("sys", "（話しかけるか『締める』を押してください）");
+        // C1/T5: 目標超過や wrap 予定なら wrap_up 付きで呼ぶ
+        try {
+          const wrapBody = { session_id: S.sid, silence: true, lang: S.lang };
+          if (S.wrapPending) wrapBody.wrap_up = true;
+          const cont = await api("/api/freetalk/chunk", wrapBody);
+          silenceRounds += 1;
+          await performChunk(cont);
+          if (cont.done) {
+            S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+            return { done: true };
+          }
+        } catch (_) {}
         setState("talking");
         userTurnBgm(true);
         continue;
@@ -2394,16 +2461,17 @@
           refreshMonthNotion().then(() => refreshQuota());
           break;
         }
-        if (r.awaiting_listener) {
+        if (r.awaiting_guest || r.awaiting_listener) {
           const w = await awaitListenerAfterInvite(r);
           if (w.done) break;
         }
         // 招待中はゲストバブル無しで先に進まない（prefetch 単独再生を禁止）
         continue;
       }
-      // ゲスト待ちフェーズではホスト単独チャンクを取りに行かない
-      if (S.openingStage === "await_name" || S.phase === "invite" || S.phase === "react") {
+      // C1: awaiting_guest 中はホスト単独チャンクを取りに行かない
+      if (S.awaitingGuest || S.openingStage === "await_name") {
         const w = await awaitListenerAfterInvite({
+          awaiting_guest: true,
           awaiting_listener: true,
           wait_sec: Math.max(6, Math.min(30, +$("setWindow").value || 6)),
         });
@@ -2423,7 +2491,6 @@
         catch (e) { add("sys", "通信エラー：" + e.message); await sleep(2000); continue; }
       }
       log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
-      api("/api/freetalk/prefetch", { session_id: S.sid }).catch(() => {});
       const p = await performChunk(r);
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
       if (r.done) {
@@ -2432,7 +2499,7 @@
         refreshMonthNotion().then(() => refreshQuota());
         break;
       }
-      if (r.awaiting_listener) {
+      if (r.awaiting_guest || r.awaiting_listener) {
         const w = await awaitListenerAfterInvite(r);
         if (w.done) break;
       } else await sleep(LOOP_IDLE_MS);

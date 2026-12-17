@@ -1,0 +1,30 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "協力的。名乗り→詳しめの答え→締め",
+ "steps": [
+  {
+   "say": "ゆうです",
+   "tag": "name",
+   "expect": {
+    "name": "ゆう"
+   }
+  },
+  {
+   "say": "机のマグカップに色えんぴつが何本も刺さってるんだ",
+   "tag": "detail1"
+  },
+  {
+   "say": "飲む用なのに文具入れになってて、朝デスクに座るたびに見る",
+   "tag": "detail2"
+  },
+  {
+   "say": "本数が多い日はちょっと散らかってるなって思う",
+   "tag": "detail3"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

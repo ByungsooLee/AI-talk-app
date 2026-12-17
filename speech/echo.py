@@ -1,37 +1,53 @@
 """エコー判定・日本語ヒント分割（play.js と揃えた純 Python 版）。
 
-2026-12-17: ホスト発話の部分フレーズ（「違う感じ」「重なるところ」等）が
-ゲスト回答として通ると、司会が一人で会話を進めてしまう。
-部分一致・語幹ゆれを含むホスト重複はゲストターンにしない。
+C3: ほぼ全文一致 + サーバー安全網（連続部分文字列 ≥8 / 英語は3語以上）。
+短い答えは絶対に文字列で捨てない。選択肢は狭い形だけ保護する。
 """
 from __future__ import annotations
 
 import re
 
-_ECHO_STRIP = re.compile(r"[、。！？!?\s「」『』（）()・…\-ー]")
-# カタカナ（長音含む）・漢字連続／漢字+送り仮名・ラテン・ひらがな連続
+_ECHO_STRIP = re.compile(r"[、。．.!！？?\s　「」『』（）()・…\-ー〜~,:;']+")
 _HINT_TOKEN = re.compile(
     r"[ァ-ヶー]{2,}|[一-龥]{2,}[ぁ-ん]{0,3}|[一-龥][ぁ-ん]{2,3}|[A-Za-z0-9]{2,}|[ぁ-ん]{3,}"
 )
 _TRAIL_PARTICLE = re.compile(r"(の|は|が|を|に|と|も|で|へ|や|から|まで)$")
-_STEM_TRIM = re.compile(
-    r"(ましたか|ました|ますか|ます|でしたか|でした|ですか|です|でしょうか|"
-    r"った|んだ|たよ|だよ|た$|だ$|って|という|ですかね)$"
-)
 
-# 開口は3ビートあるので、いま再生中＋直近数文まで比較
 ECHO_COMPARE_LIMIT = 4
-# これ以下のゲスト文がホストに含まれる／語幹一致なら部分エコー
-PARTIAL_ECHO_MAX_LEN = 18
-PARTIAL_ECHO_MIN_LEN = 2
+ECHO_HOST_WINDOW = 3  # 直近ホスト発話の比較窓
+NEAR_FULL_MIN_LEN = 10
+NEAR_FULL_MIN_RATIO = 0.80
+SUBSTR_ECHO_MIN_LEN = 8  # 文中部分一致（短答・6字級フレーズは落とさない）
+SUBSTR_ECHO_PREFIX_MIN_LEN = 6  # ホスト先頭からの TTS 漏れ
+SUBSTR_ECHO_MIN_WORDS_EN = 3
+CHOICE_OPT_MAX_LEN = 12
+
+
+def _kata_to_hira(s: str) -> str:
+    out = []
+    for ch in s or "":
+        o = ord(ch)
+        if 0x30A1 <= o <= 0x30F6:
+            out.append(chr(o - 0x60))
+        else:
+            out.append(ch)
+    return "".join(out)
+
+SHORT_KEEP = frozenset({
+    "ある", "あるよ", "あります", "ない", "ないよ", "うん", "ええ", "はい", "そう",
+    "同じ", "別", "yes", "yeah", "yep", "ok", "okay", "sure", "same", "different",
+    "no", "nope", "네", "응", "있어요", "없어요", "비슷해요", "다른",
+})
 
 
 def norm_echo(s: str) -> str:
-    return _ECHO_STRIP.sub("", s or "")
+    """句読点除去・カタカナ→ひらがな・小文字化。"""
+    t = _ECHO_STRIP.sub("", (s or ""))
+    t = _kata_to_hira(t)
+    return t.lower()
 
 
 def tokenize_hint(s: str) -> list[str]:
-    """カタカナ（長音含む）・漢字・ラテン・ひらがな連続を語として取る。"""
     text = s or ""
     out: list[str] = []
     seen: set[str] = set()
@@ -51,7 +67,6 @@ def echo_compare_targets(
     *,
     limit: int = ECHO_COMPARE_LIMIT,
 ) -> list[str]:
-    """いま再生中 + 直近のホスト文（最大 limit 件）。"""
     out: list[str] = []
     seen: set[str] = set()
     cur = (cur_speech or "").strip()
@@ -69,30 +84,72 @@ def echo_compare_targets(
     return out
 
 
-# 短い相づちは「ありますか」語幹一致では落とさない（本番の短答として通す）。
-# TTS 漏れの「あるよ」は AI_SPEAK_GATE とクライアント isEcho（部分一致）で抑止。
-_SHORT_ACK_ALLOW = frozenset({
-    "ある", "あるよ", "あります", "ない", "うん", "ええ", "はい", "そう",
-    "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope",
-    "네", "응", "어", "있어요", "없어요",
-})
+def extract_choice_options(host: str) -> list[str]:
+    """選択肢抽出。日本語は「A、それとも B」「AかBか」のみ。各選択肢は12文字以内。
+
+    文中の単独「か」（後半から 等）には当てない。
+    """
+    raw = (host or "").strip()
+    if not raw:
+        return []
+    opts: list[str] = []
+    patterns = (
+        # JA: A、それとも B / A それとも B
+        r"(.+?)[、,]?\s*それとも\s*(.+?)(?:[？?]|$)",
+        # JA: AかBか（直後が読点・文末・疑問、または対になる「か」）
+        r"([^か？?\n]{1,12}?)か[、,]?\s*([^か？?\n]{1,12}?)か(?:[？?、,]|$)",
+        # EN / KO
+        r"(.+?)\s+or\s+(.+?)(?:[?？]|$)",
+        r"(.+?)\s+아니면\s+(.+?)(?:[?？]|$)",
+    )
+    for pat in patterns:
+        m = re.search(pat, raw, re.I)
+        if not m:
+            continue
+        for g in m.groups():
+            t = re.sub(r"[。．.！!？?\s　]+$", "", (g or "").strip())
+            t = re.sub(r"^(いま|今|それとも|or|아니면)\s*", "", t, flags=re.I)
+            n = norm_echo(t)
+            if 1 <= len(n) <= CHOICE_OPT_MAX_LEN:
+                opts.append(t)
+    return opts
 
 
-def _guest_stems(g: str) -> list[str]:
-    """語幹ゆれ用（変わった ← 変わりました）。"""
-    out = [g]
-    trimmed = _STEM_TRIM.sub("", g)
-    if trimmed and trimmed != g:
-        out.append(trimmed)
-    # 促音・イ音便のゆるい落とし（変わっ → 変わ）
-    soft = re.sub(r"[っり]", "", trimmed or g)
-    if soft and soft not in out:
-        out.append(soft)
-    return [x for x in out if len(x) >= PARTIAL_ECHO_MIN_LEN]
+def is_protected_choice_answer(heard: str, hosts: list[str]) -> bool:
+    """保護は完全一致、または「選択肢＋かな/です/だよ」だけ。部分一致はしない。"""
+    raw = (heard or "").strip()
+    if not raw:
+        return False
+    g = norm_echo(raw)
+    if not g or len(g) > 24:
+        return False
+    # 末尾の軽い接尾を外した核
+    cores = {g}
+    for suf in ("かな", "です", "だよ", "だね", "ね", "よ", "か"):
+        if g.endswith(suf) and len(g) > len(suf):
+            cores.add(g[: -len(suf)])
+    for host in hosts:
+        for opt in extract_choice_options(host):
+            o = norm_echo(opt)
+            if not o:
+                continue
+            if o in cores or g == o:
+                return True
+    return False
 
 
-def is_near_full_containment_echo(host: str, guest: str, *, min_len: int = 6, min_ratio: float = 0.55) -> bool:
-    """ゲストがホストにほぼ全部含まれ、かつホストの大部分を占めるとき。"""
+def is_short_keep_answer(heard: str) -> bool:
+    compact = re.sub(r"[\s。．！？!?、,「」\"']+", "", (heard or "").strip()).lower()
+    return compact in SHORT_KEEP
+
+
+def is_near_full_containment_echo(
+    host: str,
+    guest: str,
+    *,
+    min_len: int = NEAR_FULL_MIN_LEN,
+    min_ratio: float = NEAR_FULL_MIN_RATIO,
+) -> bool:
     h = norm_echo(host)
     g = norm_echo(guest)
     if not h or not g or len(g) < min_len:
@@ -102,50 +159,23 @@ def is_near_full_containment_echo(host: str, guest: str, *, min_len: int = 6, mi
     return (len(g) / max(1, len(h))) >= min_ratio
 
 
-def is_partial_phrase_echo(host: str, guest: str) -> bool:
-    """ホスト文の部分フレーズ・語幹がゲストとして返ってきたらエコー。
-
-    例: ホスト「…それとも違う感じですか？」に対する「違う感じ」
-        ホスト「…どう変わりましたか？」に対する「変わった」
-        ホスト「…ありますか？」に対する「あるよ」
-    長い独自発話（PARTIAL_ECHO_MAX_LEN 超）はここでは落とさない。
-    """
+def is_contiguous_substr_echo(host: str, guest: str) -> bool:
+    """ホスト文と正規化後の連続部分が ≥8 文字（英語は単語3つ以上）重なる。"""
+    raw_g = (guest or "").strip()
+    if not raw_g or is_short_keep_answer(raw_g):
+        return False
     h = norm_echo(host)
     g = norm_echo(guest)
     if not h or not g:
         return False
-    if len(g) < PARTIAL_ECHO_MIN_LEN:
-        return False
-    if len(g) > PARTIAL_ECHO_MAX_LEN:
-        return False
-    # 短い相づちはホストへの部分一致でも、完全一致以外は通す
-    if g in _SHORT_ACK_ALLOW or g.lower() in _SHORT_ACK_ALLOW:
-        return g in h and len(g) >= 4  # 「あるよ」がホストにそのまま無い限り通す
-    if g in h:
+    if len(g) >= SUBSTR_ECHO_MIN_LEN and g in h:
         return True
-    # 「変わった」←「変わりました」など、短い過去形は直近質問への読み戻し
-    m_past = re.fullmatch(r"(.+?)[っん]?た", g)
-    if m_past and len(g) <= 8:
-        base = m_past.group(1)
-        if len(base) >= 2 and (
-            base in h or (base + "り") in h or (base + "っ") in h or (base + "りました") in h
-        ):
-            return True
-    for stem in _guest_stems(g):
-        # 2文字語幹（好き等）は開口の「好きに呼びます」に誤爆しやすいので 3+ のみ
-        if len(stem) >= 3 and stem in h:
-            return True
-    # ホスト側の質問核（〜ですか／〜ますか の直前）をそのまま読んだ場合
-    # 「あり」のような短い核が長文に含まれるだけでは落とさない
-    for m in re.finditer(r"([\w一-龥ぁ-んァ-ヶー]{3,12})(ですか|ますか|ましたか|でしょうか)", host or ""):
-        core = norm_echo(m.group(1))
-        if not core or len(core) < 3:
-            continue
-        if core in _SHORT_ACK_ALLOW:
-            continue
-        if g == core or g in core:
-            return True
-        if core in g and len(g) <= len(core) + 4:
+    g_words = re.findall(r"[a-z0-9']+", (guest or "").lower())
+    h_words = re.findall(r"[a-z0-9']+", (host or "").lower())
+    if len(g_words) >= SUBSTR_ECHO_MIN_WORDS_EN and len(h_words) >= SUBSTR_ECHO_MIN_WORDS_EN:
+        gw = " ".join(g_words)
+        hw = " ".join(h_words)
+        if gw in hw:
             return True
     return False
 
@@ -157,19 +187,38 @@ def is_echo(
     *,
     limit: int = ECHO_COMPARE_LIMIT,
 ) -> bool:
-    g = norm_echo(heard)
-    if not g or len(g) < PARTIAL_ECHO_MIN_LEN:
+    """ほぼ全文一致 + 連続部分一致の安全網。短い答え・狭い選択肢だけ捨てない。
+
+    直近ホスト（既定3本）に対し、句読点・カナ・大文字を正規化して断片漏れを検出。
+    """
+    if is_short_keep_answer(heard):
         return False
-    for host in echo_compare_targets(cur_speech, recent_speech, limit=limit):
-        if is_partial_phrase_echo(host, heard):
+    g = norm_echo(heard)
+    if not g:
+        return False
+    # 直近ホスト窓（cur + recent）を最大 ECHO_HOST_WINDOW 本に絞る
+    hosts = echo_compare_targets(cur_speech, recent_speech, limit=max(limit, ECHO_HOST_WINDOW))
+    hosts = hosts[:ECHO_HOST_WINDOW]
+    if is_protected_choice_answer(heard, hosts):
+        return False
+    for host in hosts:
+        if len(g) >= NEAR_FULL_MIN_LEN and is_near_full_containment_echo(host, heard):
             return True
-        if is_near_full_containment_echo(host, heard):
+        if is_contiguous_substr_echo(host, heard):
+            return True
+        h = norm_echo(host)
+        if not h or not g:
+            continue
+        # 先頭からの断片漏れ（句読点・カナ正規化後）
+        if len(g) >= SUBSTR_ECHO_PREFIX_MIN_LEN and h.startswith(g):
+            return True
+        # 文中の長め断片
+        if len(g) >= SUBSTR_ECHO_MIN_LEN and g in h:
             return True
     return False
 
 
-def recent_host_texts(turns: list[dict] | None, *, limit: int = ECHO_COMPARE_LIMIT) -> list[str]:
-    """session.turns から直近ホスト文を新しい順で。"""
+def recent_host_texts(turns: list[dict] | None, *, limit: int = ECHO_HOST_WINDOW) -> list[str]:
     out: list[str] = []
     for t in reversed(turns or []):
         if t.get("role") != "host":

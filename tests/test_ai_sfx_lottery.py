@@ -189,7 +189,7 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         q = sess.next_chunk(silence=True)
         self.assertEqual(sess.opening_stage, "done")
         self.assertTrue("どんな音" in q["text"] or "今日の話題" in q["text"] or "きょうの話" in q["text"])
-        self.assertEqual(sess.guest_name, "あなた")
+        self.assertIn(sess.guest_name, (None, ""))
 
     def test_lottery_warn_then_draw(self):
         clock = {"t": 0.0}

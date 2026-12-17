@@ -112,7 +112,13 @@ class AppState:
     def __init__(self, live=None, llm=None, gemini_model=None):
         self.live = live
         # 返事を作る AI の既定。mock が既定（xAI は既定にしない）。セッションごとに画面から選べる
-        self.llm = llm if llm in llm_provider.PROVIDERS else llm_provider.resolve_default_llm()
+        # None → 環境の既定。不正名は常に mock（キー有無で gemini に落ちない）
+        if llm is None:
+            self.llm = llm_provider.resolve_default_llm()
+        elif llm in llm_provider.PROVIDERS:
+            self.llm = llm
+        else:
+            self.llm = "mock"
         self.gemini_model = gemini_model
         self.llm_http = None            # テスト用：Gemini の HTTP を差し替える
         self.harness = Cache()
@@ -320,17 +326,9 @@ class AppState:
         if truthy(body.get("wrap_up") or body.get("wrap")):
             sess.request_wrap()
         with self.lock:
-            # 先に prefetch があれば、リスナー入力が無いときそれを使う
-            if not listener and not silence and sess.prefetched and not body.get("force") and not sess.wrap_requested:
-                res = sess.take_prefetch()
-            else:
-                res = sess.next_chunk(listener or None, silence=silence, lang=lang)
-            # 次を先読み（招待待ちでなければ）
-            try:
-                sess.prepare_prefetch()
-            except Exception:
-                pass
-        res.update(mode="freetalk", autoplay_music=False, prefetch_ready=bool(sess.prefetched))
+            # C2: 同期プリフェッチ廃止 — ゲストターンで LLM は最大1回
+            res = sess.next_chunk(listener or None, silence=silence, lang=lang)
+        res.update(mode="freetalk", autoplay_music=False, prefetch_ready=False)
         try:
             sid = getattr(sess, "session_id", None) or body.get("session_id")
             if sid:
@@ -408,12 +406,11 @@ class AppState:
         return info
 
     def freetalk_prefetch(self, body):
+        """C2: 互換のため残すが常に no-op。"""
         sess = self._get(body)
         if not isinstance(sess, FreeTalkSession):
             raise ValueError("フリートークのセッションではありません")
-        with self.lock:
-            info = sess.prepare_prefetch()
-        return info or {"ok": False}
+        return {"ok": False, "disabled": True}
 
     def freetalk_lottery_redraw(self, body):
         """もう一回引く（おみくじ）。発話中でないことはクライアント側で保証。"""

@@ -1,0 +1,40 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "e2e_ko_bus_window",
+ "persona": "한국어, 짧은 대답/이지선다/침묵",
+ "steps": [
+  {
+   "say": "민수",
+   "tag": "name"
+  },
+  {
+   "say": "네",
+   "tag": "yes",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "say": "비슷해요",
+   "tag": "similar",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "silence": true,
+   "rounds": 3
+  },
+  {
+   "say": "다른 느낌이에요",
+   "tag": "different",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

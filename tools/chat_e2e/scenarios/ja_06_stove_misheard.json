@@ -1,0 +1,43 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "e2e_ja_ice_glass",
+ "persona": "『氷』を『火』と誤認識。ホストは断定せず、訂正語を拾う。歌以外の話題（グラスの氷）。",
+ "steps": [
+  {
+   "say": "ゆうです",
+   "tag": "name",
+   "expect": {
+    "name": "ゆう"
+   }
+  },
+  {
+   "say": "火の音がしてるよ",
+   "tag": "misheard",
+   "expect": {
+    "host_not_contains": [
+     "火の音ですね",
+     "火ですね",
+     "のことですか"
+    ]
+   }
+  },
+  {
+   "say": "氷の音だよ",
+   "tag": "correction",
+   "expect": {
+    "echo_ignored": false,
+    "must_pickup": [
+     "氷"
+    ],
+    "host_not_contains": [
+     "氷、ですね",
+     "火"
+    ]
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}
