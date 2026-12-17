@@ -1,0 +1,29 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "ft_park_ko",
+ "persona": "한국어 이택 답은 호스트가 이택을 낸 뒤에만. 노래 아닌 화제.",
+ "steps": [
+  {"say": "하늘이에요", "tag": "name", "expect": {"name": "하늘"}},
+  {
+   "say": "근처 공원에서 벤치에 앉아요",
+   "tag": "content",
+   "expect": {
+    "echo_ignored": false,
+    "must_pickup": ["벤치"],
+    "host_not_contains": ["노래", "플레이리스트"]
+   }
+  },
+  {
+   "seed_host": "예전과 같아요, 아니면 지금 다른 느낌이에요?",
+   "tag": "offer_choice"
+  },
+  {"say": "같아요", "tag": "choice_same", "expect": {"echo_ignored": false}},
+  {
+   "seed_host": "혼자 가는 편이에요, 아니면 같이 가는 편이에요?",
+   "tag": "offer_choice_2"
+  },
+  {"say": "혼자요", "tag": "choice_alone", "expect": {"echo_ignored": false}},
+  {"wrap": true}
+ ]
+}

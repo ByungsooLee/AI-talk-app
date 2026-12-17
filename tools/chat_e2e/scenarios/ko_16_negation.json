@@ -1,11 +1,18 @@
 {
  "lang": "ko",
  "lottery": false,
- "topic_id": "4361ab59d3b681eaa24fc3fb8319c8a6",
- "persona": "한국어 부정(딱히 없어요) — few-shot과 다른 화제 문장",
+ "topic_id": "ft_park_ko",
+ "persona": "짧은 부정만. 노래 아닌 화제. 없는 내용을 지어내지 않기.",
  "steps": [
   {"say": "지민이에요", "tag": "name", "expect": {"name": "지민"}},
-  {"say": "딱히 없어요", "tag": "neg", "expect": {"echo_ignored": false}},
+  {
+   "say": "딱히 없어요",
+   "tag": "neg",
+   "expect": {
+    "echo_ignored": false,
+    "host_not_contains": ["카페라떼", "산책로 노래", "플레이리스트"]
+   }
+  },
   {"wrap": true}
  ]
 }

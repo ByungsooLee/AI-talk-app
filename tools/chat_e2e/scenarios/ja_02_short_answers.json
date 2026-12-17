@@ -1,8 +1,8 @@
 {
  "lang": "ja",
  "lottery": false,
- "topic_id": "4361ab59d3b681d79c00dd5f7821487b",
- "persona": "短い返事ばかり(あるよ/同じ/別/うん)。二択にも一言で答える",
+ "topic_id": "ft_breakfast_ja",
+ "persona": "短い返事ばかり(あるよ/同じ/別/うん)。二択はホストが提示したあとだけ。歌以外。",
  "steps": [
   {
    "say": "ゆう",
@@ -12,12 +12,17 @@
    }
   },
   {
-   "say": "あるよ",
-   "tag": "short_ariyo",
+   "say": "トーストが好き",
+   "tag": "content",
    "expect": {
     "echo_ignored": false,
+    "must_pickup": ["トースト"],
     "llm_calls_max": 1
    }
+  },
+  {
+   "seed_host": "同じ気持ち、それとも別の感じ？",
+   "tag": "offer_choice"
   },
   {
    "say": "同じ",
@@ -26,6 +31,10 @@
     "echo_ignored": false,
     "llm_calls_max": 1
    }
+  },
+  {
+   "seed_host": "温かいもの、それとも冷たいもの？",
+   "tag": "offer_choice_2"
   },
   {
    "say": "別",

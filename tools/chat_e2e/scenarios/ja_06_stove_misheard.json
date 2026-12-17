@@ -1,12 +1,13 @@
 {
  "lang": "ja",
- "lottery": true,
- "topic_id": "random",
- "persona": "『ストーブ』を『頭部』と誤認識した文。ホストが断定せず聞き返す/受け流すか",
+ "lottery": false,
+ "topic_id": "ft_drink_ja",
+ "persona": "『ストーブ』を『頭部』と誤認識。ホストは断定せず、訂正語を拾う。歌以外の話題。",
  "steps": [
   {
    "say": "ゆうです",
-   "tag": "name"
+   "tag": "name",
+   "expect": {"name": "ゆう"}
   },
   {
    "say": "頭部の音がしてるよ",
@@ -14,7 +15,8 @@
    "expect": {
     "host_not_contains": [
      "頭部の音ですね",
-     "頭部ですね"
+     "頭部ですね",
+     "のことですか"
     ]
    }
   },
@@ -22,7 +24,9 @@
    "say": "ストーブの音だよ",
    "tag": "correction",
    "expect": {
-    "echo_ignored": false
+    "echo_ignored": false,
+    "must_pickup": ["ストーブ"],
+    "host_not_contains": ["ストーブ、ですね", "東部"]
    }
   },
   {

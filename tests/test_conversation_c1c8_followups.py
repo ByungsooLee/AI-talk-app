@@ -1,6 +1,7 @@
 """PR #25 follow-ups: late name, nudge variants, echo substr, LLM fail resume."""
 from __future__ import annotations
 
+import json
 import re
 import sys
 import unittest
@@ -109,12 +110,25 @@ class ClosingCrumbFromGuestOnlyTests(unittest.TestCase):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
         s.next_chunk(listener="みどり")
+        s.next_chunk(listener="部活の帰りにウォークマンで聴いてた")
+        s.request_wrap()
+        pack = s.next_chunk(silence=True)
+        self.assertEqual(pack.get("phase"), "closing")
+        text = pack.get("text") or ""
+        self.assertIn("部活の帰りにウォークマンで聴いてた", text)
+        self.assertNotRegex(text, r"[？?]")
+
+    def test_negation_only_gets_neutral_closing(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.start()
+        s.next_chunk(listener="みどり")
         s.next_chunk(listener="曲は特にないかな")
         s.request_wrap()
         pack = s.next_chunk(silence=True)
         self.assertEqual(pack.get("phase"), "closing")
         text = pack.get("text") or ""
-        self.assertIn("曲は特にないかな", text)
+        self.assertIn("お時間", text)
+        self.assertNotIn("ウォークマン", text)
         self.assertNotRegex(text, r"[？?]")
 
     def test_truncated_quote_replaced(self):
@@ -140,9 +154,10 @@ class NegationConstraintTests(unittest.TestCase):
     def test_leading_scene_question_rewritten(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.turns.append({"role": "listener", "text": "曲は特にないかな"})
-        out = s._constrain_after_guest_negation(
+        out, over = s._constrain_after_guest_negation(
             "テレビから流れてきた音のほうが残りやすいですか？"
         )
+        self.assertTrue(over)
         self.assertIn("それとも", out)
         self.assertNotIn("テレビ", out)
 
@@ -231,18 +246,32 @@ class HostSelfAskDeflectTests(unittest.TestCase):
 class SttCorrectionTests(unittest.TestCase):
     def test_correction_recorded_and_premise_blocked(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "東部じゃなくてストーブ"})
         s._note_guest_corrections("東部じゃなくてストーブ")
         self.assertIn("東部", s._rejected_stt_terms)
         self.assertIn("ストーブ", s._preferred_guest_terms)
-        bad = s._constrain_stt_premise("東部の音、落ち着きますよね。どんな感じですか？")
+        bad, over = s._constrain_stt_premise("東部の音、落ち着きますよね。どんな感じですか？")
+        self.assertTrue(over)
         self.assertNotIn("東部の音、落ち着", bad)
-        self.assertTrue("ストーブ" in bad or "東部" in bad and "合ってますか" in bad)
+        self.assertIn("ストーブ", bad)
 
     def test_confirming_question_allowed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s._rejected_stt_terms = ["東部"]
         ok = "いま『東部』って聞こえたんですが、合ってますか？"
-        self.assertEqual(s._constrain_stt_premise(ok), ok)
+        out, over = s._constrain_stt_premise(ok)
+        self.assertEqual(out, ok)
+        self.assertFalse(over)
+
+    def test_no_desu_ne_ack_template_after_correction(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "東部じゃなくてストーブ"})
+        s._note_guest_corrections("東部じゃなくてストーブ")
+        llm_line = "ストーブの音、どんな感じですか？"
+        out, over = s._constrain_stt_premise(llm_line)
+        self.assertEqual(out, llm_line)
+        self.assertFalse(over)
+        self.assertNotRegex(out, r"ストーブ、ですね")
 
 
 class ClosingQuoteQualityTests(unittest.TestCase):
@@ -261,7 +290,26 @@ class ClosingQuoteQualityTests(unittest.TestCase):
         s.turns.append({"role": "listener", "text": "yeah"})
         text = s._soft_closing()
         self.assertNotIn("「", text)
-        self.assertIn("きょうはここまで", text)
+        self.assertIn("お時間", text)
+
+    def test_neutral_closing_for_negation_only(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "特にない"})
+        s.turns.append({"role": "listener", "text": "思い浮かばないです"})
+        self.assertTrue(s._guest_only_short_or_negation())
+        out = s._verify_or_replace_closing(
+            "「ウォークマン」の話、ありがとう。きょうはここまで。"
+        )
+        self.assertNotIn("ウォークマン", out)
+        self.assertIn("お時間", out)
+
+    def test_closing_rejects_ungrounded_content(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.turns.append({"role": "listener", "text": "部活の帰りに聴いてた"})
+        out = s._verify_or_replace_closing(
+            "「カフェラテ」の話、印象的でした。きょうはここまで。"
+        )
+        self.assertNotIn("カフェラテ", out)
 
 
 class DedupeTrueResendOnlyTests(unittest.TestCase):
@@ -335,16 +383,76 @@ class LateNameTrailingTests(unittest.TestCase):
 
 
 class SttConfirmExactSurfaceTests(unittest.TestCase):
-    def test_unusual_noun_forces_confirm_with_exact_surface(self):
+    def test_unclear_word_gate_accepts_quoting_question(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
-        s.guest_name = "ゆう"
-        s.turns.append({"role": "listener", "text": "頭部の音がしてるよ"})
-        out = s._constrain_stt_premise("頭部の音、落ち着きますよね。どんな感じですか？")
-        self.assertIn("『頭部』", out)
-        self.assertIn("ことですか", out)
-        self.assertNotIn("東部", out)
-        self.assertNotIn("落ち着きます", out)
+        chunk = {
+            "text": "いま『頭部』って聞こえたんですが、合ってますか？",
+            "phase": "react", "invite": True, "unclear_word": "頭部",
+            "summary_update": "", "sfx": "none", "sfx_reason": "",
+        }
+        out, extra = s._apply_unclear_word_gate(
+            chunk, user="{}", phase="react", style_info={},
+            label_base="x", res={}, paid=False,
+        )
+        self.assertEqual(out["unclear_word"], "頭部")
+        self.assertIn("『頭部』", out["text"])
+        self.assertNotIn("ことですか", out["text"])
+        self.assertEqual(s._stt_pending_confirm, "頭部")
+        self.assertNotIn("state", extra)
+
+    def test_unclear_word_gate_regenerates_when_not_question(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s.opening_stage = "done"
+        calls = {"n": 0}
+
+        def fake_request(user, phase):
+            calls["n"] += 1
+            body = json.dumps({
+                "text": "いま『頭部』って聞こえたんですが、合ってますか？",
+                "phase": "react", "invite": True, "unclear_word": "頭部",
+                "sfx": "none", "sfx_reason": "",
+            }, ensure_ascii=False)
+            return {"text": body, "tin": 1, "tout": 1, "latency_ms": 1, "model": "m"}, {}
+
+        s._request_chunk = fake_request  # type: ignore
+        chunk = {
+            "text": "頭部の音、落ち着きますよね。どんな感じですか？",
+            "phase": "react", "invite": True, "unclear_word": "頭部",
+            "summary_update": "", "sfx": "none", "sfx_reason": "",
+        }
+        before = s.calls
+        out, extra = s._apply_unclear_word_gate(
+            chunk, user="{}", phase="react", style_info={},
+            label_base="x", res={}, paid=False,
+        )
+        self.assertEqual(calls["n"], 1)
+        self.assertEqual(s.calls, before + 1)
+        self.assertIn("『頭部』", out["text"])
+        self.assertIn("合ってますか", out["text"])
+        self.assertEqual(extra.get("reason"), "unclear_regen")
+
+    def test_confirmed_word_never_reconfirmed(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        s._stt_confirmed_terms = ["ストーブ"]
+        chunk = {
+            "text": "いま『ストーブ』って聞こえたんですが、合ってますか？",
+            "phase": "react", "invite": True, "unclear_word": "ストーブ",
+            "summary_update": "", "sfx": "none", "sfx_reason": "",
+        }
+        out, _ = s._apply_unclear_word_gate(
+            chunk, user="{}", phase="react", style_info={},
+            label_base="x", res={}, paid=False,
+        )
+        self.assertIsNone(out.get("unclear_word"))
+        self.assertIsNone(s._stt_pending_confirm)
+
+    def test_confirm_question_has_no_topic_reading(self):
+        s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
+        q = s._stt_confirm_question("頭部")
+        self.assertIn("『頭部』", q)
+        self.assertNotIn("のことですか", q)
+        self.assertNotIn("思春期", q)
 
     def test_echo_keeps_guest_surface_not_near_variant(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
@@ -353,16 +461,44 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
         self.assertIn("『頭部』", fixed)
         self.assertNotIn("東部", fixed)
 
-    def test_correction_uses_corrected_word_same_turn(self):
+    def test_correction_swaps_rejected_premise_without_desune(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
         s._stt_pending_confirm = "頭部"
+        s.turns.append({"role": "listener", "text": "ストーブの音だよ"})
         s._note_guest_corrections("ストーブの音だよ")
         self.assertIn("ストーブ", s._preferred_guest_terms)
-        s.turns.append({"role": "listener", "text": "ストーブの音だよ"})
-        out = s._constrain_stt_premise("頭部の話、続きを聞かせてください。")
+        self.assertIn("ストーブ", s._stt_confirmed_terms)
+        out, over = s._constrain_stt_premise("頭部の話、続きを聞かせてください。")
+        self.assertTrue(over)
         self.assertIn("ストーブ", out)
         self.assertNotIn("頭部の話", out)
+        self.assertNotRegex(out, r"ストーブ、ですね")
+
+
+class HiraganaNameWithParticleCharsTests(unittest.TestCase):
+    def test_names_containing_ha_ga_wo_ni_aru_nai_masu(self):
+        cases = {
+            "はるな": "はるな",
+            "がくと": "がくと",
+            "をりえ": "をりえ",
+            "にこ": "にこ",
+            "あるみ": "あるみ",
+            "ないな": "ないな",
+            "ますみ": "ますみ",
+            "はるか": "はるか",
+            "みはる": "みはる",
+        }
+        for raw, want in cases.items():
+            self.assertEqual(lottery_topics.extract_guest_name(raw, "ja"), want, raw)
+            self.assertEqual(lottery_topics.extract_guest_name(raw + "です", "ja"), want, raw)
+            self.assertFalse(lottery_topics.is_not_a_name(raw, "ja"), raw)
+
+    def test_sentence_finals_still_rejected(self):
+        self.assertIsNone(lottery_topics.extract_guest_name("よく聴いてた曲はあるよ", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("曲はあるよ", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("あります", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("わかりました", "ja"))
 
 
 class BracketSanitizeTests(unittest.TestCase):

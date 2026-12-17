@@ -80,7 +80,35 @@ class ClientSim:
         self.log_pack("start", start)
         last = start
         for step in sc["steps"]:
-            if "say" in step:
+            if step.get("seed_host"):
+                # ホスト二択などを LLM を介さず注入し、そのあとゲストが答える
+                seed = str(step["seed_host"]).strip()
+                if seed and self.sess is not None:
+                    self.sess.turns.append({"role": "host", "text": seed})
+                    self.sess.awaiting_guest = True
+                    if hasattr(self.sess, "phase"):
+                        self.sess.phase = "invite"
+                    fake = {
+                        "text": seed,
+                        "events": [{"kind": "speech", "text": seed}],
+                        "phase": "invite",
+                        "invite": True,
+                        "awaiting_guest": True,
+                        "awaiting_listener": True,
+                        "done": False,
+                        "echo_ignored": False,
+                        "keep_waiting": False,
+                        "ai": {"state": "ok", "reason": "seed_host"},
+                        "guest_name": self.sess.guest_name,
+                        "opening_stage": self.sess.opening_stage,
+                        "topic": {"title": (self.sess.topic or {}).get("title")},
+                        "prefetch_ready": False,
+                    }
+                    self.log_pack("seed_host:" + step.get("tag", "choice"), fake, 0, 0)
+                    if step.get("expect"):
+                        self.rows[-1]["expect"] = step.get("expect")
+                    last = fake
+            elif "say" in step:
                 if not self.waits_for_guest(last) and not last.get("done"):
                     extra = 0
                     while not self.waits_for_guest(last) and extra < 3 and not last.get("done"):
@@ -198,6 +226,9 @@ def step_expect(rows):
         if "host_contains_any" in e and not any(x in r["host"] for x in e["host_contains_any"]):
             ok = False
             why.append("host lacks %s" % e["host_contains_any"])
+        if "must_pickup" in e and not all(x in r["host"] for x in e["must_pickup"]):
+            ok = False
+            why.append("must_pickup missing %s" % [x for x in e["must_pickup"] if x not in r["host"]])
         if "host_not_contains" in e and any(x in r["host"] for x in e["host_not_contains"]):
             ok = False
             why.append("host has forbidden")
@@ -227,7 +258,9 @@ def auto_checks(rows, sc):
         "deduped", "lottery_intro", "lottery_warn", "lottery_draw", "name_nudge", "hum",
         "llm_retry", None,
     )
-    template_states = ("llm_retry_template", "closing_template")
+    template_states = (
+        "llm_retry_template", "closing_template", "template_override", "unclear_word_template",
+    )
     res["_R10_template_fallback_count"] = sum(
         1 for r in rows if r.get("ai_state") in template_states
     )
@@ -236,8 +269,13 @@ def auto_checks(rows, sc):
     )
     res["R13_no_json_leak"] = not any(r["host"].lstrip().startswith("{") or '"text"' in r["host"] for r in rows)
     gt = [r for r in rows if r["kind"].startswith("guest_text") and r["llm_calls_this_request"] is not None]
+    # 通常は1。unclear_word 検証の再生成時のみ2まで許容。
+    def _r11_max(r):
+        if r.get("ai_reason") == "unclear_regen":
+            return 2
+        return 1
     res["R11_one_llm_call_per_guest_turn"] = all(
-        (r["llm_calls_this_request"] or 0) <= 1 for r in gt if r["ai_state"] == "ok"
+        (r["llm_calls_this_request"] or 0) <= _r11_max(r) for r in gt if r["ai_state"] == "ok"
     )
     ms = sorted(r["ms"] for r in gt if r["ms"] is not None)
     res["R11b_p50_latency_ms<=3500"] = bool(ms) and ms[len(ms) // 2] <= 3500

@@ -1,8 +1,8 @@
 {
  "lang": "en",
  "lottery": false,
- "topic_id": "4361ab59d3b6814da20fef3ef1478a8d",
- "persona": "English short replies (yeah/sure) — wording differs from few-shots",
+ "topic_id": "ft_rainy_en",
+ "persona": "English short replies (yeah/sure). Non-song topic.",
  "steps": [
   {"say": "I'm Casey", "tag": "name", "expect": {"name": "Casey"}},
   {"say": "yeah", "tag": "short_yeah", "expect": {"echo_ignored": false}},

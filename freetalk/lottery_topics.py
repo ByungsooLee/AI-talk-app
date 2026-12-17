@@ -329,10 +329,10 @@ NAME_POLITE_END_RE = re.compile(
     r"[よねわっ]*\s*$",
     re.I,
 )
-# 文・断片っぽい語尾／接続（「とか よく聞いてた」「曲はあるよ」等）
+# 文・断片っぽい語尾／接続（文末だけ。名前の途中の「は」「ある」は見ない）
 NAME_FRAGMENT_RE = re.compile(
     r"(てた|てる|してた|してる|だった|だったよ|聞いてた|聴いてた|思って|見てた|わかんない|"
-    r"わからない|分からない|あるよ|ないよ|ある|ない|です|ます)$"
+    r"わからない|分からない|あるよ|ないよ|です|ます|ました|でした)$"
 )
 NAME_FRAGMENT_START_RE = re.compile(r"^(とか|って|でも|それで|じゃあ|じゃあさ|で$|が$|を$)")
 NAME_GREETING_RE = re.compile(
@@ -391,11 +391,8 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
     # 丁寧・述語終わり
     if NAME_POLITE_END_RE.search(bare) or NAME_POLITE_END_RE.search(raw.strip()):
         return True
-    # 「〜あるよ」「〜ない」など述語終わりの短文
-    if re.search(r"(あるよ|ないよ|ある|ない|だよ|だね)$", bare):
-        return True
-    # 助詞を含む文（名前の核ではない）
-    if lang == "ja" and re.search(r"[はがを]", bare) and len(bare) >= 4:
+    # 文末の述語・終助詞（名前の途中に「は」「ある」を含んでもここでは落とさない）
+    if re.search(r"(あるよ|ないよ|だよ|だね|です|ます|ました|でした)$", bare):
         return True
     # EN multi-word acknowledgements
     if re.fullmatch(
@@ -495,7 +492,8 @@ def read_topic_line(lang: str, title: str) -> str:
 def _valid_name_token(name: str, lang: str = "ja") -> str | None:
     """抽出した核が呼び名として使えるか。ダメなら None。
 
-    短く、述語・助詞だらけの文は名前にしない。
+    長さ上限と文末形だけで判定する。ひらがな名に「は」「ある」等が
+    含まれていても、それだけで落とさない。
     """
     n = (name or "").strip().strip("「」『』\"'")
     if not n or len(n) < 2 or re.fullmatch(r"[A-Za-z]", n):
@@ -509,19 +507,12 @@ def _valid_name_token(name: str, lang: str = "ja") -> str | None:
         return None
     if len(n) > 16:
         return None
-    if is_not_a_name(n, lang):
-        return None
     if n in ("は", "が", "を", "に", "で", "と", "も", "の"):
         return None
-    # 文の助詞・述語が混ざったら拒否
-    if re.search(r"[はがをに]", n) and lang in ("ja",):
+    # 呼び名そのものが文末述語・丁寧形なら拒否（部分一致のブロックリストは使わない）
+    if re.search(r"(です|ます|ました|でした|だよ|だね|あるよ|ないよ)$", n):
         return None
-    if re.search(
-        r"(ある|ない|する|した|して|聴|聞|曲|話|思う|です|ます|だよ|だね|"
-        r"\b(have|has|had|was|were|been|song|music|listen)\b|"
-        r"(있어|없어|해요|했어|노래|듣))",
-        n, re.I,
-    ):
+    if is_not_a_name(n, lang):
         return None
     if NAME_FRAGMENT_RE.search(n):
         return None
@@ -598,11 +589,14 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     # --- パターンに当たらない全体が「名前ではない」なら終了 ---
     if is_not_a_name(t, lang):
         return None
-    # 文っぽい（助詞・述語・長すぎ）は裸抽出に回さない
-    if re.search(r"[はがをにでもへとや]", t) or re.search(
-        r"(ある|ない|する|した|聴|聞|曲|です|ます|だよ|"
-        r"\b(have|song|listen|music)\b|(있어|없어|노래))",
-        t, re.I,
+    # 文っぽい発話は裸抽出に回さない（長さ・文末・空白のみ。文字ブロックリストなし）
+    compact_probe = _normalize_name_candidate(t)
+    if len(compact_probe) > 12:
+        return None
+    if re.search(r"(です|ます|ました|でした|あるよ|ないよ|だよ|だね)[。．.!！…]*$", t):
+        return None
+    if re.search(r"[\s　]", t) and not re.search(
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s)", low,
     ):
         return None
 
