@@ -36,9 +36,10 @@
   const UTTERANCE_DEBOUNCE_SHORT_MS = 1400;
   const LIVE_SEGMENT_SILENCE_MS = 1000;
   const AI_SPEAK_GATE_START_MS = 350;
-  // 1.2x テンポ＋遅延 STT で TTS 尾が認識に乗るのを抑止（旧 180ms は短すぎた）
-  const AI_SPEAK_GATE_END_MS = 600; // C3: TTS終了後600msハードゲート
-  const AI_SPEAK_GATE_END_OPENING_MS = 800;
+  // TTS 終了後ガード（既定 900/1200ms）。⚙ debug の post_tts_guard_ms で上書き可
+  const AI_SPEAK_GATE_END_MS = 900;
+  const AI_SPEAK_GATE_END_OPENING_MS = 1200;
+  const POST_TTS_GUARD_LS_KEY = "post_tts_guard_ms";
   const ECHO_COMPARE_LIMIT = 4; // 開口3ビートをカバー
   const PARTIAL_ECHO_MAX_LEN = 18;
   const PARTIAL_ECHO_MIN_LEN = 2;
@@ -135,6 +136,9 @@
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
     utteranceBuf: "", utteranceTimer: 0, lastSentUtterance: "", lastSentAt: 0,
+    utteranceSeq: 0, activeReplyId: null, staleReplyIds: Object.create(null),
+    inFlightAbort: null, provisionalUntilPlay: null,
+    timelineLog: [],
     sfxQueue: [], aiSfxLog: [], humLog: [], lotteryEnabled: true,
     humEnabled: true, humClipId: null, humStop: null,
     humManualPlaying: false, humQueued: false,
@@ -614,13 +618,17 @@
       const events = (S.events || []).filter((e) =>
         e && (e.type === "user_text" || e.type === "user_text_coalesced" || e.type === "utterance_hold_short"
           || e.type === "utterance_drop_short" || e.type === "echo_ignored" || e.type === "barge_in"
-          || e.type === "speak" || e.type === "stt_stall" || e.type === "user_text_too_short")
+          || e.type === "speak" || e.type === "stt_stall" || e.type === "user_text_too_short"
+          || e.type === "timeline")
       ).slice(-120);
       const blob = [
         "# teatender speech debug " + new Date().toISOString(),
         "sid=" + (S.sid || ""),
         "tempo=" + tempoId() + " rate=" + speakingRate(),
         "stt=" + (S.sttEngineUsed || ""),
+        "",
+        "# timeline",
+        ...(S.timelineLog || []).slice(-80).map((e) => JSON.stringify(e)),
         "",
         "# speechDebugLog",
         ...lines,
@@ -637,6 +645,103 @@
     S.events.push(e);
     if (S.events.length > 400) S.events.shift();
   }
+  /** 認識〜再生の時系列デバッグ（recognized / discarded / sent / generated / played）。 */
+  function timeline(phase, data) {
+    const row = Object.assign({ phase, t: Date.now() }, data || {});
+    S.timelineLog.push(row);
+    if (S.timelineLog.length > 300) S.timelineLog.shift();
+    log("timeline", row);
+    try { Voice.speechLog("timeline_" + phase, row); } catch (_) {}
+  }
+  function nextUtteranceId() {
+    S.utteranceSeq = (S.utteranceSeq || 0) + 1;
+    return "u" + S.utteranceSeq + "_" + Date.now().toString(36);
+  }
+  function pendingText(item) {
+    if (item == null) return "";
+    return typeof item === "string" ? item : String(item.text || "");
+  }
+  function pendingId(item) {
+    if (item == null) return null;
+    return typeof item === "string" ? null : (item.id || null);
+  }
+  const replyHooks = {
+    invalidateInFlightReply(reason) {
+      const id = S.activeReplyId || S.provisionalUntilPlay;
+      if (id) {
+        S.staleReplyIds[id] = reason || "stale";
+        timeline("discarded", { reason: reason || "stale_reply", utterance_id: id, where: "invalidate" });
+      }
+      if (S.inFlightAbort) {
+        try { S.inFlightAbort.abort(); } catch (_) {}
+        S.inFlightAbort = null;
+      }
+    },
+  };
+  function invalidateInFlightReply(reason) {
+    return replyHooks.invalidateInFlightReply(reason);
+  }
+  function isReplyStale(id) {
+    if (!id) return false;
+    if (S.staleReplyIds[id]) return true;
+    if (S.activeReplyId && S.activeReplyId !== id) return true;
+    return false;
+  }
+  function postTtsGuardMs(opening) {
+    try {
+      const raw = LS(POST_TTS_GUARD_LS_KEY, "");
+      if (raw !== "" && raw != null) {
+        const v = +raw;
+        if (Number.isFinite(v) && v >= 0 && v <= 2500) return v;
+      }
+    } catch (_) {}
+    return opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
+  }
+  function ensureListeningIndicator() {
+    let el = document.getElementById("listeningIndicator");
+    if (el) return el;
+    try {
+      if (!document.getElementById("listeningIndicatorStyle")) {
+        const st = document.createElement("style");
+        st.id = "listeningIndicatorStyle";
+        st.textContent = [
+          ".listening-indicator{display:inline-flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 12px;",
+          "border-radius:999px;font-size:13px;font-weight:700;letter-spacing:.02em;color:#0b3d5c;",
+          "background:linear-gradient(90deg,#cde9ff,#e8f6ff);border:1px solid #7eb6d9}",
+          ".listening-indicator.hidden{display:none}",
+          ".listening-indicator.on::before{content:'';width:8px;height:8px;border-radius:50%;background:#1a8fd0;",
+          "box-shadow:0 0 0 0 rgba(26,143,208,.55);animation:tt-listening-pulse 1.2s ease-out infinite}",
+          "@keyframes tt-listening-pulse{0%{box-shadow:0 0 0 0 rgba(26,143,208,.5)}",
+          "70%{box-shadow:0 0 0 10px rgba(26,143,208,0)}100%{box-shadow:0 0 0 0 rgba(26,143,208,0)}}",
+        ].join("");
+        document.head.appendChild(st);
+      }
+      el = document.createElement("div");
+      el.id = "listeningIndicator";
+      el.className = "listening-indicator hidden";
+      el.setAttribute("role", "status");
+      el.setAttribute("aria-live", "polite");
+      el.textContent = "聞いています";
+      const host = $("now") && $("now").parentElement;
+      if (host) host.insertBefore(el, $("now"));
+      else document.body.appendChild(el);
+    } catch (_) { return null; }
+    return el;
+  }
+  function setListeningIndicator(on) {
+    try {
+      const el = ensureListeningIndicator();
+      if (!el) return;
+      if (on) {
+        el.classList.remove("hidden");
+        el.classList.add("on");
+        el.textContent = "聞いています";
+      } else {
+        el.classList.add("hidden");
+        el.classList.remove("on");
+      }
+    } catch (_) {}
+  }
   function setState(st) {
     S.state = st;
     const map = { idle: "待機中", speaking: "ホスト発話中", listening: "うん、聞いてます", talking: "あなたの番", thinking: "考え中", paused: "一時停止", ended: "終了" };
@@ -645,6 +750,8 @@
     try {
       if (st !== "listening") $("now").classList.remove("listening-cue");
     } catch (_) {}
+    // 受け付け中のみ明確な listening 表示
+    setListeningIndicator(st === "listening" || st === "talking");
   }
   function showListeningCue() {
     // ゲスト発話を優先：追加の TTS は出さず、UI だけ「聞いてます」
@@ -653,6 +760,7 @@
       $("nowText").textContent = LISTENING_CUE;
       $("now").classList.add("listening-cue");
       $("now").classList.remove("cut");
+      setListeningIndicator(true);
     } catch (_) {}
   }
   function speakerLabel(who) {
@@ -708,7 +816,8 @@
     const t = (text || "").trim();
     if (!t) return;
     // pending / デバウンス中なら捨てる。送信中ならホスト返答を再生しない。
-    S.pending = S.pending.filter((p) => p !== t);
+    S.pending = S.pending.filter((p) => pendingText(p) !== t);
+    invalidateInFlightReply("redo");
     if ((S.utteranceBuf || "").includes(t) || S.utteranceBuf === t) {
       S.utteranceBuf = "";
       if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
@@ -784,10 +893,61 @@
     if (fromTempo) return fromTempo;
     return Math.max(0.7, Math.min(1.4, (+cfg("rate") || 120) / 100));
   }
+  const SHORT_ACK_WORDS = new Set([
+    // JA（1文字含む）
+    "あ", "う", "ん", "え", "は", "はい", "うん", "ええ", "そう", "ある", "あるよ", "あります", "ない", "なし",
+    "同じ", "別", "違う",
+    // EN
+    "y", "n", "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope", "same", "diff", "different",
+    // KO
+    "네", "응", "어", "음", "예", "있어요", "없어요", "같아", "같아요", "달라", "달라요",
+  ]);
+  function extractHostChoiceOptions(hostText) {
+    const t = String(hostText || "").trim();
+    if (!t) return [];
+    const out = [];
+    const push = (s) => {
+      const c = String(s || "").trim().replace(/[？?！!。．\s　「」『』\"'“”]+/g, "");
+      if (c && c.length <= 16 && !out.includes(c)) out.push(c);
+    };
+    let m;
+    m = t.match(/([^？?\n,]{1,24}?)\s*(?:、|，|,)?\s*それとも\s*([^？?\n]{1,24})/);
+    if (m) { push(m[1]); push(m[2]); }
+    m = t.match(/([^？?\n,]{1,24}?)\s+or\s+([^？?\n]{1,24})/i);
+    if (m) { push(m[1]); push(m[2]); }
+    m = t.match(/([^？?\n,]{1,24}?)\s*,\s*or\s+([^？?\n]{1,24})/i);
+    if (m) { push(m[1]); push(m[2]); }
+    m = t.match(/([^？?\n,]{1,24}?)\s*(?:,|，)?\s*아니면\s*([^？?\n]{1,24})/);
+    if (m) { push(m[1]); push(m[2]); }
+    m = t.match(/([^？?\n]{1,16}?)[か？?]\s*[^？?\n]{0,8}?([^？?\n]{1,16}?)[か？?]/);
+    if (m && /[か?]/.test(t)) { push(m[1]); push(m[2]); }
+    return out;
+  }
+  function isChoiceOptionUtterance(text) {
+    const compact = String(text || "").trim().replace(/[\s　]/g, "");
+    if (!compact) return false;
+    const hosts = [];
+    if (S.curSpeech) hosts.push(S.curSpeech);
+    for (let i = S.recentSpeech.length - 1; i >= 0 && hosts.length < 3; i--) hosts.push(S.recentSpeech[i]);
+    for (const h of hosts) {
+      for (const opt of extractHostChoiceOptions(h)) {
+        if (compact === opt || opt === compact || compact.startsWith(opt) || opt.startsWith(compact)) {
+          return true;
+        }
+        // 助詞落ち
+        const bare = opt.replace(/(です|ます|ですか|ますか|だよ|だね|よ|ね)$/u, "");
+        if (bare && (compact === bare || bare.startsWith(compact) || compact.startsWith(bare))) return true;
+      }
+    }
+    return false;
+  }
   function isTooShortUtterance(text) {
     const t = String(text || "").trim();
     if (!t) return true;
     const compact = t.replace(/[\s　]/g, "");
+    if (!compact) return true;
+    if (SHORT_ACK_WORDS.has(compact) || SHORT_ACK_WORDS.has(compact.toLowerCase())) return false;
+    if (isChoiceOptionUtterance(compact)) return false;
     if (compact.length <= 1) return true;
     if (/^[A-Za-z]$/.test(compact)) return true;
     return false;
@@ -807,7 +967,8 @@
   }
   function markAiSpeakEnd() {
     const opening = S.openingStage === "await_name" || S.phase === "opening";
-    const tail = opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
+    const tail = postTtsGuardMs(opening);
+    S.aiSpeakEndedAt = Date.now();
     S.aiSpeakUntil = Date.now() + tail;
     // C3: 文字列エコーはゲート終了直後の3秒だけ
     S.echoWindowUntil = Date.now() + tail + 3000;
@@ -815,6 +976,15 @@
   }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+  }
+  /** TTS 終了後に開いた新しい発話区間は、ポスト TTS 時間ゲートで落とさない。 */
+  function voiceGateBlocksFreshSpeech() {
+    if (Voice.speaking() || S.state === "speaking") return true;
+    if (!(Date.now() < (S.aiSpeakUntil || 0))) return false;
+    try {
+      if (Mic && Mic.freshSpeechAfterTts && Mic.freshSpeechAfterTts()) return false;
+    } catch (_) {}
+    return true;
   }
   function scheduleRecRebuildAfterGate(delayMs) {
     if (!S.needRecRebuild) return;
@@ -1125,10 +1295,14 @@
       cancelled = false;
       Mixer.narration("voice", true);
       let firstFired = false;
+      // TTS 開始前に認識を止め世代を進める（再生中キャプチャの final を捨てる）
+      try { if (Mic.pauseForTts) Mic.pauseForTts("tts_start"); } catch (_) {}
       const onCap = (src, shown) => {
         if (!firstFired) {
           firstFired = true;
           if (opts && opts.onFirstAudio) opts.onFirstAudio(src);
+          const rid = S.provisionalUntilPlay || S.activeReplyId;
+          if (rid) timeline("played", { utterance_id: rid, voice_src: src, text: String(shown || text).slice(0, 60) });
         }
         const line = shown || text;
         noteAiSpeech(line);
@@ -1167,6 +1341,8 @@
       } finally {
         Mixer.narration("voice", false);
         markAiSpeakEnd();
+        try { if (Mic.resumeAfterTts) Mic.resumeAfterTts("tts_end"); } catch (_) {}
+        if (S.provisionalUntilPlay) S.provisionalUntilPlay = null;
       }
       return r;
     }
@@ -1268,24 +1444,22 @@
     }
     return out;
   }
-  /** 候補スコア：confidence + ホスト／話題語の重なり（純クライアント）。 */
-  function scoreSttAlt(transcript, confidence, hintText) {
-    const conf = (typeof confidence === "number" && !Number.isNaN(confidence)) ? confidence : 0.5;
-    const hints = tokenizeHint(hintText);
-    const norm = String(transcript || "").toLowerCase().replace(/\s+/g, "");
-    let boost = 0;
-    for (const w of hints) {
-      if (w.length >= 2 && norm.includes(w)) boost += 0.12;
-    }
-    return conf + Math.min(0.36, boost);
+  /** 候補スコア：confidence のみ（ホスト語との重なりで加点も減点もしない）。 */
+  function scoreSttAlt(transcript, confidence, hostText) {
+    // 二択の本物答えがホスト語を含む場合に不利にならない。
+    // TTS 漏れは recog gen / echo / gate 側で落とす。
+    void hostText;
+    void transcript;
+    return (typeof confidence === "number" && !Number.isNaN(confidence)) ? confidence : 0.5;
   }
-  function pickBestSttAlt(alts, hintText) {
+  function pickBestSttAlt(alts, hostText) {
+    const host = hostText != null ? hostText : (S.curSpeech || "");
     const list = (alts || []).filter((a) => a && (a.transcript || "").trim());
     if (!list.length) return "";
     let best = list[0];
-    let bestScore = scoreSttAlt(best.transcript, best.confidence, hintText);
+    let bestScore = scoreSttAlt(best.transcript, best.confidence, host);
     for (let i = 1; i < list.length; i++) {
-      const sc = scoreSttAlt(list[i].transcript, list[i].confidence, hintText);
+      const sc = scoreSttAlt(list[i].transcript, list[i].confidence, host);
       if (sc > bestScore + 0.02) { best = list[i]; bestScore = sc; }
     }
     return String(best.transcript || "").trim();
@@ -1299,8 +1473,69 @@
     let ringProc = null, ringSilent = null, micSrcNode = null;
     let lastResultAt = 0, highRmsSince = 0, stallBackoffMs = 300, stallTimer = 0;
     let live = null, liveSpeechOpen = false, liveFallback = false, speechOpenAt = 0;
+    let recogGen = 0;
+    let pausedForTts = false;
+    let ttsCaptureGen = 0;
+    let segmentMeta = { gen: 0, duringTts: false };
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
-    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, "").toLowerCase(); }
+    function bumpRecogGen(reason) {
+      recogGen += 1;
+      timeline("recog_gen", { gen: recogGen, reason: reason || "" });
+      return recogGen;
+    }
+    function pauseForTts(reason) {
+      pausedForTts = true;
+      ttsCaptureGen = bumpRecogGen(reason || "tts_start");
+      if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
+      try { if (rec) rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
+      rec = null;
+      return ttsCaptureGen;
+    }
+    function resumeAfterTts(reason) {
+      pausedForTts = false;
+      bumpRecogGen(reason || "tts_end");
+      markAiSpeakEnd();
+      if (wantRec && S.running && !S.ended && !useLiveEngine()) {
+        if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
+        restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
+      }
+    }
+    function noteSegmentOpen() {
+      segmentMeta = {
+        gen: recogGen,
+        duringTts: !!(pausedForTts || Voice.speaking() || S.state === "speaking"),
+        openedAt: Date.now(),
+      };
+    }
+    function freshSpeechAfterTts() {
+      const ended = S.aiSpeakEndedAt || 0;
+      if (!ended || !segmentMeta || !segmentMeta.openedAt) return false;
+      if (segmentMeta.duringTts || pausedForTts) return false;
+      return segmentMeta.openedAt >= ended;
+    }
+    // hooks 経由で呼び、テストから差し替え可能（本番フラグは置かない）
+    const hooks = {
+      shouldDiscardResult(kind, heard) {
+        if (segmentMeta.duringTts || (segmentMeta.gen && segmentMeta.gen <= ttsCaptureGen && ttsCaptureGen > 0)) {
+          timeline("discarded", {
+            reason: "captured_during_tts", kind, heard: String(heard || "").slice(0, 80),
+            gen: segmentMeta.gen, tts_gen: ttsCaptureGen,
+          });
+          return true;
+        }
+        if (segmentMeta.gen && segmentMeta.gen !== recogGen && !pausedForTts) {
+          if (segmentMeta.gen < recogGen) {
+            timeline("discarded", {
+              reason: "stale_recog_gen", kind, heard: String(heard || "").slice(0, 80),
+              gen: segmentMeta.gen, current: recogGen,
+            });
+            return true;
+          }
+        }
+        return false;
+      },
+    };
+    function normEcho(s) { return (s || "").replace(/[、。．.!！？?\s　「」『』（）()・…\-ー〜~,:;']+/g, "").toLowerCase(); }
     function echoCompareTargets() {
       const out = [];
       const seen = new Set();
@@ -1408,18 +1643,24 @@
     function handleLiveHeard(heard, isFinal) {
       const t = (heard || "").trim();
       if (!t) return;
+      if (isFinal) timeline("recognized", { heard: t.slice(0, 80), engine: "gemini_live" });
+      if (pausedForTts || (Voice.speaking() && !voiceBargeOn() && !manual)) {
+        if (isFinal) timeline("discarded", { reason: "captured_during_tts", heard: t.slice(0, 80), engine: "gemini_live" });
+        return;
+      }
       const gate = aiSpeakingGate();
-      // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
       if (gate && !voiceBargeOn() && !manual) {
         noteGateSttDrop();
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live", why: "gate" });
         micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
+        timeline("discarded", { reason: "during_ai", heard: t.slice(0, 80), engine: "gemini_live" });
         return;
       }
       if (isEcho(t)) {
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live" });
         micLog("ignored_echo", { heard: t.slice(0, 80), engine: "gemini_live" });
         log("echo_ignored", { heard: t, engine: "gemini_live" });
+        timeline("discarded", { reason: "echo", heard: t.slice(0, 80), engine: "gemini_live" });
         return;
       }
       if (gate && voiceBargeOn() && !manual) {
@@ -1621,23 +1862,29 @@
       rec.continuous = true;
       rec.interimResults = true;
       try { rec.maxAlternatives = STT_MAX_ALTS; } catch (_) {}
+      const myGen = recogGen;
       try {
-        rec.onspeechstart = () => { speechOpenAt = Date.now(); noteSttResult("speechstart"); };
+        rec.onspeechstart = () => {
+          if (myGen !== recogGen) return;
+          speechOpenAt = Date.now();
+          noteSegmentOpen();
+          noteSttResult("speechstart");
+        };
       } catch (_) {}
       rec.onresult = (ev) => {
-        if (gen !== (S.recGen || 0)) {
-          micLog("ignored_stale_gen", { gen, cur: S.recGen });
+        if (myGen !== recogGen) {
+          timeline("discarded", { reason: "stale_recog_gen", kind: "result", gen: myGen, current: recogGen });
           return;
         }
         noteSttResult("result");
         stallBackoffMs = 300;
         let fin = ""; interim = "";
-        const hint = contextHintText();
+        const hostHint = S.curSpeech || "";
         for (let i = ev.resultIndex; i < ev.results.length; i++) {
           const result = ev.results[i];
           if (result.isFinal) {
             const alts = collectAlts(result);
-            const picked = pickBestSttAlt(alts, hint) || (result[0] && result[0].transcript) || "";
+            const picked = pickBestSttAlt(alts, hostHint) || (result[0] && result[0].transcript) || "";
             micLog("alts", {
               lang: rec.lang,
               engine: "device",
@@ -1645,27 +1892,36 @@
               alts: alts.map((a) => ({
                 t: (a.transcript || "").slice(0, 60),
                 c: a.confidence,
-                sc: +scoreSttAlt(a.transcript, a.confidence, hint).toFixed(3),
+                sc: +scoreSttAlt(a.transcript, a.confidence, hostHint).toFixed(3),
               })),
             });
             fin += picked;
           } else {
             interim += (result[0] && result[0].transcript) || "";
+            if (!segmentMeta.gen) noteSegmentOpen();
           }
         }
         const heard = (fin || interim).trim();
-        const gate = aiSpeakingGate();
-        // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
-        if (gate && !voiceBargeOn() && !manual) {
+        if (fin.trim()) {
+          timeline("recognized", { heard: fin.trim().slice(0, 80), gen: myGen, engine: "device" });
+        }
+        if (hooks.shouldDiscardResult(fin.trim() ? "final" : "interim", heard)) {
+          interim = "";
+          return;
+        }
+        if (voiceGateBlocksFreshSpeech() && !voiceBargeOn() && !manual) {
           noteGateSttDrop();
           metricBump("echo_drops", { heard: (heard || "").slice(0, 80), engine: "device", why: "gate" });
           micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
+          timeline("discarded", { reason: "during_ai", heard: String(heard || "").slice(0, 80) });
           return;
         }
+        const gate = aiSpeakingGate();
         if (heard && isEcho(heard)) {
           metricBump("echo_drops", { heard: heard.slice(0, 80), engine: "device" });
           micLog("ignored_echo", { heard: heard.slice(0, 80), engine: "device", full: heard });
           log("echo_ignored", { heard, engine: "device" });
+          timeline("discarded", { reason: "echo", heard: heard.slice(0, 80) });
           return;
         }
         if (gate && voiceBargeOn() && !manual) {
@@ -1682,6 +1938,7 @@
         if (fin.trim()) { interim = ""; onUserText(fin.trim(), "voice"); }
       };
       rec.onerror = (e) => {
+        if (myGen !== recogGen) return;
         micLog("error", { error: e.error });
         if (e.error === "not-allowed") {
           wantRec = false;
@@ -1690,11 +1947,17 @@
         // no-speech / aborted は onend で即再起動
       };
       rec.onend = () => {
+        const endedGen = myGen;
         rec = null;
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
-        // 200ms ギャップを避け、continuous を維持するため即再起動
+        // 古い世代や TTS 停止中の end では再起動しない
+        if (endedGen !== recogGen || pausedForTts) return;
         if (wantRec && S.running && !S.ended && !useLiveEngine()) {
-          restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
+          restartTimer = setTimeout(() => {
+            restartTimer = 0;
+            if (endedGen !== recogGen || pausedForTts) return;
+            startRec();
+          }, 0);
         }
       };
       try {
@@ -1788,9 +2051,17 @@
     return {
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
-      beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate,
+      beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate, pauseForTts, resumeAfterTts, bumpRecogGen,
+      freshSpeechAfterTts,
+      get shouldDiscardResult() { return hooks.shouldDiscardResult; },
+      set shouldDiscardResult(fn) {
+        if (typeof fn === "function") hooks.shouldDiscardResult = fn;
+      },
       get interim() { return interim; },
       get ringLen() { return ringChunks.length; },
+      get recogGen() { return recogGen; },
+      get pausedForTts() { return pausedForTts; },
+      get ttsCaptureGen() { return ttsCaptureGen; },
     };
   })();
   function pushToTalkOn() {
@@ -1835,27 +2106,46 @@
     if (how === "voice" && isTooShortUtterance(t)) {
       log("user_text_too_short", { text: t, how });
       speechLog("too_short", { text: t.slice(0, 40) });
+      timeline("discarded", { reason: "too_short", heard: t.slice(0, 40), how });
       setState("listening");
       return;
     }
     const voiceOpts = (how === "voice") ? { voice: true } : null;
-    // thinking / 送信待ち中は同一発話に結合（二重 LLM 防止）
-    if (S.pending.length || S.inFlightUtterance || S.state === "thinking") {
+    // 生成中／キュー待ちのホスト返答は仮扱い → 追加発話で無効化し、元発話+追加を結合して再送
+    if (S.pending.length || S.inFlightUtterance || S.state === "thinking" || S.provisionalUntilPlay) {
+      const superseded = S.activeReplyId || S.provisionalUntilPlay || null;
+      replyHooks.invalidateInFlightReply("guest_spoke_during_generation");
       let merged = t;
+      let mergeId = nextUtteranceId();
       if (S.pending.length) {
-        const last = S.pending[S.pending.length - 1];
+        const lastItem = S.pending[S.pending.length - 1];
+        const last = pendingText(lastItem);
+        mergeId = pendingId(lastItem) || mergeId;
         if (t !== last && !last.endsWith(t)) {
           merged = (last + " " + t).trim();
-          S.pending[S.pending.length - 1] = merged;
         } else {
-          merged = last;
+          merged = last || t;
         }
+        S.pending[S.pending.length - 1] = {
+          text: merged, id: mergeId, supersedes: superseded || lastItem.supersedes || null,
+        };
       } else {
-        S.pending.push(t);
-        merged = t;
+        // 既に送信済みの元発話があっても、元+追加を結合して再送する
+        const orig = String(S.inFlightGuestText || "").trim();
+        if (orig && t !== orig && !orig.endsWith(t)) {
+          merged = (orig + " " + t).trim();
+        } else if (orig) {
+          merged = orig;
+        }
+        S.pending.push({ text: merged, id: mergeId, supersedes: superseded || null });
       }
       if (!updateLastGuestBubble(merged)) add("user", merged, voiceOpts);
-      log("user_text_coalesced", { text: t, merged, how });
+      log("user_text_coalesced", {
+        text: t, merged, how, utterance_id: mergeId, supersedes: superseded || null,
+      });
+      timeline("recognized", {
+        heard: t.slice(0, 80), coalesced: merged.slice(0, 80), how, supersedes: superseded || null,
+      });
       setState("thinking");
       wake();
       return;
@@ -1863,15 +2153,18 @@
     const key = t.replace(/\s+/g, " ");
     if (key === S.lastSentUtterance && (Date.now() - S.lastSentAt) < 2500) {
       log("user_text_deduped", { text: t, how });
+      timeline("discarded", { reason: "deduped", heard: t.slice(0, 80), how });
       return;
     }
     S.lastSentUtterance = key;
     S.lastSentAt = Date.now();
     markGuestSpeechFinal();
+    const uid = nextUtteranceId();
     add("user", t, voiceOpts);
-    S.pending.push(t);
+    S.pending.push({ text: t, id: uid });
     S.cutPending = false;
-    log("user_text", { text: t, how, engine: how === "voice" ? (S.sttEngineUsed || "device") : "text" });
+    log("user_text", { text: t, how, engine: how === "voice" ? (S.sttEngineUsed || "device") : "text", utterance_id: uid });
+    timeline("recognized", { heard: t.slice(0, 80), utterance_id: uid, how });
     setState("thinking");
     wake();
   }
@@ -1904,7 +2197,7 @@
       setState("talking");
       return;
     }
-    if (aiSpeakingGate() && !voiceBargeOn()) {
+    if (voiceGateBlocksFreshSpeech() && !voiceBargeOn()) {
       log("ignored_during_ai", { heard: t.slice(0, 40), how: "voice", where: "flush" });
       setState("talking");
       return;
@@ -1918,7 +2211,7 @@
       log("echo_ignored", { heard: text, how });
       return;
     }
-    if (how === "voice" && aiSpeakingGate() && !voiceBargeOn()) {
+    if (how === "voice" && voiceGateBlocksFreshSpeech() && !voiceBargeOn()) {
       log("ignored_during_ai", { heard: String(text).slice(0, 40), how });
       return;
     }
@@ -2287,8 +2580,13 @@
         measureCtx.first_audio_at = Date.now();
       }
     };
+    const replyId = measureCtx && measureCtx.utterance_id;
     for (const ev of r.events || []) {
       if (S.cutPending) return { cut: true };
+      if (replyId && isReplyStale(replyId)) {
+        timeline("discarded", { reason: "stale_mid_perform", utterance_id: replyId });
+        return { cut: true, stale: true };
+      }
       if (ev.kind === "jingle") {
         setState("speaking");
         $("nowText").textContent = "…";
@@ -2404,33 +2702,70 @@
       if (S.pending.length) {
         // デバウンス残りがあれば先にフラッシュ
         if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); flushVoiceUtterance(); }
-        const text = S.pending.shift();
+        const item = S.pending.shift();
+        const text = pendingText(item);
+        const utteranceId = pendingId(item) || nextUtteranceId();
+        const supersedes = (item && item.supersedes) || null;
         setState("thinking"); userTurnBgm(true);
         S.cutPending = false;
         S.inFlightUtterance = true;
         S.inFlightGuestText = text;
+        S.activeReplyId = utteranceId;
+        S.provisionalUntilPlay = utteranceId;
+        delete S.staleReplyIds[utteranceId];
+        const ctrl = (typeof AbortController !== "undefined") ? new AbortController() : null;
+        S.inFlightAbort = ctrl;
+        timeline("sent", { utterance_id: utteranceId, text: text.slice(0, 80), supersedes: supersedes || null });
         let r;
         try {
           r = await api("/api/freetalk/chunk", {
             session_id: S.sid, text, lang: S.lang, wrap_up: S.wrapPending || undefined,
-          });
+            utterance_id: utteranceId,
+            client_utterance_id: utteranceId,
+            supersedes: supersedes || undefined,
+            cancel_utterance_id: supersedes || undefined,
+          }, ctrl ? { signal: ctrl.signal } : undefined);
           S.wrapPending = false;
         }
         catch (e) {
+          const aborted = !!(e && (e.name === "AbortError" || /abort/i.test(String(e.message || e))));
           S.inFlightUtterance = false; S.inFlightGuestText = "";
+          S.inFlightAbort = null;
+          if (aborted || isReplyStale(utteranceId)) {
+            timeline("discarded", { reason: "aborted_or_stale", utterance_id: utteranceId });
+            S.activeReplyId = null;
+            if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
+            continue;
+          }
+          S.activeReplyId = null;
+          if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
           add("sys", "通信エラー：" + e.message); await sleep(1500); continue;
+        }
+        S.inFlightAbort = null;
+        // 生成中に追加発話が来た／無効化された返答は再生しない
+        if (isReplyStale(utteranceId) || S.pending.length) {
+          timeline("discarded", { reason: "stale_before_play", utterance_id: utteranceId });
+          S.inFlightUtterance = false;
+          S.inFlightGuestText = "";
+          S.activeReplyId = null;
+          if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
+          continue;
         }
         // 言い直す：誤認識へのホスト返答は再生せず、訂正発話を待つ
         if (S.redoAbortText && S.redoAbortText === text) {
           S.redoAbortText = null;
           S.inFlightUtterance = false;
           S.inFlightGuestText = "";
+          S.activeReplyId = null;
+          if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
           log("utterance_redo_skip_host", { text: text.slice(0, 80) });
+          timeline("discarded", { reason: "redo", utterance_id: utteranceId });
           userTurnBgm(true);
           setState("listening");
           continue;
         }
-        log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
+        log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec, utterance_id: utteranceId });
+        timeline("generated", { utterance_id: utteranceId, chunk_index: r.chunk_index, phase: r.phase, text: String(r.text || "").slice(0, 80) });
         // サーバがホストエコーと判定 → ゲストターン無し。表示バブルも取り消す
         if (r.echo_ignored) {
           try {
@@ -2446,14 +2781,25 @@
           log("echo_ignored_server", { heard: String(text).slice(0, 80) });
           S.inFlightUtterance = false;
           S.inFlightGuestText = "";
+          S.activeReplyId = null;
+          if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
           userTurnBgm(true);
           setState("talking");
           continue;
         }
         userTurnBgm(false);
-        const p = await performChunk(r, { guest_text: text });
+        if (isReplyStale(utteranceId)) {
+          timeline("discarded", { reason: "stale_before_perform", utterance_id: utteranceId });
+          S.inFlightUtterance = false;
+          S.inFlightGuestText = "";
+          S.activeReplyId = null;
+          if (S.provisionalUntilPlay === utteranceId) S.provisionalUntilPlay = null;
+          continue;
+        }
+        const p = await performChunk(r, { guest_text: text, utterance_id: utteranceId });
         S.inFlightUtterance = false;
         S.inFlightGuestText = "";
+        S.activeReplyId = null;
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) {
           S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
@@ -2781,6 +3127,10 @@
     if ($("setPushToTalk")) $("setPushToTalk").checked = cfg("pushtotalk") === "1";
     $("setTalkBgm").value = cfg("talkbgm") === "mute" ? "mute" : "duck";
     $("setSpeechDebug").checked = cfg("speechdbg") === "1";
+    if ($("setPostTtsGuardMs")) {
+      const g = cfg(POST_TTS_GUARD_LS_KEY);
+      $("setPostTtsGuardMs").value = (g !== "" && g != null) ? String(g) : "";
+    }
     if ($("setSttEngine")) {
       const eng = cfg("stt_engine") || "device";
       $("setSttEngine").value = (eng === "gemini_live") ? "gemini_live" : "device";
@@ -2901,6 +3251,14 @@
       setLS("sens", $("setSens").value); setLS("window", $("setWindow").value);
       setLS("duration", $("setDuration").value);
       setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
+      if ($("setPostTtsGuardMs")) {
+        const raw = String($("setPostTtsGuardMs").value || "").trim();
+        if (raw === "") setLS(POST_TTS_GUARD_LS_KEY, "");
+        else {
+          const v = +raw;
+          setLS(POST_TTS_GUARD_LS_KEY, (Number.isFinite(v) && v >= 0 && v <= 2500) ? String(v) : "");
+        }
+      }
       if ($("setSttEngine")) setLS("stt_engine", $("setSttEngine").value || "device");
       if ($("setWebAudioVoice")) setLS("webaudio_voice", $("setWebAudioVoice").checked ? 1 : 0);
       if ($("setTempo")) {
@@ -3802,10 +4160,18 @@
     S, Voice, Mic, Mixer, onUserText, onSpeechStart, redoGuestUtterance,
     pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint,
     speakingRate, tempoId, isTooShortUtterance, utteranceDebounceMs,
+    extractHostChoiceOptions, isChoiceOptionUtterance, timeline, postTtsGuardMs,
+    get invalidateInFlightReply() { return replyHooks.invalidateInFlightReply; },
+    set invalidateInFlightReply(fn) {
+      if (typeof fn === "function") replyHooks.invalidateInFlightReply = fn;
+    },
+    nextUtteranceId, enqueueUtterance, flushVoiceUtterance,
+    showListeningCue, setListeningIndicator, aiSpeakingGate, voiceGateBlocksFreshSpeech,
     TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
     LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS,
     AI_SPEAK_GATE_END_OPENING_MS, ECHO_COMPARE_LIMIT, PARTIAL_ECHO_MAX_LEN,
-    PARTIAL_ECHO_MIN_LEN, LOOP_IDLE_MS,
-    events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
+    PARTIAL_ECHO_MIN_LEN, LOOP_IDLE_MS, SHORT_ACK_WORDS,
+    events: () => S.events, timelineLog: () => (S.timelineLog || []).slice(),
+    state: () => S.state, unlock: () => Voice.unlock(),
   };
 })();

@@ -95,7 +95,7 @@ class TokenizeHintJa(unittest.TestCase):
         self.assertIn("isNearFullContainmentEcho", js)
         self.assertIn("echoCompareTargets", js)
         self.assertIn("[ァ-ヶー]{2,}", js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 600", js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 900", js)
         self.assertIn("awaitingGuest", js)
         self.assertIn("echo_drops", js)
         self.assertIn("rebuildRecAfterGate", js)

@@ -151,7 +151,9 @@ class FreeTalkSession:
         self._cooldown_until = 0.0
         self.paid_notice = ""
         self._pending_notices: list[str] = []
-        self._last_listener_fingerprint = ""  # 同一発話の二重 LLM 防止
+        self._last_listener_fingerprint = ""  # 同一発話の二重 LLM 防止（utterance_id 優先）
+        self._last_utterance_id: str | None = None
+        self._utterance_ids: set[str] = set()
         self._last_listener_at = 0.0  # 再送判定用
         self._rejected_stt_terms: list[str] = []  # ゲストが否定した誤認識語
         self._preferred_guest_terms: list[str] = []  # 訂正後の語
@@ -1168,8 +1170,67 @@ class FreeTalkSession:
         self.opening_stage = "await_name"
         return self._opening_radio_pack()
 
-    def next_chunk(self, listener: str | None = None, *, silence: bool = False,
-                   force_phase: str | None = None, lang: str | None = None) -> dict:
+    def _state_snapshot(self) -> dict:
+        """キャンセル時に戻す非ターン状態。"""
+        return {
+            "guest_name": self.guest_name,
+            "opening_stage": self.opening_stage,
+            "phase": self.phase,
+            "host_questions": list(self.host_questions or []),
+        }
+
+    def _restore_state_snapshot(self, snap: dict | None) -> None:
+        if not isinstance(snap, dict):
+            return
+        if "guest_name" in snap:
+            self.guest_name = snap.get("guest_name")
+        if snap.get("opening_stage") is not None:
+            self.opening_stage = snap["opening_stage"]
+        if snap.get("phase") is not None:
+            self.phase = snap["phase"]
+        hq = snap.get("host_questions")
+        if isinstance(hq, list):
+            self.host_questions = list(hq)
+
+    def _drop_turns_for_utterance(self, utterance_id: str | None) -> None:
+        """キャンセルされた guest+host ターンを履歴から外し、名前・phase・質問記録も戻す。"""
+        uid = (utterance_id or "").strip()
+        if not uid:
+            return
+        restore_snap = None
+        # 末尾から utterance_id 一致の listener と、その直後の host を除去
+        i = len(self.turns) - 1
+        while i >= 0:
+            t = self.turns[i]
+            if t.get("role") == "host" and t.get("utterance_id") == uid:
+                self.turns.pop(i)
+                i -= 1
+                continue
+            if t.get("role") == "listener" and t.get("utterance_id") == uid:
+                restore_snap = t.get("_state_before")
+                self.turns.pop(i)
+                break
+            # 末尾が別ホストなら1つ戻って listener を探す
+            if t.get("role") == "host" and not t.get("utterance_id"):
+                i -= 1
+                continue
+            break
+        self._utterance_ids.discard(uid)
+        if self._last_utterance_id == uid:
+            self._last_utterance_id = None
+        if restore_snap is not None:
+            self._restore_state_snapshot(restore_snap)
+
+    def next_chunk(
+        self,
+        listener: str | None = None,
+        *,
+        silence: bool = False,
+        force_phase: str | None = None,
+        lang: str | None = None,
+        utterance_id: str | None = None,
+        supersedes: str | None = None,
+    ) -> dict:
         if self.done:
             return self._pack_done()
         if self.started_at is None:
@@ -1183,7 +1244,12 @@ class FreeTalkSession:
                 self.turns.append({"role": "host", "text": note, "phase": "react"})
                 self._remember_host_questions(note)
 
+        # クライアントが仮返答をキャンセルして結合再送する場合
+        if supersedes:
+            self._drop_turns_for_utterance(str(supersedes))
+
         listener = (listener or "").strip()[:500]
+        uid = (utterance_id or "").strip() or None
         just_heard = False
         if listener:
             # ホスト自身の TTS／部分フレーズはゲストターンにしない（バブル無しの捏造も防ぐ）
@@ -1193,13 +1259,20 @@ class FreeTalkSession:
             self.invite_nudge_count = 0
             self._pending_llm_retry = False
             self._llm_wait_streak = 0
-            # 真の再送だけ落とす: 同じ文かつホスト未返答（間に新ホスト発話なし）。
-            # 別のホスト質問への同じ短い答えは本物として扱う。
             fp = re.sub(r"\s+", " ", listener)
             now = float(self.clock())
-            if (self.turns and self.turns[-1].get("role") == "listener"
-                    and re.sub(r"\s+", " ", str(self.turns[-1].get("text") or "")) == fp
-                    and (now - float(getattr(self, "_last_listener_at", 0) or 0)) <= 2.5):
+            # utterance_id があればそれで重複判定（同じ短い答えを別質問へは通す）
+            if uid and uid == self._last_utterance_id and uid in self._utterance_ids:
+                just_heard = True
+                force_phase = "react"
+            elif (
+                not uid
+                and self.turns
+                and self.turns[-1].get("role") == "listener"
+                and re.sub(r"\s+", " ", str(self.turns[-1].get("text") or "")) == fp
+                and (now - float(getattr(self, "_last_listener_at", 0) or 0)) <= 2.5
+            ):
+                # 後方互換: id 無しの真の再送だけ落とす
                 just_heard = True
                 force_phase = "react"
             else:
@@ -1213,7 +1286,16 @@ class FreeTalkSession:
                         self.turns.append({"role": "host", "text": note, "phase": "react"})
                         self._remember_host_questions(note)
                 self._note_guest_corrections(listener)
-                self.turns.append({"role": "listener", "text": listener})
+                turn = {
+                    "role": "listener",
+                    "text": listener,
+                    "_state_before": self._state_snapshot(),
+                }
+                if uid:
+                    turn["utterance_id"] = uid
+                    self._utterance_ids.add(uid)
+                    self._last_utterance_id = uid
+                self.turns.append(turn)
                 self._last_listener_fingerprint = fp
                 self._last_listener_at = now
                 force_phase = force_phase or "react"
@@ -3008,7 +3090,11 @@ class FreeTalkSession:
         # 鼻歌だけのパックは空テキスト — ターン履歴には載せない
         hum_only = bool((pack.get("hum") or {}).get("played")) and not host_text
         if not hum_only:
-            self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
+            host_turn = {"role": "host", "text": host_text, "phase": self.phase}
+            # 直近ゲスト utterance_id があれば紐付け（キャンセル時にまとめて除去）
+            if self._last_utterance_id:
+                host_turn["utterance_id"] = self._last_utterance_id
+            self.turns.append(host_turn)
             self._remember_host_questions(host_text)
         pack["host_questions_asked"] = list(self.host_questions)
         if pack.get("phase") == "closing":
