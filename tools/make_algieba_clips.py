@@ -21,11 +21,17 @@ OUT = ROOT / "voice_cache" / "algieba"
 LOG = ROOT / "run" / "algieba_calls.log"
 MAX_PER_RUN = 3
 DAILY_SOFT_CAP = 8
-STYLE = ("A dandy, suave gentleman radio host in his late 40s to 50s on a bright, friendly late-night radio show. "
-         "Deep, low, warm voice with a slightly husky, smoky texture; relaxed, unhurried and confident, with a smile you can hear. "
-         "Bright and inviting, never gloomy, menacing or overly dramatic. He is not a native Japanese speaker: he speaks fluent, natural Japanese "
-         "with a light, friendly non-native accent (slightly English-influenced vowels and intonation). Keep the accent respectful and natural, "
-         "never exaggerated or comedic. Read the Japanese text exactly as written.")
+# voice.STYLE_DANDY_JA と同期（話速: brisk radio tempo / 2026-12-17）
+STYLE = (
+    "A dandy, suave gentleman radio host in his late 40s to 50s on a bright, friendly late-night radio show. "
+    "Deep, low, warm voice with a slightly husky, smoky texture; brisk, lively radio tempo — confident and warm, with a smile you can hear. "
+    "Keep pauses short; never drag or linger. Bright and inviting, never gloomy, menacing or overly dramatic. "
+    "He is not a native Japanese speaker: he speaks fluent, natural Japanese "
+    "with a light, friendly non-native accent (slightly English-influenced vowels and intonation). "
+    "Keep the accent respectful and natural, never exaggerated or comedic. "
+    "Speak at a lively, slightly brisk pace suitable for talk radio. "
+    "Read the Japanese text exactly as written."
+)
 
 
 def say_text(t):

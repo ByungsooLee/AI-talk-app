@@ -1042,9 +1042,16 @@ def make_handler(state, passcode=None):
                     tts_voice = (q.get("tts_voice") or q.get("voice_name") or [""])[0] or None
                     tts_style = (q.get("tts_style") or q.get("style") or [""])[0] or None
                     session_id = (q.get("session_id") or [""])[0] or None
+                    rate_raw = (q.get("rate") or q.get("speaking_rate") or [""])[0]
+                    speaking_rate = None
+                    if rate_raw not in ("", None):
+                        try:
+                            speaking_rate = float(rate_raw)
+                        except (TypeError, ValueError):
+                            speaking_rate = None
                     data, ctype = voice.synth(
                         vox, txt, lang=lang, paid=paid, tts_voice=tts_voice, tts_style=tts_style,
-                        session_id=session_id,
+                        session_id=session_id, speaking_rate=speaking_rate,
                     )
                 except voice.VoiceUnavailable as e:
                     return self._send(404 if e.reason == "not_cached" else 503, {"error": e.reason})

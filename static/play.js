@@ -15,19 +15,29 @@
   })();
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "1",
-    talkbgm: "duck", sens: "5", window: "6", speechdbg: "0", rate: "92", pitch: "100",
+    talkbgm: "duck", sens: "5", window: "6", speechdbg: "0", rate: "120", pitch: "100",
+    tempo: "fast",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", hum: "1", hum_pick: "random",
     tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
     scene_preset: "daily", pushtotalk: "0",
     stt_engine: "device", webaudio_voice: "1",
   };
+  // 話速プリセット（実測: はやい=1.20 / ふつう=1.10 / ゆっくり=0.95）
+  const TEMPO_RATES = { slow: 0.95, normal: 1.1, fast: 1.2 };
   // 割り込み: VAD 最短継続。iOS は audio.volume 無視のため Gain で ~80ms 停止
   const BARGE_VAD_MS = 300;
   const BARGE_FADE_MS = 80;
   const RING_BUFFER_MS = 1000;
   const STALL_HIGH_RMS_MS = 700;
   const STALL_NO_RESULT_MS = 1500;
+  // 発話確定: 短い無音では確定しない（断片送信防止）。短い文字ほど長く待つ。
+  const UTTERANCE_DEBOUNCE_MS = 1100;
+  const UTTERANCE_DEBOUNCE_SHORT_MS = 1400;
+  const LIVE_SEGMENT_SILENCE_MS = 1000;
+  const AI_SPEAK_GATE_START_MS = 350;
+  const AI_SPEAK_GATE_END_MS = 180;
+  const LOOP_IDLE_MS = 80;
   const LISTENING_CUE = "うん、聞いてます";
   const STT_MAX_ALTS = 3;
   const REDO_LABEL = { ja: "言い直す", en: "Say again", ko: "다시 말하기" };
@@ -168,7 +178,7 @@
     } catch (_) {}
   }
   // 発話確定の無音待ち（短いほどテンポが上がる；誤分割とのバランス）
-  const UTTERANCE_DEBOUNCE_MS = 400;
+  // UTTERANCE_DEBOUNCE_MS は上部定数（既定 1100）
 
   function fmtClock(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -590,6 +600,29 @@
   function stopUsageMidFlush() {
     if (usageMidTimer) { clearInterval(usageMidTimer); usageMidTimer = 0; }
   }
+  function snapshotSpeechDebugForPhone() {
+    try {
+      const lines = Voice.getSpeechDebug();
+      const events = (S.events || []).filter((e) =>
+        e && (e.type === "user_text" || e.type === "user_text_coalesced" || e.type === "utterance_hold_short"
+          || e.type === "utterance_drop_short" || e.type === "echo_ignored" || e.type === "barge_in"
+          || e.type === "speak" || e.type === "stt_stall" || e.type === "user_text_too_short")
+      ).slice(-120);
+      const blob = [
+        "# teatender speech debug " + new Date().toISOString(),
+        "sid=" + (S.sid || ""),
+        "tempo=" + tempoId() + " rate=" + speakingRate(),
+        "stt=" + (S.sttEngineUsed || ""),
+        "",
+        "# speechDebugLog",
+        ...lines,
+        "",
+        "# key events",
+        ...events.map((e) => JSON.stringify(e)),
+      ].join("\n");
+      localStorage.setItem("ttp_last_speech_debug", blob.slice(0, 120000));
+    } catch (_) {}
+  }
 
   function log(type, data) {
     const e = Object.assign({ type, t: Date.now() }, data || {});
@@ -734,15 +767,37 @@
     else Mixer.endUserTurn();
   }
   function voiceBargeOn() { return $("setVoiceBarge").checked; }
+  function tempoId() {
+    const t = cfg("tempo") || DEF.tempo || "fast";
+    return (t === "slow" || t === "normal" || t === "fast") ? t : "fast";
+  }
+  function speakingRate() {
+    const fromTempo = TEMPO_RATES[tempoId()];
+    if (fromTempo) return fromTempo;
+    return Math.max(0.7, Math.min(1.4, (+cfg("rate") || 120) / 100));
+  }
+  function isTooShortUtterance(text) {
+    const t = String(text || "").trim();
+    if (!t) return true;
+    const compact = t.replace(/[\s　]/g, "");
+    if (compact.length <= 1) return true;
+    if (/^[A-Za-z]$/.test(compact)) return true;
+    return false;
+  }
+  function utteranceDebounceMs(buf) {
+    const t = String(buf || "").trim().replace(/[\s　]/g, "");
+    if (t.length < 8) return UTTERANCE_DEBOUNCE_SHORT_MS;
+    return UTTERANCE_DEBOUNCE_MS;
+  }
   function noteAiSpeech(text) {
     const t = (text || "").trim();
-    S.aiSpeakUntil = Date.now() + 800;
+    S.aiSpeakUntil = Date.now() + AI_SPEAK_GATE_START_MS;
     if (!t) return;
     S.curSpeech = t;
     S.recentSpeech.push(t);
     if (S.recentSpeech.length > 6) S.recentSpeech.shift();
   }
-  function markAiSpeakEnd() { S.aiSpeakUntil = Date.now() + 450; }
+  function markAiSpeakEnd() { S.aiSpeakUntil = Date.now() + AI_SPEAK_GATE_END_MS; }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
   }
@@ -868,30 +923,33 @@
       if (!aidaEl) return;
       try { aidaEl.onended = null; aidaEl.pause(); aidaEl.currentTime = 0; } catch (_) {}
     }
-    function speakAida(url, onStart) {
+    function speakAida(url, onStart, playbackRate) {
       return new Promise(async (resolve) => {
         if (cancelled) return resolve("cut");
         let done = false;
         const finish = (st) => { if (done) return; done = true; resolveCur = null; voiceHandle = null; resolve(st); };
         resolveCur = () => { stopAida(); finish("cut"); };
+        const rate = Math.max(0.7, Math.min(1.4, +(playbackRate != null ? playbackRate : speakingRate()) || 1));
         if (webAudioVoiceOn() && Mixer.playVoiceUrl) {
           try {
             const handle = await Mixer.playVoiceUrl(url, {
-              onStart: () => { if (onStart) onStart(); speechLog("voice_path", { path: "webaudio" }); },
+              playbackRate: rate,
+              onStart: () => { if (onStart) onStart(); speechLog("voice_path", { path: "webaudio", rate }); },
               onEnded: () => finish(cancelled ? "cut" : "done"),
             });
             if (handle && handle.ok) {
               voiceHandle = handle;
               return;
             }
-            speechLog("voice_path", { path: "webaudio_fallback_html" });
+            speechLog("voice_path", { path: "webaudio_fallback_html", rate });
           } catch (_) {
             speechLog("voice_path", { path: "webaudio_error_html" });
           }
         }
         const a = new Audio(url);
         aidaEl = a;
-        a.onplay = () => { if (onStart) onStart(); speechLog("voice_path", { path: "html_audio" }); };
+        try { a.playbackRate = rate; } catch (_) {}
+        a.onplay = () => { if (onStart) onStart(); speechLog("voice_path", { path: "html_audio", rate }); };
         a.onended = () => finish(cancelled ? "cut" : "done");
         a.onerror = () => finish("fallback");
         const p = a.play();
@@ -911,7 +969,7 @@
         u.lang = langCode();
         const picked = pickVoice();
         if (picked) { u.voice = picked; u.lang = picked.lang || u.lang; }
-        u.rate = Math.max(0.7, Math.min(1.3, (+cfg("rate") || 92) / 100));
+        u.rate = Math.max(0.7, Math.min(1.4, speakingRate()));
         u.pitch = Math.max(0.7, Math.min(1.4, (+cfg("pitch") || 100) / 100));
         u.volume = 1;
         utterKeep.push(u);
@@ -925,24 +983,37 @@
       });
     }
     // speakAida / speakServerTts already call onStart when audio begins
+    async function fetchServerTtsBlob(voiceName, text) {
+      const q = new URLSearchParams({
+        voice: voiceName,
+        text: text,
+        lang: S.lang || "ja",
+        paid: S.paid ? "1" : "0",
+        rate: String(speakingRate()),
+      });
+      if (S.sid) q.set("session_id", S.sid);
+      const tv = ttsVoiceParam(voiceName);
+      if (tv) q.set("tts_voice", tv);
+      const ts = ttsStyleParam(voiceName);
+      if (ts && ts !== "none") q.set("tts_style", ts);
+      else if (voiceName === "gemini_tts") q.set("tts_style", "none");
+      const res = await fetch("/api/tts?" + q.toString());
+      if (!res.ok) {
+        let reason = "tts_error";
+        try { const j = await res.json(); reason = j.error || reason; } catch (_) {}
+        const err = new Error(reason);
+        err.ttsReason = reason;
+        throw err;
+      }
+      return await res.blob();
+    }
     async function speakServerTts(voiceName, text, onStart) {
       try {
-        const q = new URLSearchParams({
-          voice: voiceName,
-          text: text,
-          lang: S.lang || "ja",
-          paid: S.paid ? "1" : "0",
-        });
-        if (S.sid) q.set("session_id", S.sid);
-        const tv = ttsVoiceParam(voiceName);
-        if (tv) q.set("tts_voice", tv);
-        const ts = ttsStyleParam(voiceName);
-        if (ts && ts !== "none") q.set("tts_style", ts);
-        else if (voiceName === "gemini_tts") q.set("tts_style", "none");
-        const res = await fetch("/api/tts?" + q.toString());
-        if (!res.ok) {
-          let reason = "tts_error";
-          try { const j = await res.json(); reason = j.error || reason; } catch (_) {}
+        let blob;
+        try {
+          blob = await fetchServerTtsBlob(voiceName, text);
+        } catch (e) {
+          const reason = (e && e.ttsReason) || "tts_error";
           if (S.costMode === "auto" && S.sid && !S.paid) {
             try {
               const info = await api("/api/freetalk/paid", {
@@ -956,9 +1027,10 @@
           }
           return "fallback";
         }
-        const blob = await res.blob();
         const url = URL.createObjectURL(blob);
-        const r = await speakAida(url, onStart);
+        // Chirp は API speakingRate、Gemini はスタイル＋軽めの再生倍率（二重加速を避ける）
+        const playRate = (voiceName === "gemini_tts") ? Math.min(1.15, Math.max(1.0, speakingRate() * 0.96)) : 1.0;
+        const r = await speakAida(url, onStart, playRate);
         URL.revokeObjectURL(url);
         if (r !== "fallback") {
           if (voiceName === "chirp3_hd" || (voiceName === "gemini_tts" && S.paid)) {
@@ -977,13 +1049,28 @@
       const parts = s.split(/(?<=[。．.!?！？])\s*/).map((p) => p.trim()).filter(Boolean);
       return parts.length ? parts : [s];
     }
-    async function speakOne(say, displayText, how, audio, onCap) {
+    async function speakOne(say, displayText, how, audio, onCap, prefetchBlob) {
       if (how === "aida" && audio && S.lang === "ja") {
-        let r = await speakAida(audio, () => onCap("aida", displayText));
+        let r = await speakAida(audio, () => onCap("aida", displayText), speakingRate());
         if (r === "fallback") r = await speakBrowser(say, () => onCap("device", displayText));
         return r;
       }
       if (how === "gemini_tts" || how === "chirp3_hd") {
+        if (prefetchBlob) {
+          const url = URL.createObjectURL(prefetchBlob);
+          const playRate = (how === "gemini_tts") ? Math.min(1.15, Math.max(1.0, speakingRate() * 0.96)) : 1.0;
+          let r = await speakAida(url, () => onCap(how, displayText), playRate);
+          URL.revokeObjectURL(url);
+          if (r !== "fallback") {
+            if (how === "chirp3_hd" || (how === "gemini_tts" && S.paid)) {
+              bumpDeviceUsage("paid", "tts_chars", (say || "").length);
+            } else if (how === "gemini_tts") {
+              bumpDeviceUsage("free", "tts_requests", 1);
+            }
+            refreshQuota();
+            return r;
+          }
+        }
         let r = await speakServerTts(how, say, () => onCap(how, displayText));
         if (r === "fallback") r = await speakBrowser(say, () => onCap("device", displayText));
         return r;
@@ -1008,18 +1095,31 @@
         $("now").classList.remove("cut");
         speechLog("line", { voice_src: src, lang: S.lang, chunk: S.chunkIndex, calls: S.calls, topic: S.topicId, text: String(line).slice(0, 40) });
         log("speak", { text: line, voice_src: src, lang: S.lang, chunk_index: S.chunkIndex, calls: S.calls, topic_id: S.topicId });
-        if (opts && opts.onLog) opts.onLog();
+        if (opts && opts.onLog) opts.onLog(line);
       };
       let r = "done";
       try {
-        // 事前レンダ音声がある場合は分割しない。それ以外は文単位で再生し、最初の音を早く出す。
+        // 事前レンダ音声がある場合は分割しない。それ以外は文単位で再生し、次文 TTS を先読み。
         const parts = (audio && how === "aida") ? [say] : splitSentences(say);
         if (parts.length <= 1) {
-          r = await speakOne(say, text, how, audio, onCap);
+          r = await speakOne(say, text, how, audio, onCap, null);
         } else {
-          for (const part of parts) {
+          let nextBlobP = null;
+          if (how === "gemini_tts" || how === "chirp3_hd") {
+            nextBlobP = fetchServerTtsBlob(how, parts[0]).catch(() => null);
+          }
+          for (let i = 0; i < parts.length; i++) {
             if (cancelled) { r = "cut"; break; }
-            r = await speakOne(part, part, how, null, onCap);
+            const part = parts[i];
+            let blob = null;
+            if (nextBlobP) {
+              blob = await nextBlobP;
+              nextBlobP = null;
+            }
+            if ((how === "gemini_tts" || how === "chirp3_hd") && i + 1 < parts.length) {
+              nextBlobP = fetchServerTtsBlob(how, parts[i + 1]).catch(() => null);
+            }
+            r = await speakOne(part, part, how, null, onCap, blob);
             if (r === "cut") break;
           }
         }
@@ -1370,7 +1470,7 @@
           } else {
             aboveSince = 0;
             highRmsSince = 0;
-            if (liveSpeechOpen && Date.now() - (speechOpenAt || 0) > 600) {
+            if (liveSpeechOpen && Date.now() - (speechOpenAt || 0) > LIVE_SEGMENT_SILENCE_MS) {
               endLiveSpeechSegment();
             }
           }
@@ -1599,20 +1699,46 @@
       S.bargeCooldownUntil = Date.now() + 1200;
     }
   }
+  function updateLastGuestBubble(fullText) {
+    try {
+      const nodes = $("log").querySelectorAll(".msg.me:not(.discarded)");
+      const last = nodes.length ? nodes[nodes.length - 1] : null;
+      const body = last && last.querySelector(".msg-body");
+      if (body && !body.dataset.redone) {
+        body.textContent = fullText;
+        if (last) last.setAttribute("data-utter", fullText);
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
   function enqueueUtterance(text, how) {
     const t = (text || "").trim();
     if (!t) return;
+    if (how === "voice" && isTooShortUtterance(t)) {
+      log("user_text_too_short", { text: t, how });
+      speechLog("too_short", { text: t.slice(0, 40) });
+      setState("listening");
+      return;
+    }
     const voiceOpts = (how === "voice") ? { voice: true } : null;
     // thinking / 送信待ち中は同一発話に結合（二重 LLM 防止）
     if (S.pending.length || S.inFlightUtterance || S.state === "thinking") {
+      let merged = t;
       if (S.pending.length) {
         const last = S.pending[S.pending.length - 1];
-        if (t !== last && !last.endsWith(t)) S.pending[S.pending.length - 1] = (last + " " + t).trim();
+        if (t !== last && !last.endsWith(t)) {
+          merged = (last + " " + t).trim();
+          S.pending[S.pending.length - 1] = merged;
+        } else {
+          merged = last;
+        }
       } else {
         S.pending.push(t);
+        merged = t;
       }
-      add("user", t, voiceOpts);
-      log("user_text_coalesced", { text: t, how });
+      if (!updateLastGuestBubble(merged)) add("user", merged, voiceOpts);
+      log("user_text_coalesced", { text: t, merged, how });
       setState("thinking");
       wake();
       return;
@@ -1635,8 +1761,27 @@
   function flushVoiceUtterance() {
     S.utteranceTimer = 0;
     const t = (S.utteranceBuf || "").trim();
+    if (!t) { S.utteranceBuf = ""; return; }
+    // まだ短すぎる断片なら聞き続ける（名前の "D" / 「か」対策）
+    if (isTooShortUtterance(t)) {
+      S.shortHoldCount = (S.shortHoldCount || 0) + 1;
+      log("utterance_hold_short", { text: t, hold: S.shortHoldCount });
+      if (S.shortHoldCount >= 3) {
+        // 追加発話が来ない 1 文字は捨てる（誤認識を LLM に渡さない）
+        log("utterance_drop_short", { text: t });
+        speechLog("drop_short", { text: t.slice(0, 40) });
+        S.utteranceBuf = "";
+        S.shortHoldCount = 0;
+        setState("talking");
+        return;
+      }
+      S.utteranceTimer = setTimeout(flushVoiceUtterance, UTTERANCE_DEBOUNCE_SHORT_MS);
+      setState("listening");
+      return;
+    }
+    S.shortHoldCount = 0;
     S.utteranceBuf = "";
-    if (t) enqueueUtterance(t, "voice");
+    enqueueUtterance(t, "voice");
   }
   function onUserText(text, how) {
     if (!text || !S.running) return;
@@ -1644,11 +1789,25 @@
       log("echo_ignored", { heard: text, how });
       return;
     }
-    // 音声の最終結果はデバウンスして1発話にまとめる
+    // 音声の最終結果はデバウンスして1発話にまとめる（断片の最後だけ送らない）
     if (how === "voice") {
-      S.utteranceBuf = (S.utteranceBuf ? (S.utteranceBuf + " " + text) : text).trim();
+      const next = String(text || "").trim();
+      if (!next) return;
+      // 直前断片の続きなら空白なしでつなぐ（日本語）
+      if (S.utteranceBuf) {
+        const prev = S.utteranceBuf;
+        if (next.startsWith(prev) || prev.endsWith(next)) {
+          S.utteranceBuf = next.length >= prev.length ? next : prev;
+        } else if (prev.includes(next)) {
+          // すでに含む
+        } else {
+          S.utteranceBuf = (prev + ( /[A-Za-z0-9]$/.test(prev) && /^[A-Za-z0-9]/.test(next) ? " " : "") + next).trim();
+        }
+      } else {
+        S.utteranceBuf = next;
+      }
       if (S.utteranceTimer) clearTimeout(S.utteranceTimer);
-      S.utteranceTimer = setTimeout(flushVoiceUtterance, UTTERANCE_DEBOUNCE_MS);
+      S.utteranceTimer = setTimeout(flushVoiceUtterance, utteranceDebounceMs(S.utteranceBuf));
       setState("listening");
       return;
     }
@@ -1718,7 +1877,7 @@
         await performChunk(cont);
         if (cont.done) {
           S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
-          stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+          stopUsageMidFlush(); snapshotSpeechDebugForPhone(); flushUsageLog("番組終了", "done");
           refreshMonthNotion().then(() => refreshQuota());
           return { done: true };
         }
@@ -2036,7 +2195,11 @@
         const res = await Voice.speak(ev.text, {
           audio: wantAida ? ev.audio : null,
           onFirstAudio: markAudio,
-          onLog: () => { body.textContent = (body.textContent || "") + ev.text + " "; },
+          // 文単位再生時は各文だけ追記（全文を毎回足すと二重表示になる）
+          onLog: (line) => {
+            const bit = (line != null && line !== "") ? line : ev.text;
+            body.textContent = (body.textContent || "") + bit + " ";
+          },
         });
         if (res === "cut") return { cut: true };
       }
@@ -2124,7 +2287,7 @@
         if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
         if (r.done) {
           S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
-          stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+          stopUsageMidFlush(); snapshotSpeechDebugForPhone(); flushUsageLog("番組終了", "done");
           refreshMonthNotion().then(() => refreshQuota());
           break;
         }
@@ -2152,14 +2315,14 @@
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
       if (r.done) {
         S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
-        stopUsageMidFlush(); flushUsageLog("番組終了", "done");
+        stopUsageMidFlush(); snapshotSpeechDebugForPhone(); flushUsageLog("番組終了", "done");
         refreshMonthNotion().then(() => refreshQuota());
         break;
       }
       if (r.awaiting_listener) {
         const w = await awaitListenerAfterInvite(r);
         if (w.done) break;
-      } else await sleep(200);
+      } else await sleep(LOOP_IDLE_MS);
     }
   }
 
@@ -2246,7 +2409,7 @@
   }
 
   function reset() {
-    if (S.sid && S.running) flushUsageLog("番組終了", "reset");
+    if (S.sid && S.running) { snapshotSpeechDebugForPhone(); flushUsageLog("番組終了", "reset"); }
     stopUsageMidFlush();
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
     stopClock(); S.wrapPending = false;
@@ -2447,7 +2610,20 @@
     $("setSens").value = cfg("sens"); $("sensVal").textContent = cfg("sens");
     $("setWindow").value = cfg("window");
     syncTalkBtnMode();
-    $("setRate").value = cfg("rate"); $("rateVal").textContent = (+cfg("rate") / 100).toFixed(2);
+    {
+      // 旧既定 92 → はやい 120。tempo 未設定なら fast に寄せる
+      let tempo = cfg("tempo");
+      if (tempo !== "slow" && tempo !== "normal" && tempo !== "fast") {
+        const oldRate = +cfg("rate");
+        tempo = (!oldRate || oldRate <= 100) ? "fast" : (oldRate >= 115 ? "fast" : "normal");
+        setLS("tempo", tempo);
+      }
+      if ($("setTempo")) $("setTempo").value = tempo;
+      const ratePct = Math.round((TEMPO_RATES[tempo] || 1.2) * 100);
+      setLS("rate", String(ratePct));
+      $("setRate").value = String(ratePct);
+      $("rateVal").textContent = (ratePct / 100).toFixed(2);
+    }
     $("setPitch").value = cfg("pitch"); $("pitchVal").textContent = (+cfg("pitch") / 100).toFixed(2);
     // /play では Aivis クレジット行を出さない（Render では使えない）
     if ($("voiceCredit")) {
@@ -2545,7 +2721,16 @@
       setLS("speechdbg", $("setSpeechDebug").checked ? 1 : 0);
       if ($("setSttEngine")) setLS("stt_engine", $("setSttEngine").value || "device");
       if ($("setWebAudioVoice")) setLS("webaudio_voice", $("setWebAudioVoice").checked ? 1 : 0);
-      setLS("rate", $("setRate").value); setLS("pitch", $("setPitch").value);
+      if ($("setTempo")) {
+        const tempo = $("setTempo").value || "fast";
+        setLS("tempo", tempo);
+        const ratePct = Math.round((TEMPO_RATES[tempo] || 1.2) * 100);
+        if ($("setRate")) $("setRate").value = String(ratePct);
+        setLS("rate", String(ratePct));
+      } else {
+        setLS("rate", $("setRate").value);
+      }
+      setLS("pitch", $("setPitch").value);
       setLS("ttsv_" + ($("setLang").value || "ja"), $("setTtsVoice").value);
       if ($("llmFree")) setLS("llm_free", $("llmFree").value);
       if ($("llmPaid")) setLS("llm_paid", $("llmPaid").value);
@@ -2592,7 +2777,7 @@
     window.__ttSaveSettings = save;
     fillSpeakingStyleSelect(st);
     const PRESET_FIELD_IDS = ["setVoice", "ttsPaid", "ttsFree", "llmFree", "llmPaid", "setCostMode", "setupCostMode", "setSpeakingStyle"];
-    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setPushToTalk", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setSttEngine", "setWebAudioVoice", "setTtsVoice", "setRate", "setPitch", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setHum", "setHumPick", "setupTopic", "setSpeakingStyle"]
+    ["setProfile", "setVoice", "setLang", "setAutoMic", "setVoiceBarge", "setPushToTalk", "setTalkBgm", "setSens", "setWindow", "setDuration", "setSpeechDebug", "setSttEngine", "setWebAudioVoice", "setTtsVoice", "setRate", "setPitch", "setTempo", "llmFree", "llmPaid", "ttsFree", "ttsPaid", "setupCostMode", "setCostMode", "setLottery", "setLotteryChat", "setLotterySource", "setAiSfx", "setHum", "setHumPick", "setupTopic", "setSpeakingStyle"]
       .forEach((id) => {
         const el = $(id);
         if (!el) return;
@@ -2640,7 +2825,54 @@
       });
     }
     $("ttsTry").onclick = () => { Voice.unlock(); Voice.tryListen(); };
-    $("speechDebugCopy").onclick = () => navigator.clipboard.writeText(Voice.getSpeechDebug().join("\n")).catch(() => {});
+    async function copySpeechText(text, note) {
+      const noteEl = $("speechDebugCopyNote");
+      const payload = String(text || "");
+      if (!payload) {
+        if (noteEl) noteEl.textContent = "コピーするログがありません";
+        return;
+      }
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(payload);
+        } else {
+          throw new Error("no_clipboard");
+        }
+        if (noteEl) noteEl.textContent = note || "コピーしました";
+      } catch (_) {
+        try {
+          const ta = document.createElement("textarea");
+          ta.value = payload;
+          ta.setAttribute("readonly", "");
+          ta.style.position = "fixed";
+          ta.style.left = "-9999px";
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          document.body.removeChild(ta);
+          if (noteEl) noteEl.textContent = note || "コピーしました";
+        } catch (e2) {
+          if (noteEl) noteEl.textContent = "コピーに失敗しました。ログを長押しで選択してください";
+        }
+      }
+    }
+    if ($("speechDebugCopy")) {
+      $("speechDebugCopy").onclick = () => {
+        const lines = Voice.getSpeechDebug();
+        const events = (S.events || []).slice(-80).map((e) => JSON.stringify(e));
+        copySpeechText(
+          ["# speechDebug", ...lines, "", "# recent events", ...events].join("\n"),
+          "この番組のログをコピーしました",
+        );
+      };
+    }
+    if ($("speechDebugCopyLast")) {
+      $("speechDebugCopyLast").onclick = () => {
+        let last = "";
+        try { last = localStorage.getItem("ttp_last_speech_debug") || ""; } catch (_) {}
+        copySpeechText(last, last ? "前回のログをコピーしました" : "前回のログがありません");
+      };
+    }
     $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
     if ($("measureDownload")) $("measureDownload").onclick = downloadMeasureJson;
     TryLab.render(st);
@@ -2980,7 +3212,7 @@
         const pref = LANG_VOICE_PREFIX[lang] || "ja";
         const vs = (speechSynthesis.getVoices() || []).filter((v) => (v.lang || "").toLowerCase().startsWith(pref));
         if (vs.length) u.voice = vs[0];
-        u.rate = Math.max(0.7, Math.min(1.3, (+cfg("rate") || 92) / 100));
+        u.rate = Math.max(0.7, Math.min(1.4, speakingRate()));
         u.pitch = Math.max(0.7, Math.min(1.4, (+cfg("pitch") || 100) / 100));
         let done = false;
         const finish = (st) => { if (done) return; done = true; resolve(st); };
@@ -2994,6 +3226,7 @@
       const q = new URLSearchParams({
         voice: voiceName, text, lang,
         paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
+        rate: String(speakingRate()),
       });
       let tv = "";
       if (voiceName === "gemini_tts") {
@@ -3372,7 +3605,10 @@
   }).catch((e) => { $("setupErr").textContent = "サーバーに接続できません：" + e.message; });
 
   window.addEventListener("pagehide", () => {
-    if (S.sid && S.running && !S.ended) flushUsageLog("番組終了", "pagehide");
+    if (S.sid && S.running && !S.ended) {
+      snapshotSpeechDebugForPhone();
+      flushUsageLog("番組終了", "pagehide");
+    }
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden" && S.sid && S.running && !S.ended) {
@@ -3383,6 +3619,9 @@
   window.__tt = {
     S, Voice, Mic, Mixer, onUserText, onSpeechStart, redoGuestUtterance,
     pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint,
+    speakingRate, tempoId, isTooShortUtterance, utteranceDebounceMs,
+    TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
+    LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS, LOOP_IDLE_MS,
     events: () => S.events, state: () => S.state, unlock: () => Voice.unlock(),
   };
 })();

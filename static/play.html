@@ -91,6 +91,14 @@
               <label class="field cost-paid-field" id="ttsPaidField">声（有料／ガチ時） <span class="mini-badge paid">有料</span>
                 <select id="ttsPaid"></select>
               </label>
+              <label class="field">話す速さ
+                <select id="setTempo">
+                  <option value="slow">ゆっくり</option>
+                  <option value="normal">ふつう</option>
+                  <option value="fast" selected>はやい</option>
+                </select>
+              </label>
+              <p class="hint">既定ははやい（約1.2倍）。端末に覚えます</p>
               <!-- 互換: 旧 ttsFree は setVoice に統合 -->
               <select id="ttsFree" class="sr-only" tabindex="-1" aria-hidden="true"></select>
               <p class="hint" id="setVoiceHint">自動モードは無料／有料で切り替わります</p>
@@ -241,8 +249,12 @@
         <label class="chk"><input type="checkbox" id="setSpeechDebug"> デバッグログを表示</label>
         <div id="speechDebugBox" class="speech-debug hidden">
           <pre id="speechDebugLog" class="speech-debug-log" aria-live="polite"></pre>
-          <button type="button" id="speechDebugCopy">コピー</button>
-          <button type="button" id="speechDebugClear" class="stop">消去</button>
+          <div class="notion-row">
+            <button type="button" id="speechDebugCopy">この番組のログをコピー</button>
+            <button type="button" id="speechDebugCopyLast">前回のログをコピー</button>
+            <button type="button" id="speechDebugClear" class="stop">消去</button>
+          </div>
+          <p class="hint" id="speechDebugCopyNote" aria-live="polite"></p>
         </div>
         <p class="meta-line"><span id="aiBadge">AI: —</span></p>
         <p class="meta-line"><span id="voiceBadge">声: —</span></p>

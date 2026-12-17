@@ -362,32 +362,38 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         m = re.search(
             r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
-            r"([^\s　、。！？!?]{1,16}?)"
+            r"([^\s　、。！？!?]{2,16}?)"
             r"(?:です|だよ|だね|ですよ|といいます|と言います|っていう|って呼んで|と呼んで|でお願いします|で$)",
             t,
         )
         if m:
             name = m.group(1).strip("「」『』\"'")
-            if name and not is_name_acknowledgement(name):
+            if name and len(name) >= 2 and not is_name_acknowledgement(name) and not re.fullmatch(r"[A-Za-z]", name):
                 return name[:24]
-        # 短い一言はそのまま名前候補（承認語・疑問は除外）
+        # 短い一言はそのまま名前候補（承認語・疑問・1文字は除外）
         compact = _normalize_name_candidate(t)
-        if 1 <= len(compact) <= 12 and not re.search(r"[？?。]", t) and not is_name_acknowledgement(compact):
-            # 助詞だけの断片は却下
-            if compact not in ("は", "が", "を", "に", "で", "と", "も"):
-                return compact[:24]
+        # 「Dです」のような誤認識も、接尾を除いた核が短ければ却下
+        core = re.sub(
+            r"(ですよ|です|だよ|だね|といいます|と言います|っていう|って呼んで|と呼んで|でお願いします|で)$",
+            "",
+            compact,
+        )
+        if 2 <= len(core) <= 12 and not re.search(r"[？?。]", t) and not is_name_acknowledgement(core):
+            if core not in ("は", "が", "を", "に", "で", "と", "も") and not re.fullmatch(r"[A-Za-z]", core):
+                return core[:24]
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
         m = re.search(
-            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{1,12})\s*(?:입니다|이에요|예요|이야|라고\s*해|로\s*불러)",
+            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{2,12})\s*(?:입니다|이에요|예요|이야|라고\s*해|로\s*불러)",
             t,
         )
         if m:
             name = m.group(1).strip()
             if name and not is_name_acknowledgement(name):
                 return name[:24]
-        if len(t) <= 12 and not re.search(r"[?？.]", t) and not is_name_acknowledgement(t):
-            return t.strip()[:24]
+        compact_ko = t.strip()
+        if 2 <= len(compact_ko) <= 12 and not re.search(r"[?？.]", t) and not is_name_acknowledgement(t):
+            return compact_ko[:24]
 
     # EN / Latin
     m = re.search(
@@ -402,14 +408,24 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
         name = (raw.group(1) if raw else m.group(1))[:24]
         if name and not is_name_acknowledgement(name):
             return name
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{0,20}", t.strip()):
+    # ラテン名は2文字以上（単独 "D" などは誤認識として却下）
+    if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9_\-]{0,19}", t.strip()):
         if not is_name_acknowledgement(t.strip()):
             return t.strip()[:24]
     # パターンに当たらない長い一文は名前ではない（スペースなし日本語など）
-    if len(_normalize_name_candidate(t)) > 12:
+    compact_final = _normalize_name_candidate(t)
+    if len(compact_final) > 12:
+        return None
+    core_final = re.sub(
+        r"(ですよ|です|だよ|だね|といいます|と言います|っていう)$",
+        "",
+        compact_final,
+    )
+    # 1文字・ラテン1文字は誤認識として却下
+    if len(core_final) < 2 or re.fullmatch(r"[A-Za-z]", core_final):
         return None
     words = t.split()
     if 1 <= len(words) <= 2 and len(t) <= 16 and not t.endswith("?"):
         if not is_name_acknowledgement(t):
-            return t.strip()[:24]
+            return core_final[:24]
     return None

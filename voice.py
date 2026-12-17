@@ -6,11 +6,13 @@
 - gemini_tts     : TEATENDER_GEMINI_TTS=1 のとき有効。無料キー既定、有料モードでは paid キー可。
 - chirp3_hd      : Google Cloud Text-to-Speech Chirp 3 HD（GOOGLE_TTS_API_KEY またはサービスアカウント JSON）。
 """
+import array
 import base64
 import hashlib
 import json
 import os
 import re
+import struct
 import threading
 import time
 import urllib.error
@@ -172,21 +174,27 @@ CHIRP_VOICES = {
 # https://ai.google.dev/gemini-api/docs/speech-generation
 # 文言は tools/make_algieba_clips.py の STYLE を再利用（2026-12-14 承認）。実在人物の模倣なし。
 # ja: 軽い非ネイティブアクセント注記あり / en・ko: 同じ温かい低めの話し方のみ（アクセント注記なし）。
+# 既定の話速（オーナー要望 2026-12-17: はやめ。Chirp speakingRate / クライアント再生倍率）。
+DEFAULT_SPEAKING_RATE = 1.2
+MIN_SPEAKING_RATE = 0.7
+MAX_SPEAKING_RATE = 1.4
+
 _DANDY_CORE = (
     "A dandy, suave gentleman radio host in his late 40s to 50s on a bright, friendly late-night radio show. "
-    "Deep, low, warm voice with a slightly husky, smoky texture; relaxed, unhurried and confident, with a smile you can hear. "
-    "Bright and inviting, never gloomy, menacing or overly dramatic."
+    "Deep, low, warm voice with a slightly husky, smoky texture; brisk, lively radio tempo — confident and warm, with a smile you can hear. "
+    "Keep pauses short; never drag or linger. Bright and inviting, never gloomy, menacing or overly dramatic."
 )
 STYLE_DANDY_JA = (
     _DANDY_CORE + " "
     "He is not a native Japanese speaker: he speaks fluent, natural Japanese "
     "with a light, friendly non-native accent (slightly English-influenced vowels and intonation). "
     "Keep the accent respectful and natural, never exaggerated or comedic. "
+    "Speak at a lively, slightly brisk pace suitable for talk radio. "
     "Read the Japanese text exactly as written."
 )
 STYLE_DANDY_OTHER = (
     _DANDY_CORE + " "
-    "Warm, low, smooth and calm delivery with unhurried grown-up ease. "
+    "Warm, low, smooth delivery at a lively radio clip — short pauses, no unhurried drag. "
     "Read the text exactly as written."
 )
 # id → メタ。instruction は lang で解決。
@@ -291,6 +299,85 @@ def chirp_pronounce(text: str, lang: str = "ja") -> str:
     return normalize_spoken_show_name(text, lang)
 
 
+def clamp_speaking_rate(rate) -> float:
+    try:
+        r = float(rate)
+    except (TypeError, ValueError):
+        r = DEFAULT_SPEAKING_RATE
+    if r <= 0:
+        r = DEFAULT_SPEAKING_RATE
+    return round(max(MIN_SPEAKING_RATE, min(MAX_SPEAKING_RATE, r)), 2)
+
+
+def trim_wav_silence(data: bytes, *, thresh: int = 480, pad_ms: int = 35) -> bytes:
+    """LINEAR16 PCM WAV の先頭・末尾の無音を短く切る。非対応形式はそのまま返す。"""
+    if not data or len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return data
+    # fmt / data チャンクを探す
+    i = 12
+    fmt = None
+    data_off = data_size = None
+    while i + 8 <= len(data):
+        chunk_id = data[i:i + 4]
+        chunk_sz = int.from_bytes(data[i + 4:i + 8], "little")
+        chunk_data_off = i + 8
+        if chunk_id == b"fmt " and chunk_sz >= 16:
+            fmt = data[chunk_data_off:chunk_data_off + chunk_sz]
+        elif chunk_id == b"data":
+            data_off = chunk_data_off
+            data_size = chunk_sz
+            break
+        i = chunk_data_off + chunk_sz + (chunk_sz & 1)
+    if not fmt or data_off is None or data_size is None:
+        return data
+    audio_format = int.from_bytes(fmt[0:2], "little")
+    channels = int.from_bytes(fmt[2:4], "little")
+    sample_rate = int.from_bytes(fmt[4:8], "little")
+    bits = int.from_bytes(fmt[14:16], "little")
+    if audio_format != 1 or bits != 16 or channels not in (1, 2) or sample_rate <= 0:
+        return data
+    pcm = data[data_off:data_off + data_size]
+    frame = channels * 2
+    if frame <= 0 or len(pcm) < frame * 8:
+        return data
+    n_frames = len(pcm) // frame
+    # フレーム平均振幅
+    samples = array.array("h")
+    samples.frombytes(pcm[: n_frames * frame])
+    if samples.itemsize != 2:
+        return data
+
+    def frame_amp(fi: int) -> int:
+        base = fi * channels
+        if channels == 1:
+            return abs(samples[base])
+        return (abs(samples[base]) + abs(samples[base + 1])) // 2
+
+    start = 0
+    while start < n_frames and frame_amp(start) < thresh:
+        start += 1
+    end = n_frames - 1
+    while end > start and frame_amp(end) < thresh:
+        end -= 1
+    pad = max(0, int(sample_rate * pad_ms / 1000))
+    start = max(0, start - pad)
+    end = min(n_frames - 1, end + pad)
+    if start <= 0 and end >= n_frames - 1:
+        return data
+    new_pcm = pcm[start * frame:(end + 1) * frame]
+    # ヘッダを組み直し（元の fmt を維持、data サイズ更新）
+    out = bytearray()
+    out += b"RIFF"
+    out += (36 + len(new_pcm)).to_bytes(4, "little")
+    out += b"WAVEfmt "
+    out += (16).to_bytes(4, "little")
+    out += fmt[:16]
+    out += b"data"
+    out += len(new_pcm).to_bytes(4, "little")
+    out += new_pcm
+    return bytes(out)
+
+
 def aivis_ok(timeout=0.6):
     now = time.monotonic()
     if now - _probe["t"] < 30:
@@ -318,11 +405,12 @@ def _post(url, data=None, ctype=None, timeout=30, headers=None):
         return r.read(), {k.lower(): v for k, v in r.headers.items()}
 
 
-def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None, session_id=None):
+def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None, session_id=None, speaking_rate=None):
     """(bytes, content-type)。キャッシュがあればそれを返す。
 
     tts_voice: Gemini は prebuilt 名、Chirp はスピーカー名またはフル名。
     tts_style: Gemini のみ speaking style id（dandy_algieba / none）。Chirp は無視。
+    speaking_rate: Chirp は API speakingRate。Gemini はスタイル＋クライアント再生倍率。
     session_id: 任意。Notion 利用ログのセッション累計に載せる。
     未指定・不正時は env 既定へフォールバック（サーバー側 allowlist 検証）。
     """
@@ -331,6 +419,7 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
     text = clean(text)
     # 全エンジン共通：teatender を言語ごとの読みに揃えてから合成
     text = normalize_spoken_show_name(text, lang)
+    rate = clamp_speaking_rate(speaking_rate if speaking_rate is not None else DEFAULT_SPEAKING_RATE)
     style_id, style_text = ("none", "")
     if voice == "gemini_tts":
         style_id, style_text = resolve_speaking_style(tts_style, lang)
@@ -339,13 +428,13 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
     else:
         gemini_v = ""
     chirp_v = resolve_chirp_voice(lang, tts_voice) if voice == "chirp3_hd" else ""
-    # Chirp / Gemini TTS だけ言語・声名・スタイル・有料をキャッシュキーに含める
+    # Chirp / Gemini TTS だけ言語・声名・スタイル・有料・話速をキャッシュキーに含める
     if voice == "gemini_tts":
-        cache_name = key(text + "|" + lang + "|" + gemini_v + "|" + style_id + ("|p" if paid else "")) + ".wav"
+        cache_name = key(text + "|" + lang + "|" + gemini_v + "|" + style_id + f"|r{rate}" + ("|p" if paid else "")) + ".wav"
     elif voice == "chirp3_hd":
-        cache_name = key(text + "|" + lang + "|" + chirp_v + "|p") + ".wav"
+        cache_name = key(text + "|" + lang + "|" + chirp_v + f"|r{rate}|p") + ".wav"
     else:
-        cache_name = key(text) + ".wav"
+        cache_name = key(text + f"|r{rate}") + ".wav"
     f = CACHE_DIR / voice / cache_name
     if f.is_file():
         return f.read_bytes(), "audio/wav"
@@ -354,10 +443,13 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
     if voice == "gemini_tts":
         return _synth_gemini_tts(
             text, f, paid=paid, voice_name=gemini_v, style_text=style_text, style_id=style_id,
-            session_id=session_id,
+            session_id=session_id, speaking_rate=rate,
         )
     if voice == "chirp3_hd":
-        return _synth_chirp(text, f, lang=lang, paid=True, voice_name=chirp_v, session_id=session_id)
+        return _synth_chirp(
+            text, f, lang=lang, paid=True, voice_name=chirp_v, session_id=session_id,
+            speaking_rate=rate,
+        )
     v = AIVIS_VOICES[voice]
     with _lock:
         if f.is_file():
@@ -366,7 +458,11 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
             raw, _ = _post(f"{AIVIS_URL}/audio_query?speaker={v['speaker']}&text=" + urllib.parse.quote(text))
             q = json.loads(raw)
             q.update(v["params"])
+            # 話速を speedScale に反映（フォールバック経路）
+            base_speed = float(q.get("speedScale") or 1.0)
+            q["speedScale"] = round(base_speed * rate / 1.0, 3)
             wav, _ = _post(f"{AIVIS_URL}/synthesis?speaker={v['speaker']}", json.dumps(q).encode("utf-8"), "application/json", 60)
+            wav = trim_wav_silence(wav)
         except (urllib.error.URLError, OSError, ValueError):
             _probe.update(t=time.monotonic(), ok=False)
             raise VoiceUnavailable("engine_down")
@@ -385,12 +481,14 @@ def _gemini_tts_key(paid: bool) -> str:
     return k
 
 
-def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none", session_id=None):
+def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none", session_id=None, speaking_rate=None):
     """Gemini TTS。style は speechMetadata.style に載せ、本文には混ぜない（読み上げ防止）。
 
+    話速はスタイル文言（brisk）＋クライアント playbackRate。API に speakingRate が無いため。
     公式: https://ai.google.dev/gemini-api/docs/speech-generation
     / https://docs.cloud.google.com/gemini/platform/models/text-to-speech （確認日 2026-12-15）
     """
+    _ = speaking_rate  # キャッシュキー用に呼び出し側で使用済み
     import usage as usage_mod
     if not gemini_tts_enabled():
         raise VoiceUnavailable("tts_disabled")
@@ -477,6 +575,7 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
                 )
             except Exception:
                 pass
+        wav = trim_wav_silence(wav)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
@@ -497,7 +596,7 @@ def _google_tts_auth_header_and_url():
     raise VoiceUnavailable("sa_not_implemented")
 
 
-def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, session_id=None):
+def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, session_id=None, speaking_rate=None):
     import usage as usage_mod
     if not google_tts_key_present():
         raise VoiceUnavailable("no_key")
@@ -513,6 +612,7 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, 
     lang = lang if lang in CHIRP_LANG else "ja"
     voice_name = resolve_chirp_voice(lang, voice_name)
     lang_code = CHIRP_LANG[lang]
+    rate = clamp_speaking_rate(speaking_rate if speaking_rate is not None else DEFAULT_SPEAKING_RATE)
     with _lock:
         if cache_path.is_file():
             return cache_path.read_bytes(), "audio/wav"
@@ -520,7 +620,11 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, 
         body = {
             "input": {"text": text},
             "voice": {"languageCode": lang_code, "name": voice_name},
-            "audioConfig": {"audioEncoding": "LINEAR16", "sampleRateHertz": 24000},
+            "audioConfig": {
+                "audioEncoding": "LINEAR16",
+                "sampleRateHertz": 24000,
+                "speakingRate": rate,
+            },
         }
         try:
             raw, hdrs = _post(url, json.dumps(body).encode("utf-8"), "application/json", 60, headers=headers or None)
@@ -558,6 +662,20 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, 
                 _ulog.note_tts(session_id, paid=True, provider="chirp3_hd", chars=len(text))
             except Exception:
                 pass
+        # LINEAR16 生PCMなら WAV ヘッダを付けてから無音トリム
+        if not (wav[:4] == b"RIFF"):
+            sr = 24000
+            channels = 1
+            bits = 16
+            byte_rate = sr * channels * bits // 8
+            block = channels * bits // 8
+            header = struct.pack(
+                "<4sI4s4sIHHIIHH4sI",
+                b"RIFF", 36 + len(wav), b"WAVE", b"fmt ", 16,
+                1, channels, sr, byte_rate, block, bits, b"data", len(wav),
+            )
+            wav = header + wav
+        wav = trim_wav_silence(wav)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
