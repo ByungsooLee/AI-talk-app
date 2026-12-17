@@ -95,7 +95,7 @@ class LlmTryApiTests(unittest.TestCase):
         """開始 API は成功し、/play HTML はトーク用のまま（設定カード含む）。"""
         r = self._post("/api/start", {
             "engine": "freetalk", "lang": "ja", "llm": "mock",
-            "lottery": True, "cost_mode": "auto",
+            "lottery": True, "cost_mode": "free",
         })
         self.assertTrue(r.get("session_id"))
         self.assertTrue(r.get("events"))

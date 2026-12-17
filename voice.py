@@ -485,11 +485,10 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
 
 
 def _gemini_tts_key(paid: bool) -> str:
+    """paid=True は有料キーのみ（無料キーへフォールバックしない）。"""
     if paid:
-        k = os.environ.get(GEMINI_PAID_KEY_ENV, "") or os.environ.get(GEMINI_KEY_ENV, "")
-    else:
-        k = os.environ.get(GEMINI_KEY_ENV, "")
-    return k
+        return (os.environ.get(GEMINI_PAID_KEY_ENV) or "").strip()
+    return (os.environ.get(GEMINI_KEY_ENV) or "").strip()
 
 
 def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none", session_id=None, speaking_rate=None):
@@ -599,10 +598,10 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
 
 
 def _google_tts_auth_header_and_url():
-    """API キーまたはサービスアカウント JSON（簡易：APIキー優先）。"""
+    """API キーは x-goog-api-key ヘッダで送る（URL ?key= は使わない）。"""
     api_key = (os.environ.get(GOOGLE_TTS_KEY_ENV) or "").strip()
     if api_key:
-        return {}, CHIRP_TTS_URL + "?key=" + urllib.parse.quote(api_key)
+        return {"x-goog-api-key": api_key}, CHIRP_TTS_URL
     sa_raw = (os.environ.get(GOOGLE_TTS_SA_ENV) or "").strip()
     if not sa_raw:
         raise VoiceUnavailable("no_key")

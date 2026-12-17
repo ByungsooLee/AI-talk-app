@@ -174,8 +174,9 @@ class HostEchoNeverBecomesGuestTurnTests(unittest.TestCase):
         self.assertTrue(again.get("awaiting_guest") or again.get("awaiting_listener"))
         # 沈黙で listener ターンが増えない・ホストが受け取り台詞を作らない
         listeners = [t for t in h.session.turns if t.get("role") == "listener"]
-        self.assertEqual([t["text"] for t in listeners], ["みどり"])
-        self.assertEqual(listeners_before, ["みどり"])
+        # みどり + 名前確認 ack「はい」
+        self.assertEqual([t["text"] for t in listeners], ["みどり", "はい"])
+        self.assertEqual(listeners_before, ["みどり", "はい"])
         for t in h.session.turns:
             if t.get("role") == "host":
                 self.assertNotRegex(t.get("text") or "", r"^(あるよ|違う感じ|変わった|重なるところ)、")

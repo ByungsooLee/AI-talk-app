@@ -199,15 +199,33 @@ class ReactorRegenCapTests(unittest.TestCase):
 class HydrateBestEffortTests(unittest.TestCase):
     def test_hydrate_no_crash_without_notion(self):
         usage.reset_for_tests()
+        # 失敗経路を試すため hydrated を戻す
+        with usage._lock:
+            usage._state["hydrated"] = False
+            usage._state["hydrate_next_at"] = 0.0
+            usage._state["hydrate_backoff_sec"] = usage._HYDRATE_BACKOFF_INITIAL
         with mock.patch("usage_log.month_total", side_effect=RuntimeError("no network")):
             self.assertFalse(usage.hydrate_month_from_notion())
+        self.assertFalse(usage.paid_budget_ready())
+        ok, reason = usage.can_use_llm(True, "gemini_paid")
+        self.assertFalse(ok)
+        self.assertEqual(reason, "hydrate_pending")
+        # バックオフ中は再照会しない
+        with mock.patch("usage_log.month_total") as mt:
+            self.assertFalse(usage.hydrate_month_from_notion())
+            mt.assert_not_called()
+        with usage._lock:
+            usage._state["hydrate_next_at"] = 0.0
         with mock.patch("usage_log.month_total", return_value={"ok": False, "reason": "disabled"}):
             self.assertFalse(usage.hydrate_month_from_notion())
+        with usage._lock:
+            usage._state["hydrate_next_at"] = 0.0
         with mock.patch("usage_log.month_total", return_value={
             "ok": True, "yen_total": 42.5, "chirp_chars": 100, "gemini_tts_chars": 0,
             "llm_in_tokens": 10, "llm_out_tokens": 5, "paid_llm_calls": 1,
         }):
             self.assertTrue(usage.hydrate_month_from_notion())
+            self.assertTrue(usage.paid_budget_ready())
             snap = usage.snapshot()
             self.assertGreaterEqual(snap["paid"]["month_yen_used_estimated"], 0)
 

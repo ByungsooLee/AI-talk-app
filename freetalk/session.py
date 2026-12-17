@@ -39,7 +39,8 @@ FIRM_GRACE_SEC = 3 * 60  # 目標超過後、さらにこの秒で締めヒン�
 
 # 課金モード: free=無料のみ / auto=開始時にキーレーン選択（途中昇格なし） / gachi=最初から有料
 COST_MODES = ("free", "auto", "gachi")
-DEFAULT_COST_MODE = "auto"
+# サーバ省略時の安全既定は free（無料キーのみ）。UI のおすすめは auto のまま。
+DEFAULT_COST_MODE = "free"
 ESCALATE_FAIL_THRESHOLD = 2  # 互換のため残す（自動昇格は無効）
 # key_lane: dev=GEMINI_API_KEY（テスト専用） / live=GEMINI_PAID_API_KEY（ゲスト本番）
 KEY_LANES = ("dev", "live")
@@ -78,9 +79,9 @@ ESCALATE_NOTICE = {
         "ko": "무료 목소리가 이어지지 않아 유료 목소리로 바꿨어요",
     },
     "paid_exhausted": {
-        "ja": "有料枠も使えません。無料側で続けます",
-        "en": "Paid quota unavailable — staying on free",
-        "ko": "유료 한도도 쓸 수 없어 무료로 이어가요",
+        "ja": "有料枠が使えないため、ここで締めます",
+        "en": "Paid quota unavailable — wrapping up.",
+        "ko": "유료 한도를 쓸 수 없어 여기서 마무리할게요.",
     },
 }
 
@@ -100,19 +101,36 @@ def normalize_cost_mode(raw) -> str:
 def resolve_key_lane(cost_mode: str, env=None) -> str:
     """cost_mode → key_lane。途中切替なし。
 
-    free → dev（常に GEMINI_API_KEY）
-    gachi → live（GEMINI_PAID_API_KEY）
-    auto → 有料キーがあれば live、なければ dev（明示選択相当・ミッドショー昇格なし）
+    free → dev（GEMINI_API_KEY のみ。明示的な開発・テスト）
+    gachi → live（GEMINI_PAID_API_KEY のみ。無料キーへは落とさない）
+    auto → 有料キー必須で live。無ければ start が拒否（dev に黙って落とさない）
     """
     mode = normalize_cost_mode(cost_mode)
     if mode == "free":
         return "dev"
-    if mode == "gachi":
-        return "live"
-    # auto
-    if llm_provider.llm_key_present("gemini_paid", env=env):
-        return "live"
-    return "dev"
+    # gachi / auto は本番レーン。無料キーへの暗黙フォールバックはしない。
+    return "live"
+
+
+def live_mode_key_gate(cost_mode: str, env=None) -> tuple[bool, str]:
+    """本番／両キー開始前のゲート。(ok, error_message)。
+
+    無料キーは cost_mode=free（開発・テスト）でのみ許可。
+    """
+    mode = normalize_cost_mode(cost_mode)
+    if mode == "free":
+        return True, ""
+    if not llm_provider.llm_key_present("gemini_paid", env=env):
+        if mode == "gachi":
+            return False, (
+                "本番ゲストには GEMINI_PAID_API_KEY が必要です。"
+                "開発・テスト（無料キー）モードを選ぶか、有料キーを設定してください。"
+            )
+        return False, (
+            "両キー併用には GEMINI_PAID_API_KEY が必要です。"
+            "開発・テスト（無料キー）モードを選んでください。"
+        )
+    return True, ""
 
 
 def detect_lang(text: str) -> str | None:
@@ -320,38 +338,52 @@ class FreeTalkSession:
         )
 
     def _apply_llm_mode(self, prefer=None):
-        """キーレーン／コストモードに合わせてクライアントを差し替え。会話履歴は消さない。途中昇格なし。"""
+        """キーレーン／コストモードに合わせてクライアントを差し替え。会話履歴は消さない。途中昇格なし。
+
+        live レーンでは無料 Gemini に絶対に落とさない。キー無し・429・予算切れは mock＋穏やかな締め。
+        """
         import usage as usage_mod
         want = prefer if prefer in llm_provider.PROVIDERS else None
         use_paid = self._want_llm_paid()
+        live = self.key_lane == "live"
         if want is None:
             want = self.llm_paid if use_paid else self.llm_free
-        # live でもキー無し・有料枯渇 → 無料／モックへ（ただしキーレーンは変えない＝再昇格しない）
         notice_extra = ""
-        if want != "mock":
-            if not llm_provider.llm_key_present(want):
-                if use_paid:
+        soft_close = False
+        if live:
+            # 本番ゲスト: 有料プロバイダのみ。失敗時は無料キーへ送らない。
+            if want not in llm_provider.PAID_LLM_PROVIDERS and want != "mock":
+                want = self.llm_paid if self.llm_paid in llm_provider.PAID_LLM_PROVIDERS else "gemini_paid"
+            if want != "mock":
+                if not llm_provider.llm_key_present(want):
                     notice_extra = self._notice("paid_exhausted")
+                    want = "mock"
+                    soft_close = True
+                else:
+                    ok, reason = usage_mod.can_use_llm(True, want)
+                    if not ok:
+                        notice_extra = self._notice("paid_exhausted")
+                        want = "mock"
+                        soft_close = True
+        elif want != "mock":
+            if not llm_provider.llm_key_present(want):
                 want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                use_paid = False
             else:
                 paid_flag = want in llm_provider.PAID_LLM_PROVIDERS
                 ok, reason = usage_mod.can_use_llm(paid_flag, want)
                 if not ok:
-                    if paid_flag:
-                        notice_extra = self._notice("paid_exhausted")
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                        use_paid = False
-                    else:
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-        if want == "gemini" and not llm_provider.llm_key_present("gemini"):
-            want = "mock"
+                    want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
+            if want == "gemini" and not llm_provider.llm_key_present("gemini"):
+                want = "mock"
         prev = getattr(self, "_llm_name", None)
         self._llm_name = want
         self._llm_is_paid = want in llm_provider.PAID_LLM_PROVIDERS
         self._client = llm_provider.make_llm_client(want, http=self._http, model=self._model)
         if notice_extra and not self.paid_notice:
             self.paid_notice = notice_extra
+        # 開始前（__init__）は mock に落とすだけ。締めは start 後／生成時に行う。
+        if soft_close and not self.wrap_requested and self.started_at is not None:
+            self._soft_close_show(reason="paid_exhausted")
         if prev is not None and prev != want:
             self.prefetched = None
 
@@ -502,12 +534,20 @@ class FreeTalkSession:
             return False
         compact = re.sub(r"[\s。．！？!?、,「」\"']+", "", s)
         shorts = {
+            # ja 承認・二択
             "ある", "あるよ", "ない", "うん", "ええ", "はい", "そう", "そうだね", "そうですね",
-            "同じ", "別", "なるほど", "yes", "yeah", "yep", "ok", "okay", "sure",
-            "same", "different", "no", "nope", "있어요", "없어요", "네", "응", "어",
-            "그래", "그래요", "비슷해요",
+            "同じ", "別", "なるほど", "わかった", "了解", "こっち", "あっち", "前者", "後者",
+            "左", "右", "どっちも", "どちらも", "最初", "二つ目",
+            # en
+            "yes", "yeah", "yep", "ok", "okay", "sure", "same", "different", "no", "nope",
+            "first", "second", "former", "latter", "this", "that", "thisone", "thatone",
+            "either", "neither", "both",
+            # ko
+            "있어요", "없어요", "네", "응", "어", "그래", "그래요", "비슷해요", "달라요",
+            "이쪽", "저쪽", "첫번째", "두번째", "둘다", "둘 다", "아니요", "아니",
         }
-        if compact.lower() in shorts or s.strip().lower() in shorts:
+        low = compact.lower()
+        if low in shorts or s.strip().lower() in shorts:
             return True
         return len(compact) <= 3
 
@@ -845,8 +885,48 @@ class FreeTalkSession:
         )
         pack["opening_stage"] = self.opening_stage
         pack["guest_name"] = self.guest_name
+        pack["name_state"] = self.name_state
         pack["invite_nudge"] = True
         return pack
+
+    def _name_confirm_pack(self) -> dict:
+        """candidate を聞き返す（確定前）。"""
+        n = (self._name_candidate or "").strip() or "あなた"
+        if self.lang == "en":
+            text = f"Shall I call you {n}?"
+        elif self.lang == "ko":
+            text = f"{n} 님, 이렇게 불러도 될까요?"
+        else:
+            text = f"{n}さん、でよろしいですか？"
+        ai = dict(self.last_ai or {}, state="name_candidate", provider=self._llm_name)
+        pack = self._build_pack(
+            text, phase="opening", invite=True, ai=ai,
+            summary_update="name_candidate", commit=True,
+        )
+        pack["opening_stage"] = self.opening_stage
+        pack["guest_name"] = self.guest_name
+        pack["name_state"] = self.name_state
+        pack["name_candidate"] = self._name_candidate
+        pack["invite_nudge"] = True
+        return pack
+
+    def _is_name_confirm_ack(self, text: str) -> bool:
+        s = re.sub(r"[\s。．！？!?、,「」\"']+", "", (text or "").strip()).lower()
+        acks = {
+            "はい", "うん", "ええ", "そう", "そうです", "よろしく", "おねがい", "お願い",
+            "yes", "yeah", "yep", "ok", "okay", "sure", "please",
+            "네", "응", "어", "좋아요", "그래요", "그래",
+        }
+        return s in acks
+
+    def _is_name_confirm_reject(self, text: str) -> bool:
+        s = re.sub(r"[\s。．！？!?、,「」\"']+", "", (text or "").strip()).lower()
+        nos = {
+            "いいえ", "いや", "ちがう", "違う", "じゃない", "だめ", "やめて",
+            "no", "nope", "nah", "wrong",
+            "아니요", "아니", "틀려요", "달라요",
+        }
+        return s in nos or s.startswith("ちが") or s.startswith("違")
 
     def _resolve_guest_name(self, raw: str) -> str | None:
         """名乗り抽出。構造ルール →（曖昧時のみ）無料 LLM → ダメなら None。
@@ -864,10 +944,19 @@ class FreeTalkSession:
         return self._llm_extract_guest_name(text)
 
     def _llm_extract_guest_name(self, text: str) -> str | None:
-        """無料 LLM があるときだけ、名前 or NONE を厳密に聞く。失敗時は None。"""
+        """名前 or NONE を厳密に聞く。失敗時は None。
+
+        live レーンでは有料キーのみ（無料キーへは絶対に送らない）。
+        dev レーンでは無料キーのみ。
+        """
         client = None
-        # 有料課金を避ける：無料 gemini キーのみ
-        if llm_provider.llm_key_present("gemini"):
+        if getattr(self, "key_lane", "dev") == "live":
+            if llm_provider.llm_key_present("gemini_paid"):
+                try:
+                    client = llm_provider.make_llm_client("gemini_paid", http=self._http)
+                except Exception:
+                    client = None
+        elif llm_provider.llm_key_present("gemini"):
             try:
                 client = llm_provider.make_llm_client("gemini", http=self._http)
             except Exception:
@@ -1190,6 +1279,17 @@ class FreeTalkSession:
         self.opening_stage = "await_name"
         self.name_state = "unasked"
         self._name_candidate = None
+        # live で有料不可なら開始時点で穏やかに締める（無料キーへは落とさない）
+        if self.key_lane == "live":
+            import usage as usage_mod
+            self._apply_llm_mode()
+            paid_ok = (
+                self._llm_is_paid
+                and llm_provider.llm_key_present(self._llm_name)
+                and usage_mod.can_use_llm(True, self._llm_name)[0]
+            )
+            if not paid_ok and not self.wrap_requested:
+                self._soft_close_show("paid_exhausted")
         return self._opening_radio_pack()
 
     def next_chunk(self, listener: str | None = None, *, silence: bool = False,
@@ -1246,6 +1346,11 @@ class FreeTalkSession:
         # 開口：名乗り待ち（締め要求中はスキップして締める）
         if self.opening_stage == "await_name" and not self.wrap_requested:
             if silence and not just_heard:
+                if self.name_state == "candidate" and self._name_candidate:
+                    # 候補確認中の沈黙 → 候補を確定せず話題へ
+                    self.reject_name_offer()
+                    self._use_default_guest_name()
+                    return self._first_question_pack()
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
@@ -1256,11 +1361,33 @@ class FreeTalkSession:
                 return self._first_question_pack()
             if just_heard:
                 raw_name = self._last_listener()
+                # candidate 確認ターン
+                if self.name_state == "candidate" and self._name_candidate:
+                    if self._is_name_confirm_ack(raw_name):
+                        self.confirm_guest_name()
+                        return self._first_question_pack()
+                    if self._is_name_confirm_reject(raw_name) or lottery_topics.is_not_a_name(raw_name, self.lang):
+                        self.reject_name_offer(raw_name)
+                        if not self.name_nudged:
+                            self.name_nudged = True
+                            return self._name_nudge_pack()
+                        self._use_default_guest_name()
+                        return self._first_question_pack()
+                    # 別の名前を言い直した
+                    alt = self._resolve_guest_name(raw_name)
+                    if alt:
+                        self._set_name_candidate(alt)
+                        return self._name_confirm_pack()
+                    self.reject_name_offer(raw_name)
+                    if not self.name_nudged:
+                        self.name_nudged = True
+                        return self._name_nudge_pack()
+                    self._use_default_guest_name()
+                    return self._first_question_pack()
                 name = self._resolve_guest_name(raw_name)
                 if name:
                     self._set_name_candidate(name)
-                    self.confirm_guest_name(name)
-                    return self._first_question_pack()
+                    return self._name_confirm_pack()
                 # はい／分かった等は名前ではない
                 if lottery_topics.is_not_a_name(raw_name, self.lang):
                     self.reject_name_offer(raw_name)
@@ -1274,12 +1401,23 @@ class FreeTalkSession:
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
 
-        # C5: 開口後でも短い名乗りなら名前を後から採用
+        # C5: 開口後でも短い名乗りなら候補にして確認（即確定しない）
         if just_heard and self.opening_stage == "done" and self._name_is_unset():
-            late = self._try_late_name(self._last_listener())
-            if late:
-                self._set_name_candidate(late)
-                self.confirm_guest_name(late)
+            if self.name_state == "candidate" and self._name_candidate:
+                raw = self._last_listener()
+                if self._is_name_confirm_ack(raw):
+                    self.confirm_guest_name()
+                elif self._is_name_confirm_reject(raw):
+                    self.reject_name_offer(raw)
+                else:
+                    alt = self._try_late_name(raw)
+                    if alt:
+                        self._set_name_candidate(alt)
+            else:
+                late = self._try_late_name(self._last_listener())
+                if late:
+                    self._set_name_candidate(late)
+                    return self._name_confirm_pack()
 
         wm_early = self.wrap_mode(just_heard_listener=just_heard)
 
@@ -1516,21 +1654,30 @@ class FreeTalkSession:
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
-            # 呼び出し前に推定円を予約（有料のみ）
+            # 呼び出し前に推定円を予約（有料のみ）。失敗したら呼び出し中止。
+            # 見積: 入力〜600 + 出力〜400 + 思考〜500（Flash-Lite 短返事想定）
             try:
                 ok_r, reason_r, reserved_yen = usage_mod.reserve_llm(
-                    self._llm_is_paid, self._llm_name, est_tokens=800,
+                    self._llm_is_paid, self._llm_name, est_tokens=1500,
                 )
                 if not ok_r:
                     raise llm_provider.LLMUnavailable(reason_r or "monthly_budget")
             except llm_provider.LLMUnavailable:
                 raise
-            except Exception:
-                reserved_yen = 0.0
+            except Exception as ex:
+                raise llm_provider.LLMUnavailable("server", f"reserve_failed:{type(ex).__name__}")
             res, style_info = self._request_chunk(user, phase)
             self.calls += 1
             tin = int(res.get("tin") or 0)
-            tout = int(res.get("candidates_tokens") if res.get("candidates_tokens") is not None else (res.get("tout") or 0))
+            # tout は candidates + thoughts（GeminiClient が合算済み）。無ければ足す。
+            thoughts = int(res.get("thoughts_tokens") or 0)
+            cand = res.get("candidates_tokens")
+            if res.get("tout") is not None:
+                tout = int(res.get("tout") or 0)
+            elif cand is not None or thoughts:
+                tout = int(cand or 0) + thoughts
+            else:
+                tout = 0
             cached_tin = int(res.get("cached_tin") or 0)
             tokens = tin + tout
             try:
@@ -1558,7 +1705,7 @@ class FreeTalkSession:
                         tokens=tokens,
                         model=str(res.get("model") or ""),
                         tin=res.get("tin"),
-                        tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
+                        tout=tout,
                         thoughts=res.get("thoughts_tokens"),
                         candidates=res.get("candidates_tokens"),
                         fallback=False,
@@ -1620,7 +1767,7 @@ class FreeTalkSession:
                 self.last_ai = ai
                 return chunk, ai
 
-            # 429 → クールダウン／待ち
+            # 429 → live は無料キーへ落とさず穏やかに締め。dev のみ待ち。
             if e.reason == "rate_limit":
                 self._cooldown_until = self.clock() + llm_provider.COOLDOWN_SEC
                 try:
@@ -1633,6 +1780,21 @@ class FreeTalkSession:
                         _ulog.flush_cap(self.session_id, memo=f"llm_rate_limit:{self._llm_name}")
                 except Exception:
                     pass
+                if self.key_lane == "live":
+                    self._soft_close_show("rate_limit")
+                    chunk = {
+                        "text": self._soft_closing(),
+                        "phase": "closing",
+                        "invite": False,
+                        "lang": self.lang,
+                        "summary_update": self.summary or "closing",
+                    }
+                    ai = {"provider": self._llm_name, "state": "fallback", "reason": "rate_limit",
+                          "calls": self.calls, "max_calls": self.max_calls,
+                          "label": "AI: 枠なし（締め）", "paid": self._llm_is_paid,
+                          "key_lane": self.key_lane, "wrap_requested": True}
+                    self.last_ai = ai
+                    return chunk, ai
                 chunk = self._wait_or_resume_chunk(reason="rate_limit", phase=phase)
                 ai = {"provider": self._llm_name, "state": "llm_retry", "reason": "rate_limit",
                       "calls": self.calls, "max_calls": self.max_calls,
@@ -1652,13 +1814,20 @@ class FreeTalkSession:
                     pass
                 try:
                     ok_r, _, reserved_yen = usage_mod.reserve_llm(
-                        self._llm_is_paid, self._llm_name, est_tokens=800,
+                        self._llm_is_paid, self._llm_name, est_tokens=1500,
                     )
                     if not ok_r:
                         raise llm_provider.LLMUnavailable("monthly_budget")
                     res2, style2 = self._request_chunk(user, phase)
                     tin2 = int(res2.get("tin") or 0)
-                    tout2 = int(res2.get("candidates_tokens") if res2.get("candidates_tokens") is not None else (res2.get("tout") or 0))
+                    thoughts2 = int(res2.get("thoughts_tokens") or 0)
+                    cand2 = res2.get("candidates_tokens")
+                    if res2.get("tout") is not None:
+                        tout2 = int(res2.get("tout") or 0)
+                    elif cand2 is not None or thoughts2:
+                        tout2 = int(cand2 or 0) + thoughts2
+                    else:
+                        tout2 = 0
                     cached2 = int(res2.get("cached_tin") or 0)
                     usage_mod.settle_llm(
                         self._llm_is_paid, self._llm_name,

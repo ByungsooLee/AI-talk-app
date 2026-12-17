@@ -58,6 +58,8 @@ class ChirpDefaultVoiceTests(unittest.TestCase):
         def fake_post(url, data=None, ctype=None, timeout=30, headers=None):
             import base64
             import json
+            captured["url"] = url
+            captured["headers"] = headers or {}
             captured["body"] = json.loads(data.decode("utf-8"))
             raw = b"\x00\x00" * 400
             return json.dumps({"audioContent": base64.b64encode(raw).decode()}).encode(), {}
@@ -73,6 +75,8 @@ class ChirpDefaultVoiceTests(unittest.TestCase):
             ["audioEncoding", "sampleRateHertz", "speakingRate"],
         )
         self.assertEqual(captured["body"]["voice"]["name"], "ja-JP-Chirp3-HD-Algieba")
+        self.assertNotIn("key=", captured["url"])
+        self.assertEqual(captured["headers"].get("x-goog-api-key"), "fake-key")
 
     def test_teatender_normalize_ja(self):
         self.assertEqual(
@@ -99,8 +103,22 @@ class NameStateMachineTests(unittest.TestCase):
         self.assertEqual(s.name_state, "confirmed")
         self.assertEqual(s.guest_name, "みどり")
 
+    def test_opening_uses_candidate_then_ack(self):
+        """名乗り → candidate 確認 → 「はい」で confirmed（即確定しない）。"""
+        s = FreeTalkSession(_TOPIC, llm="mock", lottery=True, cost_mode="free")
+        s.start()
+        pack = s.next_chunk(listener="みどりです")
+        self.assertEqual(s.name_state, "candidate")
+        self.assertEqual(s._name_candidate, "みどり")
+        self.assertIsNone(s.guest_name)
+        self.assertIn("みどり", pack.get("text") or "")
+        pack2 = s.next_chunk(listener="はい")
+        self.assertEqual(s.name_state, "confirmed")
+        self.assertEqual(s.guest_name, "みどり")
+        self.assertTrue(pack2.get("text"))
+
     def test_reject_ack_as_name(self):
-        s = FreeTalkSession(_TOPIC, llm="mock", lottery=True)
+        s = FreeTalkSession(_TOPIC, llm="mock", lottery=True, cost_mode="free")
         s.start()
         self.assertEqual(s.name_state, "unasked")
         pack = s.next_chunk(listener="分かった")

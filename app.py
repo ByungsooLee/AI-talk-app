@@ -251,6 +251,18 @@ class AppState:
         if cost_mode is None and truthy(body.get("paid") or body.get("gachi")):
             cost_mode = "gachi"
         cost_mode = normalize_cost_mode(cost_mode or DEFAULT_COST_MODE)
+        from freetalk.session import live_mode_key_gate
+        ok_lane, lane_err = live_mode_key_gate(cost_mode)
+        if not ok_lane:
+            raise ValueError(lane_err)
+        # 有料レーンは Notion 月次 hydrate 成功まで fail-closed
+        if cost_mode != "free":
+            usage.ensure_hydrated_for_paid()
+            if not usage.paid_budget_ready():
+                raise ValueError(
+                    "利用ログ（Notion）から今月の使用量を読めないため、有料モードを開始できません。"
+                    "TEATENDER_USAGE_DB_ID と NOTION_TEATENDER_TOKEN を確認するか、開発・テストモードを選んでください。"
+                )
         llm_free = str(body.get("llm_free") or choice or "gemini")
         llm_paid = str(body.get("llm_paid") or "gemini_paid")
         tts_free = str(body.get("tts_free") or body.get("voice") or "browser")
@@ -401,6 +413,16 @@ class AppState:
                 info = sess.mode_fields()
             info.update(ok=True, usage=usage.snapshot())
             return info
+        from freetalk.session import live_mode_key_gate
+        ok_lane, lane_err = live_mode_key_gate(mode)
+        if not ok_lane:
+            raise ValueError(lane_err)
+        if mode != "free":
+            usage.ensure_hydrated_for_paid()
+            if not usage.paid_budget_ready():
+                raise ValueError(
+                    "利用ログ（Notion）から今月の使用量を読めないため、有料モードに切り替えできません。"
+                )
         with self.lock:
             info = sess.set_cost_mode(mode)
         info.update(ok=True, usage=usage.snapshot())

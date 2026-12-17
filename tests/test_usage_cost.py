@@ -30,9 +30,13 @@ class UsageCostMathTests(unittest.TestCase):
         self.assertEqual(kind, "measured")
 
     def test_gemini_tts_yen_measured(self):
+        # 出力 $9/1M + 入力 $0.50/1M（input_chars 省略時は出力文字と同長）
         yen, kind = cost.gemini_tts_yen(1_000_000, on=date(2026, 12, 1))
         self.assertEqual(kind, "measured")
-        self.assertEqual(yen, round(9.0 * 161.87, 2))
+        self.assertEqual(yen, round((9.0 + 0.50) * 161.87, 2))
+        # 入力 0 指定なら出力のみ
+        yen_out, _ = cost.gemini_tts_yen(1_000_000, input_chars=0, on=date(2026, 12, 1))
+        self.assertEqual(yen_out, round(9.0 * 161.87, 2))
 
     def test_show_yen_mixed(self):
         d = cost.show_yen(paid_llm_calls=2, chirp_chars=0, gemini_tts_chars=1000, on=date(2026, 12, 1))

@@ -46,7 +46,8 @@ class LateNameTests(unittest.TestCase):
         s.next_chunk(silence=True)  # default empty name → topic
         self.assertEqual(s.opening_stage, "done")
         self.assertIn(s.guest_name, (None, ""))
-        pack = s.next_chunk(listener="さとしです")
+        from tests.freetalk_helpers import give_name
+        pack = give_name(s, "さとしです")
         self.assertEqual(s.guest_name, "さとし")
         self.assertFalse(pack.get("echo_ignored"))
 
@@ -65,7 +66,8 @@ class InviteNudgeVariantsTests(unittest.TestCase):
     def test_session_rotates_nudge_text(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         n1 = s.next_chunk(silence=True)
         self.assertTrue(n1.get("invite_nudge"))
         t1 = n1.get("text") or ""
@@ -110,7 +112,8 @@ class ClosingCrumbFromGuestOnlyTests(unittest.TestCase):
     def test_closing_uses_guest_words_only(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.next_chunk(listener="部活の帰りにウォークマンで聴いてた")
         s.request_wrap()
         pack = s.next_chunk(silence=True)
@@ -122,7 +125,8 @@ class ClosingCrumbFromGuestOnlyTests(unittest.TestCase):
     def test_negation_only_gets_neutral_closing(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.next_chunk(listener="曲は特にないかな")
         s.request_wrap()
         pack = s.next_chunk(silence=True)
@@ -171,7 +175,8 @@ class LlmFailDoesNotStallTests(unittest.TestCase):
     def test_wait_please_is_not_awaiting_guest(self):
         s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         chunk = s._wait_or_resume_chunk(reason="rate_limit", phase="react")
         self.assertFalse(chunk.get("invite"))
         self.assertTrue(s._pending_llm_retry)
@@ -185,7 +190,8 @@ class LlmFailDoesNotStallTests(unittest.TestCase):
         s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")
         s._client = type("C", (), {"key_present": True})()
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.turns.append({"role": "listener", "text": "部活の帰りに聴いてた"})
         s._pending_llm_retry = True
         s._pending_retry_phase = "react"
@@ -365,7 +371,8 @@ class DedupeTrueResendOnlyTests(unittest.TestCase):
     def test_same_short_answer_after_host_is_real(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.next_chunk(listener="ある")
         host1 = next(t["text"] for t in reversed(s.turns) if t["role"] == "host")
         pack = s.next_chunk(listener="ある")
@@ -379,7 +386,8 @@ class DedupeTrueResendOnlyTests(unittest.TestCase):
         import re as _re
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.turns.append({"role": "listener", "text": "あるよ"})
         s._last_listener_at = s.clock()
         n0 = sum(1 for t in s.turns if t.get("text") == "あるよ")
@@ -410,7 +418,8 @@ class LateNameTrailingTests(unittest.TestCase):
         s.next_chunk(silence=True)
         s.next_chunk(silence=True)  # default empty name
         self.assertTrue(s._name_is_unset())
-        pack = s.next_chunk(listener="けんとです、ところで")
+        from tests.freetalk_helpers import give_name
+        pack = give_name(s, "けんとです、ところで")
         self.assertEqual(s.guest_name, "けんと")
         self.assertFalse(pack.get("echo_ignored"))
 
@@ -419,7 +428,8 @@ class LateNameTrailingTests(unittest.TestCase):
         s.start()
         s.next_chunk(silence=True)
         s.next_chunk(silence=True)
-        s.next_chunk(listener="Call me Riley, anyway")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "Call me Riley, anyway", ack="yes")
         self.assertEqual(s.guest_name, "Riley")
 
     def test_late_name_ko_trailing(self):
@@ -427,7 +437,8 @@ class LateNameTrailingTests(unittest.TestCase):
         s.start()
         s.next_chunk(silence=True)
         s.next_chunk(silence=True)
-        s.next_chunk(listener="서연이에요, 그런데")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "서연이에요, 그런데", ack="네")
         self.assertEqual(s.guest_name, "서연")
 
 
@@ -722,7 +733,8 @@ class ClosingInventCorpusTests(unittest.TestCase):
     def test_closing_one_llm_then_template_no_second_generate(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.next_chunk(listener="部活の帰りに聴いてた")
         s.request_wrap()
         gens = {"n": 0}
@@ -747,7 +759,8 @@ class R10ShortOnlyClosingTests(unittest.TestCase):
     def test_short_negation_closing_is_short_only_not_fail(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")
         s.next_chunk(listener="特にないかな")
         s.request_wrap()
         before = s.calls

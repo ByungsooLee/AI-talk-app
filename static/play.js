@@ -2553,9 +2553,16 @@
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
       const targetMin = +($("setDuration") && $("setDuration").value);
-      const costMode = ($("setupCostMode") && $("setupCostMode").value)
+      let costMode = ($("setupCostMode") && $("setupCostMode").value)
         || ($("setCostMode") && $("setCostMode").value)
         || cfg("cost_mode") || "auto";
+      // 有料キーが無いとき auto を黙って free に落とす（無料キーへゲスト本番を送らないための明示モード）
+      try {
+        const paidOpt = (S.status && S.status.llm && S.status.llm.options || [])
+          .find((o) => o && o.value === "gemini_paid");
+        const paidKeyOk = !!(paidOpt && paidOpt.available);
+        if (!paidKeyOk && costMode === "auto") costMode = "free";
+      } catch (_) {}
       setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
       const llmPaid = ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid") || DEF_LLM_PAID;

@@ -162,7 +162,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
     def test_guest_name_then_first_question(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)
         sess.start()
-        pack = sess.next_chunk(listener="みどりです")
+        from tests.freetalk_helpers import give_name
+        pack = give_name(sess, "みどりです")
         self.assertEqual(sess.guest_name, "みどり")
         self.assertEqual(sess.opening_stage, "done")
         self.assertIn("みどり", pack["text"])
@@ -202,7 +203,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         )
         sess.start()
         clock["t"] = 5.0
-        sess.next_chunk(listener="たろう")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "たろう")
         clock["t"] = 22.0  # warn at 20
         warn = sess.next_chunk(listener="きょうは晴れですね")
         self.assertEqual(warn["lottery"]["stage"], "warn")
@@ -240,7 +242,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=False, target_min=10)
         sess.start()
         # ラジオ開口の名乗りを済ませてから、質問後の促しを検証
-        sess.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "みどり")
         nudge = sess.next_chunk(silence=True)
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in nudge["text"])
         self.assertTrue(nudge.get("awaiting_listener"))
@@ -249,7 +252,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertTrue(cont.get("keep_waiting") or (cont.get("hum") or {}).get("played"))
         self.assertTrue(cont.get("awaiting_listener"))
         listener_turns = [t for t in sess.turns if t.get("role") == "listener"]
-        self.assertEqual(len(listener_turns), 1)  # みどりのみ。沈黙で捏造しない
+        # みどり + 名前確認の「はい」。沈黙で捏造しない
+        self.assertEqual([t.get("text") for t in listener_turns], ["みどり", "はい"])
 
 
 class FreeTalkAiSfxSessionTests(unittest.TestCase):
@@ -266,7 +270,8 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
-        sess.next_chunk(listener="ゆき")  # ラジオ開口の名乗りを終える
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "ゆき")
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):
@@ -295,7 +300,8 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
-        sess.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "ゆき")
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):

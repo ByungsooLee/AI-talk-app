@@ -21,7 +21,7 @@ class NormalizeModeTests(unittest.TestCase):
         self.assertEqual(normalize_cost_mode("free"), "free")
         self.assertEqual(normalize_cost_mode("gachi"), "gachi")
         self.assertEqual(normalize_cost_mode("paid"), "gachi")
-        self.assertEqual(normalize_cost_mode(""), "auto")
+        self.assertEqual(normalize_cost_mode(""), "free")
 
 
 class KeyLaneTests(unittest.TestCase):
@@ -35,9 +35,18 @@ class KeyLaneTests(unittest.TestCase):
         env = {"GEMINI_PAID_API_KEY": "paid-key"}
         self.assertEqual(resolve_key_lane("auto", env=env), "live")
 
-    def test_auto_dev_without_paid_key(self):
+    def test_auto_stays_live_lane_even_without_paid_key(self):
+        """auto は黙って free レーンに落とさない（開始ゲートで拒否する）。"""
+        from freetalk.session import live_mode_key_gate
         env = {"GEMINI_PAID_API_KEY": ""}
-        self.assertEqual(resolve_key_lane("auto", env=env), "dev")
+        self.assertEqual(resolve_key_lane("auto", env=env), "live")
+        ok, err = live_mode_key_gate("auto", env=env)
+        self.assertFalse(ok)
+        self.assertIn("GEMINI_PAID_API_KEY", err)
+        ok2, _ = live_mode_key_gate("gachi", env=env)
+        self.assertFalse(ok2)
+        ok3, _ = live_mode_key_gate("free", env=env)
+        self.assertTrue(ok3)
 
 
 class NoAutoEscalateTests(unittest.TestCase):
@@ -101,20 +110,36 @@ class NoAutoEscalateTests(unittest.TestCase):
             self.assertFalse(s.note_llm_failure("rate_limit"))
             self.assertFalse(s._can_escalate())
 
-    def test_auto_without_paid_key_stays_dev_on_cap(self):
-        with mock.patch.object(usage, "FREE_DAILY_LLM_CALLS", 0):
+    def test_auto_without_paid_key_does_not_use_free_gemini(self):
+        """有料キー無しの auto は live レーンのまま、無料 Gemini に落とさない。"""
+        usage.reset_for_tests()
+        with mock.patch.dict("os.environ", {
+            "GEMINI_API_KEY": "free-key",
+            "GEMINI_PAID_API_KEY": "",
+        }, clear=False):
+            s = FreeTalkSession(self.topic, llm="gemini", cost_mode="auto",
+                                llm_free="gemini", llm_paid="gemini_paid", lottery=False)
+            self.assertEqual(s.key_lane, "live")
+            s._apply_llm_mode()
+            self.assertNotEqual(s._llm_name, "gemini")
+            self.assertFalse(s._llm_is_paid)
+            s.start()
+            self.assertTrue(s.wrap_requested)
+
+    def test_gachi_paid_exhausted_does_not_fall_to_free(self):
+        usage.reset_for_tests()
+        with mock.patch.object(usage, "PAID_DAILY_LLM_CALLS", 0):
             usage.reset_for_tests()
             with mock.patch.dict("os.environ", {
                 "GEMINI_API_KEY": "free-key",
-                "GEMINI_PAID_API_KEY": "",
+                "GEMINI_PAID_API_KEY": "paid-key",
             }, clear=False):
-                s = FreeTalkSession(self.topic, llm="gemini", cost_mode="auto",
+                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi",
                                     llm_free="gemini", llm_paid="gemini_paid", lottery=False)
-                self.assertEqual(s.key_lane, "dev")
-                s._apply_llm_mode()
-                self.assertFalse(s._can_escalate())
-                # 有料へ飛ばない
-                self.assertNotEqual(s._llm_name, "gemini_paid")
+                s.start()
+                self.assertEqual(s.key_lane, "live")
+                self.assertNotEqual(s._llm_name, "gemini")
+                self.assertTrue(s.wrap_requested)
 
     def test_resource_exhausted_soft_closes(self):
         def http(method, url, headers, body, timeout):
@@ -144,12 +169,16 @@ class NoAutoEscalateTests(unittest.TestCase):
     def test_paid_exhausted_notice_without_escalate(self):
         with mock.patch.object(usage, "PAID_DAILY_LLM_CALLS", 0):
             usage.reset_for_tests()
-            with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-key"}, clear=False):
+            with mock.patch.dict("os.environ", {
+                "GEMINI_PAID_API_KEY": "paid-key",
+                "GEMINI_API_KEY": "free-key",
+            }, clear=False):
                 s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi",
-                                    llm_free="mock", llm_paid="gemini_paid", lottery=False)
+                                    llm_free="gemini", llm_paid="gemini_paid", lottery=False)
                 self.assertFalse(s.escalate_llm("llm_cap"))
-                # キーレーンは live のまま、クライアントは無料へ落ちうる
                 self.assertEqual(s.key_lane, "live")
+                s._apply_llm_mode()
+                self.assertNotEqual(s._llm_name, "gemini")
 
 
 class GenerateNoEscalateIntegration(unittest.TestCase):

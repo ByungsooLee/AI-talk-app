@@ -222,6 +222,22 @@ Guest said: "현관 들어오기 전에 편지를 바닥에 펼쳐 나눠요"
 
 FEW-SHOT — receive → concrete → one question (shape only; 2–3 turns; not ban lists):
 
+[ja short-reply binds last_host_question]
+Host asked: 「雨の日、いちばん先にすることはありますか？」
+Guest: 「ある」 / 「同じ」 / 「うん」
+→ short_reply_to_last_question=true; do NOT re-ask ありますか; advance from that rain-day question:
+{"text":"じゃあ、そのときいちばん先に来るのは何ですか？","phase":"react","invite":true}
+
+[en short-reply binds last_host_question]
+Host asked: "What's the first small thing you do on a rainy day?"
+Guest: "Yeah" / "Same"
+→ bind to that question; one concrete next angle (not a re-ask).
+
+[ko short-reply binds last_host_question]
+Host asked: "비 오는 날 맨 먼저 하는 일, 있을까요?"
+Guest: "네" / "있어요"
+→ 그 질문에 묶어서 다음 구체 질문 하나 (같은 질문 다시 묻지 않기).
+
 [ja mini]
 Host: {"text":"雨の日、いちばん先にすることはありますか？","phase":"invite","invite":true}
 Guest: 「窓を開けて外のにおいを嗅ぐ」

@@ -11,8 +11,13 @@ from __future__ import annotations
 import os
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
+
+TOKYO = timezone(timedelta(hours=9))
+# hydrate 失敗後のバックオフ（秒）。snapshot のたびに Notion を叩かない。
+_HYDRATE_BACKOFF_INITIAL = 5.0
+_HYDRATE_BACKOFF_MAX = 300.0
 
 # ---- caps / prices (env 上書き可) ----
 FREE_DAILY_LLM_CALLS = int(os.environ.get("TEATENDER_FREE_DAILY_LLM_CALLS") or 1500)
@@ -52,6 +57,8 @@ _state: dict[str, Any] = {
     "ratelimit": {},  # {provider: {"remaining_requests": n, "remaining_tokens": n, "source": "header", "at": iso}}
     "exhausted": {},  # {provider: "YYYY-MM-DD"} 429 でその日ゼロ扱い
     "hydrated": False,
+    "hydrate_next_at": 0.0,  # monotonic: 次回 hydrate 試行可
+    "hydrate_backoff_sec": _HYDRATE_BACKOFF_INITIAL,
 }
 
 
@@ -68,12 +75,28 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _tokyo_now() -> datetime:
+    return datetime.now(TOKYO)
+
+
 def _day_key(now: datetime | None = None) -> str:
-    return (now or _utc_now()).strftime("%Y-%m-%d")
+    """日次キーは東京時間（Notion 月次と揃える）。"""
+    d = now or _tokyo_now()
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc).astimezone(TOKYO)
+    else:
+        d = d.astimezone(TOKYO)
+    return d.strftime("%Y-%m-%d")
 
 
 def _month_key(now: datetime | None = None) -> str:
-    return (now or _utc_now()).strftime("%Y-%m")
+    """月次キーは東京時間。"""
+    d = now or _tokyo_now()
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc).astimezone(TOKYO)
+    else:
+        d = d.astimezone(TOKYO)
+    return d.strftime("%Y-%m")
 
 
 def _empty_paid_day() -> dict[str, Any]:
@@ -93,8 +116,8 @@ def _empty_paid_month_fields() -> dict[str, Any]:
 
 
 def _roll(now: datetime | None = None) -> None:
-    """日付・月が変わったらカウンタを回す（ロック内で呼ぶ）。"""
-    now = now or _utc_now()
+    """日付・月が変わったらカウンタを回す（ロック内で呼ぶ）。境界は東京時間。"""
+    now = now or _tokyo_now()
     d, m = _day_key(now), _month_key(now)
     if _state["day"] != d:
         _state["day"] = d
@@ -102,9 +125,15 @@ def _roll(now: datetime | None = None) -> None:
         _state["paid"].update(_empty_paid_day())
         # exhausted は日次キーで判定するので掃除不要
     if _state["month"] != m:
+        prev_month = _state["month"]
         _state["month"] = m
         _state["paid"].update(_empty_paid_month_fields())
-        _state["hydrated"] = False
+        # 空→初回セットでは hydrate を落とさない（reset_for_tests の hydrated=True を守る）。
+        # 実月が変わったときだけ fail-closed に戻す。
+        if prev_month:
+            _state["hydrated"] = False
+            _state["hydrate_next_at"] = 0.0
+            _state["hydrate_backoff_sec"] = _HYDRATE_BACKOFF_INITIAL
 
 
 def reset_for_tests() -> None:
@@ -118,7 +147,10 @@ def reset_for_tests() -> None:
         }
         _state["ratelimit"] = {}
         _state["exhausted"] = {}
-        _state["hydrated"] = False
+        # 単体テストは Notion 無しでも有料経路を検証できるよう hydrated 済み扱い
+        _state["hydrated"] = True
+        _state["hydrate_next_at"] = 0.0
+        _state["hydrate_backoff_sec"] = _HYDRATE_BACKOFF_INITIAL
 
 
 def mark_exhausted(provider: str) -> None:
@@ -235,6 +267,13 @@ def _paid_yen_unlocked() -> float:
     return seed + _local_paid_yen_unlocked() + reserved
 
 
+def paid_budget_ready() -> bool:
+    """有料呼び出し可否。hydrate 成功まで fail-closed。"""
+    with _lock:
+        _roll()
+        return bool(_state.get("hydrated"))
+
+
 def can_use_llm(paid: bool, provider: str) -> tuple[bool, str]:
     """(ok, reason)。reason は空か fallback 理由。アプリ停止は APP_MONTHLY_BUDGET_JPY。"""
     with _lock:
@@ -242,6 +281,8 @@ def can_use_llm(paid: bool, provider: str) -> tuple[bool, str]:
         if _is_exhausted_unlocked(provider):
             return False, "quota"
         if paid:
+            if not _state.get("hydrated"):
+                return False, "hydrate_pending"
             if _state["paid"]["llm_calls"] >= PAID_DAILY_LLM_CALLS:
                 return False, "daily_cap"
             yen = _paid_yen_unlocked()
@@ -259,6 +300,8 @@ def can_use_tts(paid: bool, provider: str, chars: int = 0) -> tuple[bool, str]:
         if _is_exhausted_unlocked(provider):
             return False, "quota"
         if paid:
+            if not _state.get("hydrated"):
+                return False, "hydrate_pending"
             if _state["paid"]["tts_chars"] + max(0, chars) > PAID_DAILY_TTS_CHARS:
                 return False, "daily_cap"
             yen = _paid_yen_unlocked()
@@ -342,6 +385,8 @@ def reserve_llm(paid: bool, provider: str, est_tokens: int) -> tuple[bool, str, 
     est = max(0, int(est_tokens or 0))
     with _lock:
         _roll()
+        if not _state.get("hydrated"):
+            return False, "hydrate_pending", 0.0
         if _is_exhausted_unlocked(provider):
             return False, "quota", 0.0
         if _state["paid"]["llm_calls"] >= PAID_DAILY_LLM_CALLS:
@@ -439,21 +484,44 @@ def record_stt_session(provider: str = "gemini_live") -> None:
         _state["free"]["stt_sessions"] = int(_state["free"].get("stt_sessions") or 0) + 1
 
 
-def hydrate_month_from_notion() -> bool:
-    """usage_log.month_total() から月次カウンタ／円を best-effort でシード。失敗しても落とさない。"""
+def _mark_hydrate_failure_unlocked() -> None:
+    """失敗時バックオフ（ロック内）。次回まで Notion を再照会しない。"""
+    bo = float(_state.get("hydrate_backoff_sec") or _HYDRATE_BACKOFF_INITIAL)
+    _state["hydrate_next_at"] = time.monotonic() + bo
+    _state["hydrate_backoff_sec"] = min(bo * 2.0, _HYDRATE_BACKOFF_MAX)
+    _state["hydrated"] = False
+
+
+def hydrate_month_from_notion(*, force: bool = False) -> bool:
+    """usage_log.month_total() から月次をシード。成功するまで有料は止める（fail-closed）。
+
+    失敗時はバックオフし、snapshot のたびに Notion を叩かない。
+    """
+    with _lock:
+        _roll()
+        if _state.get("hydrated") and not force:
+            return True
+        if not force and time.monotonic() < float(_state.get("hydrate_next_at") or 0):
+            return False
     try:
         import usage_log as usage_log_mod
     except Exception:
+        with _lock:
+            _mark_hydrate_failure_unlocked()
         return False
     try:
         tot = usage_log_mod.month_total()
     except Exception:
+        with _lock:
+            _mark_hydrate_failure_unlocked()
         return False
     if not isinstance(tot, dict) or not tot.get("ok"):
+        with _lock:
+            _mark_hydrate_failure_unlocked()
         return False
     with _lock:
         _roll()
-        if _state.get("hydrated"):
+        if _state.get("hydrated") and not force:
             return True
         yen = tot.get("yen_total")
         try:
@@ -501,12 +569,21 @@ def hydrate_month_from_notion() -> bool:
         else:
             _state["paid"]["month_yen_seed"] = max(float(_state["paid"].get("month_yen_seed") or 0), yen_f)
         _state["hydrated"] = True
+        _state["hydrate_next_at"] = 0.0
+        _state["hydrate_backoff_sec"] = _HYDRATE_BACKOFF_INITIAL
         return True
+
+
+def ensure_hydrated_for_paid() -> bool:
+    """有料開始前に 1 回だけ（バックオフ考慮）hydrate を試す。"""
+    if paid_budget_ready():
+        return True
+    return hydrate_month_from_notion()
 
 
 def snapshot() -> dict:
     """/api/usage 用。秘密情報なし。"""
-    # 初回スナップショットで Notion を best-effort hydrate
+    # 未 hydrate ならバックオフ付きで Notion を試す（毎回は叩かない）
     if not _state.get("hydrated"):
         try:
             hydrate_month_from_notion()

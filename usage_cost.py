@@ -18,9 +18,12 @@ USD_JPY = 161.87
 CHIRP_USD_PER_1M = 30.0
 CHIRP_FREE_MONTHLY_CHARS = 1_000_000
 # Gemini 3.8 Flash TTS（公式料金・オーナー指定）
+# 出力（音声文字）: 2026-12-31 まで $9/1M、以降 $18/1M
 GEMINI_TTS_USD_PER_1M_UNTIL = 9.0
 GEMINI_TTS_USD_PER_1M_AFTER = 18.0
 GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで $9、翌日から $18
+# テキスト入力（推定・公式トークン単価に近い目安。chars≈tokens として計上）
+GEMINI_TTS_INPUT_USD_PER_1M = 0.50
 
 # Gemini 3.5 Flash-Lite paid tier（公式・推定円換算用）
 # Source: https://aistudio.google.com/docs/models/gemini-3.5-flash-lite (2026-12-17)
@@ -68,9 +71,18 @@ def chirp_yen(chars: int, *, month_other_chars: int = 0) -> tuple[float, str]:
     return round(yen_from_usd(usd), 2), "measured"
 
 
-def gemini_tts_yen(chars: int, *, on: date | None = None) -> tuple[float, str]:
-    n = max(0, int(chars or 0))
-    usd = (n / 1_000_000.0) * gemini_tts_usd_per_1m(on)
+def gemini_tts_yen(
+    chars: int,
+    *,
+    input_chars: int | None = None,
+    on: date | None = None,
+) -> tuple[float, str]:
+    """出力文字＋テキスト入力の両方を計上。input_chars 省略時は出力文字と同じ長さを入力とみなす。"""
+    out_n = max(0, int(chars or 0))
+    in_n = max(0, int(input_chars if input_chars is not None else out_n))
+    usd = (in_n / 1_000_000.0) * GEMINI_TTS_INPUT_USD_PER_1M + (
+        out_n / 1_000_000.0
+    ) * gemini_tts_usd_per_1m(on)
     return round(yen_from_usd(usd), 2), "measured"
 
 
