@@ -117,7 +117,7 @@ class FrontendTempoSttContractTests(unittest.TestCase):
         self.assertIn("UTTERANCE_DEBOUNCE_SHORT_MS = 1400", self.js)
         self.assertIn("LIVE_SEGMENT_SILENCE_MS = 1000", self.js)
         self.assertIn("AI_SPEAK_GATE_START_MS = 350", self.js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 600", self.js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 900", self.js)
         self.assertIn("LOOP_IDLE_MS = 80", self.js)
         self.assertIn("fetchServerTtsBlob", self.js)  # next-sentence prefetch
 
