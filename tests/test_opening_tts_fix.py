@@ -72,7 +72,10 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         kinds = [e["kind"] for e in pack["events"]]
         self.assertEqual(kinds[0], "jingle")
         speeches = [e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"]
+        self.assertEqual(len(speeches), 3)
         self.assertTrue(any("ティーテンダー" in s for s in speeches))
+        self.assertIn("AIが司会", speeches[1])
+        self.assertIn("偽名でも本名でも", speeches[2])
         lot = pack.get("lottery") or {}
         self.assertEqual(bool(lot.get("enabled")), lottery_enabled)
 
@@ -113,7 +116,9 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         s.start()
         q = s.next_chunk(listener="ゆき")
         self.assertEqual(s.guest_name, "ゆき")
-        self.assertIn("どんな音", q["text"])
+        self.assertIn(self.snap["title"], q["text"])
+        self.assertIn("今日の話題", q["text"])
+        self.assertNotIn("どんな音", q["text"])
         self.assertEqual(s.opening_stage, "done")
 
 

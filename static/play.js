@@ -15,7 +15,7 @@
   })();
   const DEF = {
     profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "1",
-    talkbgm: "duck", sens: "5", window: "10", speechdbg: "0", rate: "92", pitch: "100",
+    talkbgm: "duck", sens: "5", window: "6", speechdbg: "0", rate: "92", pitch: "100",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
     ai_sfx: "soft", hum: "1", hum_pick: "random",
     tts_free: "browser", tts_paid: "chirp3_hd", cost_mode: "auto",
@@ -119,7 +119,8 @@
     humPlaylistRunning: false, humPlaylistStop: false,
     redoAbortText: null, inFlightGuestText: "", micWarmed: false,
   };
-  const UTTERANCE_DEBOUNCE_MS = 700;
+  // 発話確定の無音待ち（短いほどテンポが上がる；誤分割とのバランス）
+  const UTTERANCE_DEBOUNCE_MS = 400;
 
   function fmtClock(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -806,6 +807,25 @@
         return r;
       } catch (_) { return "fallback"; }
     }
+    function splitSentences(text) {
+      const s = String(text || "").trim();
+      if (!s) return [];
+      const parts = s.split(/(?<=[。．.!?！？])\s*/).map((p) => p.trim()).filter(Boolean);
+      return parts.length ? parts : [s];
+    }
+    async function speakOne(say, displayText, how, audio, onCap) {
+      if (how === "aida" && audio && S.lang === "ja") {
+        let r = await speakAida(audio, () => onCap("aida", displayText));
+        if (r === "fallback") r = await speakBrowser(say, () => onCap("device", displayText));
+        return r;
+      }
+      if (how === "gemini_tts" || how === "chirp3_hd") {
+        let r = await speakServerTts(how, say, () => onCap(how, displayText));
+        if (r === "fallback") r = await speakBrowser(say, () => onCap("device", displayText));
+        return r;
+      }
+      return speakBrowser(say, () => onCap("device", displayText));
+    }
     async function speak(text, opts) {
       const say = sayText(text); if (!say) return "done";
       const how = provider();
@@ -813,28 +833,31 @@
       cancelled = false;
       Mixer.narration("voice", true);
       let firstFired = false;
-      const onCap = (src) => {
+      const onCap = (src, shown) => {
         if (!firstFired) {
           firstFired = true;
           if (opts && opts.onFirstAudio) opts.onFirstAudio(src);
         }
-        noteAiSpeech(text);
-        $("nowText").textContent = text;
+        const line = shown || text;
+        noteAiSpeech(line);
+        $("nowText").textContent = line;
         $("now").classList.remove("cut");
-        speechLog("line", { voice_src: src, lang: S.lang, chunk: S.chunkIndex, calls: S.calls, topic: S.topicId, text: text.slice(0, 40) });
-        log("speak", { text, voice_src: src, lang: S.lang, chunk_index: S.chunkIndex, calls: S.calls, topic_id: S.topicId });
+        speechLog("line", { voice_src: src, lang: S.lang, chunk: S.chunkIndex, calls: S.calls, topic: S.topicId, text: String(line).slice(0, 40) });
+        log("speak", { text: line, voice_src: src, lang: S.lang, chunk_index: S.chunkIndex, calls: S.calls, topic_id: S.topicId });
         if (opts && opts.onLog) opts.onLog();
       };
       let r = "done";
       try {
-        if (how === "aida" && audio && S.lang === "ja") {
-          r = await speakAida(audio, () => onCap("aida"));
-          if (r === "fallback") r = await speakBrowser(say, () => onCap("device"));
-        } else if (how === "gemini_tts" || how === "chirp3_hd") {
-          r = await speakServerTts(how, say, () => onCap(how));
-          if (r === "fallback") r = await speakBrowser(say, () => onCap("device"));
+        // 事前レンダ音声がある場合は分割しない。それ以外は文単位で再生し、最初の音を早く出す。
+        const parts = (audio && how === "aida") ? [say] : splitSentences(say);
+        if (parts.length <= 1) {
+          r = await speakOne(say, text, how, audio, onCap);
         } else {
-          r = await speakBrowser(say, () => onCap("device"));
+          for (const part of parts) {
+            if (cancelled) { r = "cut"; break; }
+            r = await speakOne(part, part, how, null, onCap);
+            if (r === "cut") break;
+          }
         }
       } finally {
         Mixer.narration("voice", false);
@@ -895,7 +918,7 @@
       return speak(samples[S.lang] || samples.ja, {});
     }
     return {
-      speak, stop, unlock, refreshTtsVoices, tryListen, speechLog,
+      speak, stop, unlock, refreshTtsVoices, tryListen, speechLog, splitSentences,
       speaking: () => !!resolveCur,
       clearSpeechDebug: () => { speechDbg.length = 0; $("speechDebugLog").textContent = ""; },
       getSpeechDebug: () => speechDbg.slice(),
@@ -1282,7 +1305,8 @@
     setState("talking");
     userTurnBgm(true);
     add("sys", "（あなたの意見を待っています）");
-    const win = Math.max(6, Math.min(30, +$("setWindow").value || 10));
+    // 既定 6 秒（⚙ 6–30）。barge-in 利用時も同じ短め既定でデッドタイムを抑える。
+    const win = Math.max(6, Math.min(30, +$("setWindow").value || 6));
     let rounds = 0;
     let cont = r;
     // 促し・鼻歌のあとも答えが来るまで待つ（話題を急に変えない）。最大3ラウンド。
@@ -1506,6 +1530,20 @@
       void box.offsetWidth;
       box.classList.add("lottery-pop");
     }
+    syncTopicHeader(title);
+  }
+  function syncTopicHeader(title) {
+    const el = $("topicHeader");
+    if (!el) return;
+    const t = (title || "").trim();
+    // 雑談／warmup はヘッダに出さない
+    if (!t || t === "雑談" || t.toLowerCase() === "warmup") {
+      el.textContent = "";
+      el.classList.add("hidden");
+      return;
+    }
+    el.textContent = "話題：" + t;
+    el.classList.remove("hidden");
   }
   function noteAiSfx(decision, clientCause) {
     const row = Object.assign({}, decision || {}, { client_skip: clientCause || null, at: Date.now() });
@@ -1521,6 +1559,7 @@
     }
     applyChunkLang(r);
     applyTiming(r);
+    if (r.topic && r.topic.title) syncTopicHeader(r.topic.title);
     const d = add("host");
     const body = document.createElement("span");
     d.appendChild(body);
@@ -1779,6 +1818,7 @@
       showTalkView();
       renderMeasure();
       applyChunkLang(r); applyTiming(r); startClock();
+      if (r.topic && r.topic.title) syncTopicHeader(r.topic.title);
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
@@ -1796,6 +1836,7 @@
     S.running = false; S.loopId++; Voice.stop(); Mic.shutdown(); userTurnBgm(false); Mixer.stopBgm(0.5); wake();
     stopClock(); S.wrapPending = false;
     S.sid = null; S.pending = []; $("log").innerHTML = ""; $("nowText").textContent = "…";
+    syncTopicHeader("");
     S.latencyPending = false; S.inFlightUtterance = false;
     if (S.utteranceTimer) { clearTimeout(S.utteranceTimer); S.utteranceTimer = 0; }
     S.utteranceBuf = "";

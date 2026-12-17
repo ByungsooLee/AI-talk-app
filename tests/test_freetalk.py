@@ -98,6 +98,7 @@ class FreeTalkSessionTests(unittest.TestCase):
     def test_listener_feeds_react(self):
         s = self._sess(lang="en", llm="mock", max_calls=10)
         s.start()
+        s.next_chunk("Alex")  # 名乗りを終えてから本編
         r = s.next_chunk("I think about the future a lot")
         self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
         self.assertEqual(r["lang"], "en")
@@ -223,12 +224,12 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertNotIn("学生のころに毎日聴いていたアルバム", text)
         self.assertNotRegex(text, r"(?i)tea\s*tender")
         self.assertIn("ティーテンダー", text)
-        self.assertIn("AIの私", text)
+        self.assertIn("AIが司会", text)
         self.assertIn("名乗ってください", text)
         self.assertIn("十分", text)
         kinds = [e["kind"] for e in r["events"]]
         self.assertIn("jingle", kinds)
-        self.assertGreaterEqual(kinds.count("speech"), 2)  # title call + greeting
+        self.assertGreaterEqual(kinds.count("speech"), 3)  # title + greeting + name invite
         self.assertEqual(r.get("opening_stage"), "await_name")
         self.assertEqual(r["ai"]["provider"], "mock")
 

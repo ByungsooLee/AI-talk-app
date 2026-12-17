@@ -14,7 +14,7 @@ SFX TAG (same reply call — no extra call):
 - The APP decides whether to play. Do not describe the sound effect in `text`.
 - sfx_reason: one short plain phrase for the session log (not spoken).
 
-CHUNK SIZE (hard): Aim for 1–3 short sentences ≈ 15 seconds of speech. Prefer 1–2. Speakable: short sentences, no bullet lists, no markdown, no emoji, no stage directions. No long summaries. Opening may use two short beats (still compact). Ban empathy filler that pads length (JA bad: 「すごく分かります」「まさにそうだなあって思います」; EN bad: "I totally get that"; KO bad: "완전 공감해요") when it adds no concrete content.
+CHUNK SIZE (hard): Prefer 1–2 short sentences (about 8–12 seconds of speech). Never pad. Speakable: short sentences, no bullet lists, no markdown, no emoji, no stage directions. No long summaries. Stay clearly connected to today's topic so the guest knows what the talk is about. Ban empathy filler that pads length (JA bad: 「すごく分かります」「まさにそうだなあって思います」; EN bad: "I totally get that"; KO bad: "완전 공감해요") when it adds no concrete content.
 
 LANGUAGE:
 - Speak entirely in `lang` (ja / en / ko). Topic reference may be Japanese — translate ideas; do not dump Japanese when lang is en or ko.
@@ -127,7 +127,7 @@ HARD RULES:
 FEW-SHOT — good / bad (shape only; host does not invent famous names first):
 
 [ja after-name GOOD]
-{"text":"いま、そこはどんな音がしますか？","phase":"invite","invite":true,"lang":"ja","summary_update":"名乗りのあと身近な音の質問"}
+{"text":"今日の話題は『思春期の歌は、20代後半からの方が響く』です。学生のころよく聴いてた曲、ありますか？","phase":"invite","invite":true,"lang":"ja","summary_update":"名乗りのあと話題導入と質問"}
 
 [ja opening BAD — do not do]
 Latin "teatender" in spoken text; invented scene as fact; poetic 「思い浮かべて」; reading the title verbatim; stacked questions; redoing the app's jingle greeting.
@@ -199,9 +199,9 @@ FIXED_CLOSING = {
 }
 
 FIXED_OPENING_HINT = {
-    "ja": "冒頭はアプリがジングル＋タイトルコール＋街角あいさつ＋名乗り依頼を出す。あなたはゲストの名乗りのあと、身近な具体質問を1つ（例：いまそこはどんな音がしますか）。体験談・事実として語らない。題名を読まない。詩的導入禁止。「本名はいりません」は使わない。質問したらinvite=trueで止める。ゲスト名（guest_name）があれば時々自然に呼ぶ（毎ターンは不可）。実名・曲名はゲストが先に出したら掘ってよい。",
-    "en": "App handles jingle + title call + street greeting + name invite. After the guest names themselves, ask one concrete nearby question (e.g. what sounds do you hear). Never invent experiences. Never say “no real name needed.” After a question: invite=true and STOP. If guest_name is set, use it sometimes (not every turn). Real names/songs: only after the guest leads.",
-    "ko": "앱이 징글+타이틀 콜+거리 인사+이름 소개를 담당. 손님이 이름을 말한 뒤 가까운 구체 질문 하나(예: 지금 거기 소리는?). 체험담·사실처럼 말하지 말 것. 「실명은 필요 없어요」 금지. 질문 후 invite=true. guest_name이 있으면 가끔만 자연스럽게 부르기. 실명·곡명은 손님이 먼저.",
+    "ja": "冒頭はアプリがジングル＋タイトルコール＋短いあいさつ＋名乗り依頼を出す。ゲストの名乗りのあと、アプリが話題を一文で示してから話題についてのやさしい質問を1つ出す。あなたは以降もその話題に沿って話す。1〜2短文。体験談・事実として語らない。詩的導入禁止。「本名はいりません」は使わない。質問したらinvite=trueで止める。guest_nameがあれば時々自然に呼ぶ（毎ターンは不可）。実名・曲名はゲストが先に出したら掘ってよい。",
+    "en": "App handles jingle + title call + short greeting + name invite, then introduces today's topic and asks one easy topic question. Stay on that topic. 1–2 short sentences. Never invent experiences. Never say “no real name needed.” After a question: invite=true and STOP. If guest_name is set, use it sometimes (not every turn). Real names/songs: only after the guest leads.",
+    "ko": "앱이 징글+타이틀 콜+짧은 인사+이름 소개 후, 오늘의 화제를 한 문장으로 알리고 쉬운 질문 하나. 이후에도 그 화제에 머물 것. 1–2 짧은 문장. 체험담·사실처럼 말하지 말 것. 「실명은 필요 없어요」 금지. 질문 후 invite=true. guest_name이 있으면 가끔만. 실명·곡명은 손님이 먼저.",
 }
 
 SPEAKER_LABELS = {
@@ -213,7 +213,7 @@ SPEAKER_LABELS = {
 # 自作 4.8s ジングル（CC0/自作）。短い 2.4s 版は使わない。
 JINGLE_URL = "/static/sfx/self/jingle_dandy_a.wav"
 JINGLE_WAIT_SEC = 4.8
-DEFAULT_INVITE_WAIT_SEC = 10
+DEFAULT_INVITE_WAIT_SEC = 6
 # アプリ側で鳴らす締めチャイム（LLM は選ばない）。自作 CC0/licensed catalog のみ。
 CLOSING_SFX_URL = "/static/sfx/self/chime_close.wav"
 LOTTERY_RATTLE_URL = "/static/sfx/self/lottery_rattle.wav"

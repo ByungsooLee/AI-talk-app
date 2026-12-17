@@ -130,6 +130,8 @@ class LotteryTopicsTests(unittest.TestCase):
         self.assertEqual(lottery_topics.extract_guest_name("たろうです", "ja"), "たろう")
         self.assertEqual(lottery_topics.extract_guest_name("Call me Alex", "en"), "Alex")
         self.assertIsNone(lottery_topics.extract_guest_name("スキップで", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("分かった", "ja"))
+        self.assertIsNone(lottery_topics.extract_guest_name("はい", "ja"))
 
 
 class FreeTalkLotterySessionTests(unittest.TestCase):
@@ -164,18 +166,21 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertEqual(sess.guest_name, "みどり")
         self.assertEqual(sess.opening_stage, "done")
         self.assertIn("みどり", pack["text"])
-        self.assertIn("どんな音", pack["text"])
+        # lottery warmup 中は ambient、実話題なら話題導入
+        self.assertTrue(
+            "どんな音" in pack["text"] or "今日の話題" in pack["text"] or "きょうの話題" in pack["text"]
+        )
         self.assertEqual(pack.get("guest_name"), "みどり")
 
     def test_name_silence_nudge_then_skip(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)
         sess.start()
         nudge = sess.next_chunk(silence=True)
-        self.assertTrue(nudge.get("invite_nudge") or "呼" in nudge["text"])
+        self.assertTrue(nudge.get("invite_nudge") or "呼べ" in nudge["text"] or "呼" in nudge["text"])
         self.assertEqual(sess.opening_stage, "await_name")
         q = sess.next_chunk(silence=True)
         self.assertEqual(sess.opening_stage, "done")
-        self.assertIn("どんな音", q["text"])
+        self.assertTrue("どんな音" in q["text"] or "今日の話題" in q["text"])
         self.assertIsNone(sess.guest_name)
 
     def test_lottery_warn_then_draw(self):

@@ -734,10 +734,12 @@ class FreeTalkSession:
         return self._lottery_draw_pack(redraw=True)
 
     def _opening_radio_pack(self) -> dict:
-        """ジングル → タイトルコール → 街角あいさつ＋名乗り依頼。"""
+        """ジングル → タイトルコール → 短いあいさつ → 名乗り依頼（各1拍）。"""
         intro = lottery_topics.intro_lines(self.lang)
         title = lottery_topics.title_call(self.lang)
-        body = intro["text"]
+        greeting = intro.get("greeting") or lottery_topics.intro_greeting(self.lang)
+        name_invite = intro.get("name_invite") or lottery_topics.intro_name_invite(self.lang)
+        body = greeting + name_invite
         text = title + body
         ai = {"provider": self._llm_name, "state": "lottery_intro", "calls": 0,
               "max_calls": self.max_calls, "paid": self._llm_is_paid}
@@ -746,7 +748,8 @@ class FreeTalkSession:
             {"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
              "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav", "role": "opening"},
             self._attach_aida({"kind": "speech", "text": title, "lang": self.lang}),
-            self._attach_aida({"kind": "speech", "text": body, "lang": self.lang}),
+            self._attach_aida({"kind": "speech", "text": greeting, "lang": self.lang}),
+            self._attach_aida({"kind": "speech", "text": name_invite, "lang": self.lang}),
         ]
         pack = {
             "kind": "chunk",
@@ -797,9 +800,16 @@ class FreeTalkSession:
         pack["invite_nudge"] = True
         return pack
 
+    def _resolve_guest_name(self, raw: str) -> str | None:
+        """名乗り抽出。承認語・長文は null。追加APIなしのルール＋ブロックリスト。"""
+        text = (raw or "").strip()
+        if not text or lottery_topics.is_name_acknowledgement(text):
+            return None
+        return lottery_topics.extract_guest_name(text, self.lang)
+
     def _first_question_pack(self) -> dict:
         self.opening_stage = "done"
-        text = lottery_topics.name_ack(self.lang, self.guest_name or "")
+        text = lottery_topics.name_ack(self.lang, self.guest_name or "", self.topic)
         ai = dict(self.last_ai or {}, state="first_question", provider=self._llm_name)
         pack = self._build_pack(
             text, phase="invite", invite=True, ai=ai,
@@ -807,6 +817,12 @@ class FreeTalkSession:
         )
         pack["opening_stage"] = self.opening_stage
         pack["guest_name"] = self.guest_name
+        # 文単位で読めるよう speech イベントを分割（最初の音を早く）
+        speeches = [s.strip() for s in re.split(r"(?<=[。．.!?！？])\s*", text) if s and s.strip()]
+        if len(speeches) > 1:
+            pack["events"] = [
+                e for e in (pack.get("events") or []) if e.get("kind") != "speech"
+            ] + [self._attach_aida({"kind": "speech", "text": s, "lang": self.lang}) for s in speeches]
         return pack
 
     def _invite_nudge_pack(self) -> dict:
@@ -948,11 +964,18 @@ class FreeTalkSession:
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
+                # 2回目の沈黙 → 名前なしで話題へ
                 return self._first_question_pack()
             if just_heard:
-                name = lottery_topics.extract_guest_name(self._last_listener(), self.lang)
+                name = self._resolve_guest_name(self._last_listener())
                 if name:
                     self.guest_name = name
+                    return self._first_question_pack()
+                # 分かった／はい 等 → 一度だけ「なんて呼べばいいですか？」
+                if not self.name_nudged:
+                    self.name_nudged = True
+                    return self._name_nudge_pack()
+                # 再確認後も名前なし → 話題へ進む（名前を捏造しない）
                 return self._first_question_pack()
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
