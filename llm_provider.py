@@ -275,9 +275,21 @@ class GeminiClient:
         if not text.strip():
             raise LLMUnavailable("bad_response", "空の返答 finish=%s" % cand.get("finishReason"))
         u = j.get("usageMetadata") or {}
-        return {"text": text, "latency_ms": ms, "tin": u.get("promptTokenCount"),
-                "tout": ((u.get("candidatesTokenCount") or 0) + (u.get("thoughtsTokenCount") or 0)) or None,
-                "model": self.model, "provider": self.name}
+        tin = u.get("promptTokenCount")
+        cand = u.get("candidatesTokenCount")
+        thoughts = u.get("thoughtsTokenCount")
+        # tout は後方互換（candidates+thoughts）。詳細は別キー。
+        tout_sum = None
+        if cand is not None or thoughts is not None:
+            tout_sum = int(cand or 0) + int(thoughts or 0)
+        return {
+            "text": text, "latency_ms": ms,
+            "tin": tin, "tout": tout_sum,
+            "candidates_tokens": cand, "thoughts_tokens": thoughts,
+            "total_tokens": u.get("totalTokenCount"),
+            "model": self.model, "provider": self.name,
+            "usage_kind": "measured",
+        }
 
 
 class GroqClient:
@@ -355,7 +367,9 @@ class GroqClient:
         return {
             "text": text, "latency_ms": ms,
             "tin": u.get("prompt_tokens"), "tout": u.get("completion_tokens"),
+            "total_tokens": u.get("total_tokens"),
             "model": self.model, "provider": self.name,
+            "usage_kind": "measured",
         }
 
 
@@ -434,7 +448,9 @@ class OpenAIClient:
         return {
             "text": text, "latency_ms": ms,
             "tin": u.get("prompt_tokens"), "tout": u.get("completion_tokens"),
+            "total_tokens": u.get("total_tokens"),
             "model": self.model, "provider": self.name,
+            "usage_kind": "measured",
         }
 
 

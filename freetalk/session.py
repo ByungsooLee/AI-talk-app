@@ -1146,6 +1146,12 @@ class FreeTalkSession:
                         provider=self._llm_name,
                         tokens=tokens,
                         model=str(res.get("model") or ""),
+                        tin=res.get("tin"),
+                        tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
+                        thoughts=res.get("thoughts_tokens"),
+                        candidates=res.get("candidates_tokens"),
+                        fallback=False,
+                        usage_kind=str(res.get("usage_kind") or "measured"),
                     )
             except Exception:
                 pass
@@ -1193,6 +1199,12 @@ class FreeTalkSession:
                                 _ulog.note_llm(
                                     self.session_id, paid=True, provider=self._llm_name,
                                     tokens=tokens, model=str(res.get("model") or ""),
+                                    tin=res.get("tin"),
+                                    tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
+                                    thoughts=res.get("thoughts_tokens"),
+                                    candidates=res.get("candidates_tokens"),
+                                    fallback=True,
+                                    usage_kind=str(res.get("usage_kind") or "measured"),
                                 )
                         except Exception:
                             pass

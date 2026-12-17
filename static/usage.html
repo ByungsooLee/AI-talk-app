@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>利用分析 — teatender</title>
+  <link rel="stylesheet" href="/static/play.css" />
+  <style>
+    .usage-page { max-width: 920px; margin: 1.5rem auto; padding: 0 1rem 3rem; }
+    .usage-page h1 { font-size: 1.35rem; margin: 0 0 0.35rem; }
+    .usage-page .sub { color: #555; margin: 0 0 1.25rem; font-size: 0.92rem; }
+    .usage-card { margin: 1rem 0; padding: 0.85rem 1rem; background: rgba(255,255,255,0.55); border: 1px solid rgba(0,0,0,0.08); }
+    .usage-card h2 { font-size: 1.05rem; margin: 0 0 0.5rem; }
+    .usage-table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    .usage-table th, .usage-table td { text-align: left; padding: 0.35rem 0.4rem; border-bottom: 1px solid rgba(0,0,0,0.08); vertical-align: top; }
+    .usage-table th { font-weight: 600; white-space: nowrap; }
+    .kind-measured { color: #1a5f2a; }
+    .kind-estimated { color: #7a4e00; }
+    .kind-mixed { color: #444; }
+    .weak { color: #8a2b0a; }
+    .nav-back { display: inline-block; margin-bottom: 1rem; }
+    pre.usage-raw { white-space: pre-wrap; font-size: 0.78rem; max-height: 18rem; overflow: auto; }
+  </style>
+</head>
+<body>
+  <main class="usage-page">
+    <a class="nav-back" href="/play">← 番組へ</a>
+    <h1>利用分析</h1>
+    <p class="sub">個人用。ゲストの発話本文や API キーは含まれません。為替 1 USD = 161.87 JPY。</p>
+    <p id="status">読み込み中…</p>
+    <section class="usage-card" id="forecastCard" hidden>
+      <h2>予測</h2>
+      <pre id="forecastBody" class="usage-raw"></pre>
+    </section>
+    <section class="usage-card" id="unitsCard" hidden>
+      <h2>単価（今月合算）</h2>
+      <pre id="unitsBody" class="usage-raw"></pre>
+    </section>
+    <section class="usage-card" id="tableCard" hidden>
+      <h2>AI別（実測 vs 推定）</h2>
+      <div style="overflow-x:auto">
+        <table class="usage-table" id="aiTable">
+          <thead>
+            <tr>
+              <th>AI</th>
+              <th>番組</th>
+              <th>LLMトークン</th>
+              <th>TTS文字</th>
+              <th>STT秒</th>
+              <th>円（記録）</th>
+              <th>円（再計算）</th>
+              <th>単価</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+    <section class="usage-card" id="corrCard" hidden>
+      <h2>コストと品質シグナルの相関</h2>
+      <pre id="corrBody" class="usage-raw"></pre>
+    </section>
+  </main>
+  <script src="/static/usage.js"></script>
+</body>
+</html>

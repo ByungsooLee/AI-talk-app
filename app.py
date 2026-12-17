@@ -556,6 +556,10 @@ class AppState:
         """Notion 記録からの今月推定合計（セッション最新行のみ合算）。"""
         return usage_log.month_total()
 
+    def usage_analysis(self, body=None):
+        """個人用の利用分析（AI別実測・予測・相関）。ゲスト本文なし。"""
+        return usage_log.analysis_report()
+
     def usage_log_flush(self, body=None):
         """番組終了／途中経過／上限到達／beacon 用のフラッシュ。"""
         body = body or {}
@@ -578,7 +582,11 @@ class AppState:
             )
         except Exception:
             pass
-        ok = usage_log.flush_async(sid, kind, memo=memo, force=True)
+        quality = body.get("quality") if isinstance(body.get("quality"), dict) else None
+        # フラットな品質キーも受け付ける（beacon 簡略化）
+        if quality is None and any(k in body for k in ("turns", "guest_chars", "ai_chars", "show_min", "barge_ins", "redos", "stt_sec")):
+            quality = body
+        ok = usage_log.flush_async(sid, kind, memo=memo, force=True, quality=quality)
         return {"ok": bool(ok), "kind": kind, "session_id": sid}
 
     def stt_token(self, body=None):
@@ -1053,6 +1061,10 @@ def make_handler(state, passcode=None):
                 return self._send(200, state.usage_status())
             if path == "/api/usage/month":
                 return self._send(200, state.usage_month())
+            if path == "/api/usage/analysis":
+                return self._send(200, state.usage_analysis())
+            if path == "/usage" or path == "/usage/":
+                return self._send_file(STATIC_DIR / "usage.html")
             if path == "/api/status":
                 return self._send(200, state.status())
             if path == "/api/notion/status":
@@ -1116,6 +1128,7 @@ def make_handler(state, passcode=None):
                       "/api/freetalk/lottery_redraw": state.freetalk_lottery_redraw,
                       "/api/usage": state.usage_status,
                       "/api/usage/month": state.usage_month,
+                      "/api/usage/analysis": state.usage_analysis,
                       "/api/usage/log": state.usage_log_flush,
                       "/api/usage/beacon": state.usage_log_flush,
                       "/api/stt/token": state.stt_token}

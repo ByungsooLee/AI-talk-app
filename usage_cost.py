@@ -1,0 +1,288 @@
+"""実測／推定の料金計算と、番組履歴からの簡易予測。
+
+為替: 1 USD = 161.87 JPY（固定・オーナー指定）。
+Gemini 3.8 Flash TTS: 2026-12-31 まで $9/1M chars、以降 $18/1M。
+Chirp: 月 1M 無料のあと $30/1M。
+その他 LLM 単価は usage.py の定数を流用（コール単位の推定）。
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone, timedelta
+from typing import Any
+
+import usage as usage_mod
+
+USD_JPY = 161.87
+CHIRP_USD_PER_1M = 30.0
+CHIRP_FREE_MONTHLY_CHARS = 1_000_000
+# Gemini 3.8 Flash TTS（公式料金・オーナー指定）
+GEMINI_TTS_USD_PER_1M_UNTIL = 9.0
+GEMINI_TTS_USD_PER_1M_AFTER = 18.0
+GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで $9、翌日から $18
+
+# 予測の前提（オーナー目標）
+FORECAST_SHOWS = 60
+FORECAST_MIN_PER_SHOW = 10.0
+MONTHLY_CAP_JPY = float(getattr(usage_mod, "PAID_MONTHLY_BUDGET_JPY", 1500) or 1500)
+MIN_SHOWS_FOR_STRONG_FORECAST = 5
+
+
+def tokyo_today() -> date:
+    return datetime.now(timezone(timedelta(hours=9))).date()
+
+
+def gemini_tts_usd_per_1m(on: date | None = None) -> float:
+    d = on or tokyo_today()
+    if d <= GEMINI_TTS_PRICE_CUTOVER:
+        return GEMINI_TTS_USD_PER_1M_UNTIL
+    return GEMINI_TTS_USD_PER_1M_AFTER
+
+
+def yen_from_usd(usd: float) -> float:
+    return round(float(usd) * USD_JPY, 4)
+
+
+def chirp_yen(chars: int, *, month_other_chars: int = 0) -> tuple[float, str]:
+    """(yen, label measured|estimated). Chirp は文字数が実測。"""
+    n = max(0, int(chars or 0))
+    other = max(0, int(month_other_chars or 0))
+    free = CHIRP_FREE_MONTHLY_CHARS
+    billable = max(0, other + n - free) - max(0, other - free)
+    usd = (billable / 1_000_000.0) * CHIRP_USD_PER_1M
+    return round(yen_from_usd(usd), 2), "measured"
+
+
+def gemini_tts_yen(chars: int, *, on: date | None = None) -> tuple[float, str]:
+    n = max(0, int(chars or 0))
+    usd = (n / 1_000_000.0) * gemini_tts_usd_per_1m(on)
+    return round(yen_from_usd(usd), 2), "measured"
+
+
+def llm_call_yen_estimated(paid_calls: int) -> tuple[float, str]:
+    """コール単位の既存推定（トークン単価が無いプロバイダ向け）。"""
+    yen = float(paid_calls or 0) * float(usage_mod.JPY_PER_PAID_LLM_CALL)
+    return round(yen, 2), "estimated"
+
+
+def show_yen(
+    *,
+    paid_llm_calls: int = 0,
+    chirp_chars: int = 0,
+    gemini_tts_chars: int = 0,
+    month_chirp_before: int = 0,
+    on: date | None = None,
+) -> dict[str, Any]:
+    """1番組の円内訳。"""
+    llm_y, llm_k = llm_call_yen_estimated(paid_llm_calls)
+    chirp_y, chirp_k = chirp_yen(chirp_chars, month_other_chars=month_chirp_before)
+    gem_y, gem_k = gemini_tts_yen(gemini_tts_chars, on=on)
+    total = round(llm_y + chirp_y + gem_y, 2)
+    kinds = {llm_k, chirp_k, gem_k}
+    overall = "measured" if kinds == {"measured"} else ("mixed" if "measured" in kinds else "estimated")
+    return {
+        "total_jpy": total,
+        "llm_jpy": llm_y,
+        "llm_kind": llm_k,
+        "chirp_jpy": chirp_y,
+        "chirp_kind": chirp_k,
+        "gemini_tts_jpy": gem_y,
+        "gemini_tts_kind": gem_k,
+        "kind": overall,
+        "gemini_tts_usd_per_1m": gemini_tts_usd_per_1m(on),
+        "usd_jpy": USD_JPY,
+    }
+
+
+def unit_costs(
+    *,
+    yen: float,
+    show_min: float,
+    guest_chars: int,
+    ai_chars: int,
+) -> dict[str, Any]:
+    y = float(yen or 0)
+    sm = float(show_min or 0)
+    gc = max(0, int(guest_chars or 0))
+    ac = max(0, int(ai_chars or 0))
+    return {
+        "yen_per_show_min": round(y / sm, 4) if sm > 0 else None,
+        "yen_per_guest_char": round(y / gc, 6) if gc > 0 else None,
+        "yen_per_ai_char": round(y / ac, 6) if ac > 0 else None,
+    }
+
+
+def _safe_float(v, default=0.0) -> float:
+    try:
+        if v is None:
+            return default
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def linear_fit(xs: list[float], ys: list[float]) -> tuple[float, float] | None:
+    """単純最小二乗: y = a + b x。点不足や分散ゼロなら None。"""
+    n = len(xs)
+    if n < 2 or n != len(ys):
+        return None
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    var = sum((x - mx) ** 2 for x in xs)
+    if var <= 1e-12:
+        return None
+    b = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / var
+    a = my - b * mx
+    return a, b
+
+
+def correlation(xs: list[float], ys: list[float]) -> float | None:
+    n = len(xs)
+    if n < 2 or n != len(ys):
+        return None
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    num = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    dx = sum((x - mx) ** 2 for x in xs) ** 0.5
+    dy = sum((y - my) ** 2 for y in ys) ** 0.5
+    if dx <= 1e-12 or dy <= 1e-12:
+        return None
+    return round(num / (dx * dy), 4)
+
+
+def forecast_from_shows(shows: list[dict], *, target_shows: int = FORECAST_SHOWS, min_per_show: float = FORECAST_MIN_PER_SHOW) -> dict[str, Any]:
+    """最近の番組から線形予測。
+
+    各 show: {yen, show_min, guest_chars, ai_chars, llm_provider, ...}
+    """
+    rows = [s for s in shows if _safe_float(s.get("yen")) is not None]
+    n = len(rows)
+    weak = n < MIN_SHOWS_FOR_STRONG_FORECAST
+    yens = [_safe_float(s.get("yen")) for s in rows]
+    mins = [_safe_float(s.get("show_min")) for s in rows]
+    gchars = [_safe_float(s.get("guest_chars")) for s in rows]
+    achars = [_safe_float(s.get("ai_chars")) for s in rows]
+
+    fit_min = linear_fit(mins, yens)
+    fit_gc = linear_fit(gchars, yens)
+    fit_ac = linear_fit(achars, yens)
+
+    # 主予測: 分ベース。なければ平均×目標
+    if fit_min:
+        a, b = fit_min
+        per_show = max(0.0, a + b * float(min_per_show))
+        model = "linear_minutes"
+    elif n:
+        avg_min = sum(mins) / n if sum(mins) > 0 else float(min_per_show)
+        avg_yen = sum(yens) / n
+        rate = avg_yen / avg_min if avg_min > 0 else 0.0
+        per_show = rate * float(min_per_show)
+        model = "mean_rate"
+    else:
+        per_show = 0.0
+        model = "none"
+
+    month_proj = round(per_show * int(target_shows), 1)
+    next_month_proj = month_proj  # 同じペース仮定
+    cap = float(MONTHLY_CAP_JPY)
+    # 今月これまでの実績
+    used = round(sum(yens), 1)
+    remaining_cap = max(0.0, round(cap - used, 1))
+    # あと何番組で上限か
+    if per_show > 1e-9:
+        shows_to_cap = int(remaining_cap // per_show)
+        hit_at_show = n + shows_to_cap + (1 if remaining_cap % per_show > 1e-9 else 0)
+    else:
+        shows_to_cap = None
+        hit_at_show = None
+
+    corr = {
+        "yen_vs_show_min": correlation(mins, yens),
+        "yen_vs_guest_chars": correlation(gchars, yens),
+        "yen_vs_ai_chars": correlation(achars, yens),
+        "yen_vs_avg_ai_reply": correlation(
+            [_safe_float(s.get("avg_ai_reply")) for s in rows], yens
+        ),
+    }
+
+    return {
+        "shows_used": n,
+        "weak": weak,
+        "weak_note": (
+            f"データが{n}番組しかないため予測は弱いです（目安 {MIN_SHOWS_FOR_STRONG_FORECAST} 番組以上）"
+            if weak else ""
+        ),
+        "model": model,
+        "fit_minutes": {"a": fit_min[0], "b": fit_min[1]} if fit_min else None,
+        "fit_guest_chars": {"a": fit_gc[0], "b": fit_gc[1]} if fit_gc else None,
+        "fit_ai_chars": {"a": fit_ac[0], "b": fit_ac[1]} if fit_ac else None,
+        "yen_per_show_at_target": round(per_show, 2),
+        "target_shows": int(target_shows),
+        "target_min_per_show": float(min_per_show),
+        "month_projection_jpy": month_proj,
+        "next_month_projection_jpy": next_month_proj,
+        "month_used_jpy": used,
+        "month_cap_jpy": cap,
+        "shows_until_cap": shows_to_cap,
+        "hit_cap_at_show_index": hit_at_show,
+        "correlations": corr,
+        "usd_jpy": USD_JPY,
+    }
+
+
+def per_ai_table(shows: list[dict]) -> list[dict]:
+    """プロバイダ別の実測トークン／文字と推定円の比較表。"""
+    buckets: dict[str, dict[str, Any]] = {}
+    for s in shows:
+        key = str(s.get("llm_provider") or s.get("conversation_ai") or "—").split("/")[0].strip() or "—"
+        b = buckets.setdefault(key, {
+            "provider": key,
+            "shows": 0,
+            "paid_llm_calls": 0,
+            "llm_in_tokens": 0,
+            "llm_out_tokens": 0,
+            "thoughts_tokens": 0,
+            "chirp_chars": 0,
+            "gemini_tts_chars": 0,
+            "stt_sec": 0,
+            "yen_total": 0.0,
+            "show_min": 0.0,
+            "guest_chars": 0,
+            "ai_chars": 0,
+        })
+        b["shows"] += 1
+        b["paid_llm_calls"] += int(s.get("paid_llm_calls") or 0)
+        b["llm_in_tokens"] += int(s.get("llm_in_tokens") or 0)
+        b["llm_out_tokens"] += int(s.get("llm_out_tokens") or 0)
+        b["thoughts_tokens"] += int(s.get("thoughts_tokens") or 0)
+        b["chirp_chars"] += int(s.get("chirp_chars") or 0)
+        b["gemini_tts_chars"] += int(s.get("gemini_tts_chars") or 0)
+        b["stt_sec"] += float(s.get("stt_sec") or 0)
+        b["yen_total"] += _safe_float(s.get("yen"))
+        b["show_min"] += _safe_float(s.get("show_min"))
+        b["guest_chars"] += int(s.get("guest_chars") or 0)
+        b["ai_chars"] += int(s.get("ai_chars") or 0)
+
+    out = []
+    for b in buckets.values():
+        est = show_yen(
+            paid_llm_calls=b["paid_llm_calls"],
+            chirp_chars=b["chirp_chars"],
+            gemini_tts_chars=b["gemini_tts_chars"],
+        )
+        units = unit_costs(
+            yen=b["yen_total"],
+            show_min=b["show_min"],
+            guest_chars=b["guest_chars"],
+            ai_chars=b["ai_chars"],
+        )
+        out.append({
+            **b,
+            "yen_total": round(b["yen_total"], 2),
+            "estimated_jpy": est["total_jpy"],
+            "estimate_kind": est["kind"],
+            "llm_tokens_kind": "measured" if (b["llm_in_tokens"] or b["llm_out_tokens"]) else "estimated",
+            "tts_chars_kind": "measured",
+            "unit_costs": units,
+        })
+    out.sort(key=lambda r: -r["yen_total"])
+    return out

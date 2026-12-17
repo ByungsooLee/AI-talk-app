@@ -124,6 +124,7 @@
     redoAbortText: null, inFlightGuestText: "", micWarmed: false,
     sttEngine: "device", sttEngineUsed: "device", redoCount: 0,
     speechMetrics: { echo_drops: 0, barge_ins: 0, stalls: 0, stt_latency_ms: [], redo: 0 },
+    quality: { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 },
   };
   function isIOSLike() {
     try { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
@@ -517,6 +518,38 @@
       renderQuota(u);
     } catch (_) {}
   }
+  function qualityPayload() {
+    const q = S.quality || { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
+    const showMin = S.startedAt ? Math.max(0, (Date.now() - S.startedAt) / 60000) : 0;
+    // Live STT の現セッション秒を加算（累計は quality.stt_sec）
+    let sttSec = Number(q.stt_sec || 0) || 0;
+    try {
+      if (S.liveStt && typeof S.liveStt.ageMs === "number" && S.liveStt.ageMs > 0) {
+        sttSec += S.liveStt.ageMs / 1000;
+      }
+    } catch (_) {}
+    return {
+      turns: Number(q.turns || 0) || 0,
+      guest_chars: Number(q.guest_chars || 0) || 0,
+      ai_chars: Number(q.ai_chars || 0) || 0,
+      show_min: Math.round(showMin * 100) / 100,
+      barge_ins: Number((S.speechMetrics && S.speechMetrics.barge_ins) || 0) || 0,
+      redos: Number(S.redoCount || (S.speechMetrics && S.speechMetrics.redo) || 0) || 0,
+      stt_sec: Math.round(sttSec * 10) / 10,
+    };
+  }
+  function noteQualityChars(who, text) {
+    const t = String(text || "");
+    const n = t.length;
+    if (!n) return;
+    if (!S.quality) S.quality = { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
+    if (who === "user" || who === "guest" || who === "me") {
+      S.quality.guest_chars += n;
+      S.quality.turns += 1;
+    } else if (who === "host") {
+      S.quality.ai_chars += n;
+    }
+  }
   function flushUsageLog(kind, memo) {
     if (!S.sid) return;
     const body = {
@@ -529,6 +562,7 @@
       llm: S.paid ? (($("llmPaid") && $("llmPaid").value) || "") : (($("llmFree") && $("llmFree").value) || ""),
       tts: S.tts || "",
       stt_engine: sttEngineChoice(),
+      quality: qualityPayload(),
     };
     try {
       if (navigator.sendBeacon) {
@@ -593,6 +627,7 @@
     const role = who === "user" ? "me" : who; // host | me | sys
     d.className = "msg " + role;
     d.setAttribute("data-who", role);
+    if (text && (role === "host" || role === "me")) noteQualityChars(who, text);
     if (role === "host" || role === "me") {
       const tag = document.createElement("span");
       tag.className = "msg-who";
@@ -1217,7 +1252,16 @@
       if (live && live.active) return true;
       live = window.TTLiveStt.LiveStt({
         sessionId: S.sid,
-        log: (m, d) => micLog(m, d),
+        log: (m, d) => {
+          if (m === "live_rotate") {
+            try {
+              const ms = (d && d.age_ms) || (live && live.ageMs) || 0;
+              if (!S.quality) S.quality = { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
+              S.quality.stt_sec = (Number(S.quality.stt_sec) || 0) + (Number(ms) || 0) / 1000;
+            } catch (_) {}
+          }
+          micLog(m, d);
+        },
         onInterim: (text) => {
           noteSttResult("interim");
           interim = text || "";
@@ -1248,6 +1292,7 @@
         return false;
       }
       S.sttEngineUsed = "gemini_live";
+      S.liveStt = live;
       return true;
     }
     async function startVad() {
@@ -2166,6 +2211,9 @@
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
       S.wrapPending = false; S.startedAt = Date.now();
+      S.quality = { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
+      S.redoCount = 0;
+      S.speechMetrics = { echo_drops: 0, barge_ins: 0, stalls: 0, stt_latency_ms: [], redo: 0 };
       S.measureLog = []; S.latencyGuestEndAt = 0; S.latencyPending = false; S.lastLatencyMs = null;
       S.aiSfxLog = []; S.humLog = [];
       S.humClipId = (r.hum && r.hum.clip_id) || null;
