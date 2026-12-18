@@ -133,7 +133,7 @@
     needRecRebuild: false, recRebuildTimer: 0, echoWindowUntil: 0,
     bargeFloorRms: 0, bargeFloorUntil: 0,
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
-    paid: false, tts: "browser", paidNotice: "", costMode: "auto",
+    paid: false, tts: "browser", paidNotice: "", costMode: "auto", keyLane: "dev",
     // 計測・発話デバウンス
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
@@ -219,6 +219,7 @@
     if (r.target_sec != null) S.targetSec = +r.target_sec || 0;
     if (r.elapsed_sec != null) S.elapsedSec = +r.elapsed_sec || 0;
     if (r.cost_mode) S.costMode = r.cost_mode;
+    if (r.key_lane) S.keyLane = r.key_lane;
     if (r.paid != null) S.paid = !!r.paid;
     if (r.tts) S.tts = r.tts;
     if (r.paid_notice != null) S.paidNotice = r.paid_notice || "";
@@ -2616,6 +2617,7 @@
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
+      S.keyLane = r.key_lane || (costMode === "free" ? "dev" : "live");
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
       if ($("lotteryReveal")) $("lotteryReveal").classList.add("hidden");
@@ -3806,6 +3808,13 @@
     $("sessionPaid").onchange = async () => {
       if (!S.running || S.ended || !S.sid) return;
       const paid = !!$("sessionPaid").checked;
+      // 本番（live）セッション中の「ガチ」解除は拒否（履歴を無料キーへ渡さない）
+      const liveNow = S.keyLane === "live" || S.costMode === "gachi" || (S.costMode === "auto" && S.paid);
+      if (!paid && liveNow) {
+        $("sessionPaid").checked = true;
+        add("sys", "本番で始めた番組は無料に切り替えられません。終了してから開発・テストで新規開始してください。");
+        return;
+      }
       const costMode = paid ? "gachi" : "free";
       try {
         const info = await api("/api/freetalk/paid", {
@@ -3817,6 +3826,7 @@
           tts_paid: ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid"),
         });
         S.costMode = info.cost_mode || costMode;
+        if (info.key_lane) S.keyLane = info.key_lane;
         S.paid = !!info.paid;
         S.tts = info.tts || S.tts;
         S.paidNotice = info.paid_notice || "";

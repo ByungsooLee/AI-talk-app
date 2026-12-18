@@ -55,6 +55,14 @@ _warned_disabled = False
 _sessions: dict[str, "SessionAcc"] = {}
 _chirp_month_key = ""
 _chirp_month_chars = 0  # プロセス内の Chirp 累計（無料枠差し引き用）
+# Notion 書き込みヘルス（失敗を握り潰さず検知・リトライ可能にする）
+_write_health: dict[str, Any] = {
+    "consecutive_failures": 0,
+    "last_error": "",
+    "last_ok_at": 0.0,
+    "last_fail_at": 0.0,
+    "last_kind": "",
+}
 
 
 def _token() -> str:
@@ -90,6 +98,41 @@ def reset_for_tests() -> None:
         _warned_disabled = False
         _chirp_month_key = ""
         _chirp_month_chars = 0
+        _write_health["consecutive_failures"] = 0
+        _write_health["last_error"] = ""
+        _write_health["last_ok_at"] = 0.0
+        _write_health["last_fail_at"] = 0.0
+        _write_health["last_kind"] = ""
+
+
+def write_health() -> dict[str, Any]:
+    """Notion 書き込みの連続失敗などを返す（キー・トークンは含めない）。"""
+    with _lock:
+        return {
+            "consecutive_failures": int(_write_health.get("consecutive_failures") or 0),
+            "last_error": str(_write_health.get("last_error") or "")[:200],
+            "last_ok_at": float(_write_health.get("last_ok_at") or 0),
+            "last_fail_at": float(_write_health.get("last_fail_at") or 0),
+            "last_kind": str(_write_health.get("last_kind") or ""),
+        }
+
+
+def _note_write_ok(kind: str = "") -> None:
+    with _lock:
+        _write_health["consecutive_failures"] = 0
+        _write_health["last_error"] = ""
+        _write_health["last_ok_at"] = time.time()
+        if kind:
+            _write_health["last_kind"] = str(kind)[:40]
+
+
+def _note_write_fail(err: str, kind: str = "") -> None:
+    with _lock:
+        _write_health["consecutive_failures"] = int(_write_health.get("consecutive_failures") or 0) + 1
+        _write_health["last_error"] = str(err or "")[:200]
+        _write_health["last_fail_at"] = time.time()
+        if kind:
+            _write_health["last_kind"] = str(kind)[:40]
 
 
 def scene_label(scene_id: str | None) -> str:
@@ -116,6 +159,8 @@ class SessionAcc:
     __slots__ = (
         "session_id", "scene", "lang", "started_at",
         "free_llm_calls", "paid_llm_calls", "paid_llm_tokens",
+        "paid_llm_in_tokens", "paid_llm_out_tokens",
+        "free_llm_in_tokens", "free_llm_out_tokens",
         "llm_in_tokens", "llm_out_tokens", "thoughts_tokens",
         "llm_provider", "llm_model", "llm_paid_key", "llm_fallback_count",
         "tts_engine", "paid_tts_chars", "chirp_chars", "gemini_tts_paid_chars",
@@ -133,6 +178,10 @@ class SessionAcc:
         self.free_llm_calls = 0
         self.paid_llm_calls = 0
         self.paid_llm_tokens = 0
+        self.paid_llm_in_tokens = 0
+        self.paid_llm_out_tokens = 0
+        self.free_llm_in_tokens = 0
+        self.free_llm_out_tokens = 0
         self.llm_in_tokens = 0
         self.llm_out_tokens = 0
         self.thoughts_tokens = 0
@@ -175,25 +224,46 @@ class SessionAcc:
         if len(self.calls) > MAX_CALL_RECORDS:
             self.calls = self.calls[-MAX_CALL_RECORDS:]
 
-    def estimate_jpy(self) -> float:
-        """円推定（Chirp/Gemini TTS は実測文字ベース、LLM はコール推定）。
+    def has_paid_usage(self) -> bool:
+        """有料予算に載せる使用があるか（無料トークンのみなら False）。"""
+        return bool(
+            int(self.paid_llm_calls or 0)
+            or int(self.paid_llm_tokens or 0)
+            or int(self.paid_llm_in_tokens or 0)
+            or int(self.paid_llm_out_tokens or 0)
+            or int(self.chirp_chars or 0)
+            or int(self.gemini_tts_paid_chars or 0)
+            or int(self.paid_tts_chars or 0)
+        )
 
+    def estimate_jpy(self) -> float:
+        """有料分のみの円推定。無料トークンは ¥0（予算に合算しない）。
+
+        有料 LLM は実トークン（paid_llm_in/out）から usage.show_yen と同式。
+        トークン未計測の有料コールのみ ¥0.8/call フォールバック。
         呼び出し側は _lock を保持しないこと（月次 Chirp カウンタ参照でロックを取る）。
         """
+        if not self.has_paid_usage():
+            return 0.0
         n = int(self.chirp_chars)
         with _lock:
             before, _ = _chirp_month_state_unlocked()
             other = max(0, before - n)
+        pin = int(self.paid_llm_in_tokens or 0)
+        pout = int(self.paid_llm_out_tokens or 0)
         detail = cost_mod.show_yen(
-            paid_llm_calls=self.paid_llm_calls,
+            paid_llm_calls=int(self.paid_llm_calls or 0) if not (pin or pout) else 0,
             chirp_chars=self.chirp_chars,
             gemini_tts_chars=self.gemini_tts_paid_chars,
             month_chirp_before=other,
+            llm_in_tokens=pin,
+            llm_out_tokens=pout,
+            llm_provider=self.llm_provider or "gemini_paid",
         )
         return round(float(detail["total_jpy"]), 1)
 
     def measured_jpy(self) -> float:
-        """実測に寄せた円（LLM はコール推定が残るため mixed）。"""
+        """有料分の実測寄せ円（無料は常に 0）。"""
         return self.estimate_jpy()
 
     def detail_text(self) -> str:
@@ -231,9 +301,14 @@ class SessionAcc:
             "conversation_ai": self.conversation_ai(),
             "paid_llm_calls": int(self.paid_llm_calls),
             "paid_llm_tokens": int(self.paid_llm_tokens),
+            "paid_llm_in_tokens": int(self.paid_llm_in_tokens),
+            "paid_llm_out_tokens": int(self.paid_llm_out_tokens),
             "free_llm_calls": int(self.free_llm_calls),
-            "llm_in_tokens": int(self.llm_in_tokens),
-            "llm_out_tokens": int(self.llm_out_tokens),
+            "free_llm_in_tokens": int(self.free_llm_in_tokens),
+            "free_llm_out_tokens": int(self.free_llm_out_tokens),
+            # 予算復元用: LLM入力/出力は有料分のみ（無料は合算しない）
+            "llm_in_tokens": int(self.paid_llm_in_tokens),
+            "llm_out_tokens": int(self.paid_llm_out_tokens),
             "thoughts_tokens": int(self.thoughts_tokens),
             "voice": str(self.tts_engine or "browser")[:120],
             "paid_tts_chars": int(self.paid_tts_chars),
@@ -381,13 +456,20 @@ def note_llm(
     else:
         add_tokens = tin_i + cand_i + th_i
         kind = usage_kind or "measured"
+    # 出力課金は candidates + thoughts（usage.settle_llm と同式）
+    out_billable = cand_i + th_i
     with _lock:
         if paid:
             acc.paid_llm_calls += 1
             acc.paid_llm_tokens += add_tokens if add_tokens else legacy
+            acc.paid_llm_in_tokens += tin_i
+            acc.paid_llm_out_tokens += out_billable
             acc.llm_paid_key = True
         else:
             acc.free_llm_calls += 1
+            acc.free_llm_in_tokens += tin_i
+            acc.free_llm_out_tokens += out_billable
+        # 表示用合計（予算計算には使わない）
         acc.llm_in_tokens += tin_i
         acc.llm_out_tokens += cand_i
         acc.thoughts_tokens += th_i
@@ -547,8 +629,9 @@ def row_to_notion_properties(row: dict) -> dict:
         "有料LLM回数": _num(row.get("paid_llm_calls") or 0),
         "有料LLMトークン": _num(row.get("paid_llm_tokens") or 0),
         "無料LLM回数": _num(row.get("free_llm_calls") or 0),
-        "LLM入力トークン": _num(row.get("llm_in_tokens") or 0),
-        "LLM出力トークン": _num(row.get("llm_out_tokens") or 0),
+        # 予算復元用: 入力/出力は有料分のみ（無料トークンは合算しない）
+        "LLM入力トークン": _num(row.get("paid_llm_in_tokens") if row.get("paid_llm_in_tokens") is not None else row.get("llm_in_tokens") or 0),
+        "LLM出力トークン": _num(row.get("paid_llm_out_tokens") if row.get("paid_llm_out_tokens") is not None else row.get("llm_out_tokens") or 0),
         "思考トークン": _num(row.get("thoughts_tokens") or 0),
         "声": _rt(row.get("voice") or ""),
         "有料TTS文字数": _num(row.get("paid_tts_chars") or 0),
@@ -717,9 +800,16 @@ def flush_async(
     def _run():
         try:
             create_page_sync(row)
+            _note_write_ok(kind)
             log.info("usage_log wrote kind=%s sid=%s", kind, session_id[:8])
         except Exception as e:
-            log.warning("usage_log write failed: %s", _scrub(str(e), _token())[:200])
+            msg = _scrub(str(e), _token())[:200]
+            _note_write_fail(msg, kind)
+            log.warning(
+                "usage_log write failed (consecutive=%s): %s",
+                write_health().get("consecutive_failures"),
+                msg,
+            )
 
     th = threading.Thread(target=_run, name="usage-log", daemon=True)
     th.start()
@@ -816,17 +906,27 @@ def _row_from_notion_props(props: dict, *, page_id: str = "") -> dict:
     measured = _parse_prop_number(props.get("実測円"))
     estimated = _parse_prop_number(props.get("推定円"))
     yen = measured if measured else estimated
+    paid_calls = int(_parse_prop_number(props.get("有料LLM回数")))
+    paid_tok = int(_parse_prop_number(props.get("有料LLMトークン")))
+    free_calls = int(_parse_prop_number(props.get("無料LLM回数")))
+    tin = int(_parse_prop_number(props.get("LLM入力トークン")))
+    tout = int(_parse_prop_number(props.get("LLM出力トークン")))
+    # 新ログは LLM入力/出力に有料分のみを書く。有料回数が無い行のトークンは予算に入れない。
+    paid_in = tin if (paid_calls or paid_tok) else 0
+    paid_out = tout if (paid_calls or paid_tok) else 0
     return {
         "session_id": _parse_prop_rich(props.get("セッションID")),
         "datetime": _parse_prop_date(props.get("日時")),
         "kind": ((props.get("種別") or {}).get("select") or {}).get("name") or "",
         "conversation_ai": _parse_prop_rich(props.get("会話AI")),
         "llm_provider": (_parse_prop_rich(props.get("会話AI")) or "").split("/")[0].strip(),
-        "paid_llm_calls": int(_parse_prop_number(props.get("有料LLM回数"))),
-        "paid_llm_tokens": int(_parse_prop_number(props.get("有料LLMトークン"))),
-        "free_llm_calls": int(_parse_prop_number(props.get("無料LLM回数"))),
-        "llm_in_tokens": int(_parse_prop_number(props.get("LLM入力トークン"))),
-        "llm_out_tokens": int(_parse_prop_number(props.get("LLM出力トークン"))),
+        "paid_llm_calls": paid_calls,
+        "paid_llm_tokens": paid_tok,
+        "free_llm_calls": free_calls,
+        "llm_in_tokens": tin,
+        "llm_out_tokens": tout,
+        "paid_llm_in_tokens": paid_in,
+        "paid_llm_out_tokens": paid_out,
         "thoughts_tokens": int(_parse_prop_number(props.get("思考トークン"))),
         "chirp_chars": int(_parse_prop_number(props.get("Chirp文字数"))),
         "gemini_tts_chars": int(_parse_prop_number(props.get("GeminiTTS文字数"))),
@@ -912,15 +1012,84 @@ def analysis_from_rows(rows: list[dict]) -> dict:
     }
 
 
+def _row_is_paid_budget(r: dict) -> bool:
+    """有料月間予算に載せる番組か（無料のみのトークンは除外）。"""
+    if (
+        int(r.get("paid_llm_calls") or 0)
+        or int(r.get("paid_llm_tokens") or 0)
+        or int(r.get("paid_llm_in_tokens") or 0)
+        or int(r.get("paid_llm_out_tokens") or 0)
+        or int(r.get("chirp_chars") or 0)
+        or int(r.get("gemini_tts_chars") or 0)
+        or int(r.get("paid_tts_chars") or 0)
+    ):
+        return True
+    # 明示的に無料のみ（有料フラグなし）
+    if int(r.get("free_llm_calls") or 0) > 0:
+        return False
+    # 旧分析行: paid/free キー無しで円だけある
+    if "paid_llm_calls" not in r and "free_llm_calls" not in r:
+        yen = float(r.get("yen") or r.get("measured_jpy") or r.get("estimated_jpy") or 0)
+        return yen > 0
+    return False
+
+
+def _paid_tokens_from_row(r: dict) -> tuple[int, int]:
+    """行から有料 in/out を取る。旧行は free_llm_calls==0 のときのみ llm_* を信頼。"""
+    pin = int(r.get("paid_llm_in_tokens") or 0)
+    pout = int(r.get("paid_llm_out_tokens") or 0)
+    if pin or pout:
+        return pin, pout
+    if int(r.get("free_llm_calls") or 0) == 0 and (
+        int(r.get("paid_llm_calls") or 0) or int(r.get("paid_llm_tokens") or 0)
+    ):
+        pin = int(r.get("llm_in_tokens") or 0)
+        pout = int(r.get("llm_out_tokens") or 0) + int(r.get("thoughts_tokens") or 0)
+    return pin, pout
+
+
+def yen_from_paid_row(r: dict) -> float:
+    """保存時と同じ show_yen 式で有料円を再計算（無料行は 0）。"""
+    if not _row_is_paid_budget(r):
+        return 0.0
+    pin, pout = _paid_tokens_from_row(r)
+    prov = (r.get("llm_provider") or r.get("conversation_ai") or "gemini_paid")
+    if isinstance(prov, str) and "/" in prov:
+        prov = prov.split("/")[0].strip()
+    # トークン／有料コール／TTS が無い旧行は保存円をそのまま使う
+    if not (pin or pout) and not int(r.get("paid_llm_calls") or 0) and not int(
+        r.get("chirp_chars") or 0
+    ) and not int(r.get("gemini_tts_chars") or 0):
+        return round(float(r.get("yen") or r.get("measured_jpy") or r.get("estimated_jpy") or 0), 1)
+    detail = cost_mod.show_yen(
+        paid_llm_calls=int(r.get("paid_llm_calls") or 0) if not (pin or pout) else 0,
+        chirp_chars=int(r.get("chirp_chars") or 0),
+        gemini_tts_chars=int(r.get("gemini_tts_chars") or 0),
+        llm_in_tokens=pin,
+        llm_out_tokens=pout,
+        llm_provider=prov or "gemini_paid",
+    )
+    return round(float(detail["total_jpy"]), 1)
+
+
 def month_total_from_rows(rows: list[dict]) -> dict:
-    """セッションIDごとに最新行だけを残して推定円を合算（途中経過の二重計上を避ける）。"""
+    """セッションIDごとに最新行だけを残し、有料分のみ合算（無料は ¥0・トークン除外）。"""
     latest = latest_shows_from_rows(rows)
-    total = round(sum(float(r.get("yen") or r.get("measured_jpy") or r.get("estimated_jpy") or 0) for r in latest), 1)
-    chirp = sum(int(r.get("chirp_chars") or 0) for r in latest)
-    gem_tts = sum(int(r.get("gemini_tts_chars") or 0) for r in latest)
-    tin = sum(int(r.get("llm_in_tokens") or 0) for r in latest)
-    tout = sum(int(r.get("llm_out_tokens") or 0) for r in latest)
-    paid_calls = sum(int(r.get("paid_llm_calls") or 0) for r in latest)
+    total = 0.0
+    chirp = gem_tts = tin = tout = paid_calls = paid_sessions = 0
+    for r in latest:
+        if not _row_is_paid_budget(r):
+            continue
+        paid_sessions += 1
+        yen = yen_from_paid_row(r)
+        total += yen
+        chirp += int(r.get("chirp_chars") or 0)
+        gem_tts += int(r.get("gemini_tts_chars") or 0)
+        pin, pout = _paid_tokens_from_row(r)
+        tin += pin
+        tout += pout
+        paid_calls += int(r.get("paid_llm_calls") or 0)
+    total = round(total, 1)
     now = _tokyo_now()
     return {
         "ok": True,
@@ -931,11 +1100,13 @@ def month_total_from_rows(rows: list[dict]) -> dict:
         "llm_in_tokens": tin,
         "llm_out_tokens": tout,
         "paid_llm_calls": paid_calls,
-        "sessions": len(latest),
+        "sessions": paid_sessions,
+        "sessions_all": len(latest),
         "rows_raw": len(rows),
-        "label": "今月の推定（記録より）",
-        "note": "セッションごとに最新行（累計）だけを合算。途中経過の二重計上なし。",
+        "label": "今月の推定（記録より・有料のみ）",
+        "note": "セッションごとに最新行の有料分だけを合算。無料トークンは予算に入れない。",
         "source": "notion",
+        "write_health": write_health(),
     }
 
 

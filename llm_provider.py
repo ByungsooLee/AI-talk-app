@@ -253,10 +253,7 @@ class GeminiClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub("%s %s" % (err.get("status", ""), str(err.get("message", ""))[:160]), key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 try:
                     ra = float(hdrs.get("retry-after", ""))
                 except ValueError:
@@ -353,10 +350,7 @@ class GroqClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 raise LLMUnavailable("rate_limit", detail)
             if status == 402:
                 raise LLMUnavailable("resource_exhausted", "HTTP 402 %s" % detail)
@@ -435,10 +429,7 @@ class OpenAIClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 raise LLMUnavailable("rate_limit", detail)
             if status == 402:
                 raise LLMUnavailable("resource_exhausted", "HTTP 402 %s" % detail)

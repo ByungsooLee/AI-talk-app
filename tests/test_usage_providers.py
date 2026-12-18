@@ -235,7 +235,8 @@ class GroqClientMockHttpTests(unittest.TestCase):
         self.assertEqual(snap["providers"]["groq"]["remaining_requests"], 12)
         self.assertEqual(snap["providers"]["groq"]["kind"], "actual")
 
-    def test_groq_429_marks_exhausted(self):
+    def test_groq_429_does_not_mark_exhausted(self):
+        """一時的 429 は当日枯渇にしない（クールダウン＋待ちは呼び出し側）。"""
         usage.reset_for_tests()
 
         def http(method, url, headers, body, timeout):
@@ -245,7 +246,7 @@ class GroqClientMockHttpTests(unittest.TestCase):
         with self.assertRaises(llm_provider.LLMUnavailable) as cm:
             client.generate("s", "u")
         self.assertEqual(cm.exception.reason, "rate_limit")
-        self.assertTrue(usage.is_exhausted("groq"))
+        self.assertFalse(usage.is_exhausted("groq"))
 
 
 if __name__ == "__main__":

@@ -424,6 +424,7 @@ class AppState:
                     "利用ログ（Notion）から今月の使用量を読めないため、有料モードに切り替えできません。"
                 )
         with self.lock:
+            # live→dev 拒否は set_cost_mode が ValueError（→ HTTP 400）
             info = sess.set_cost_mode(mode)
         info.update(ok=True, usage=usage.snapshot())
         return info
