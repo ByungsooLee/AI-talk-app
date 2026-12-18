@@ -54,13 +54,15 @@ class UsageCounterTests(unittest.TestCase):
             self.assertEqual(reason, "daily_cap")
 
     def test_monthly_budget(self):
-        with mock.patch.object(usage, "PAID_MONTHLY_BUDGET_JPY", 1):
-            with mock.patch.object(usage, "JPY_PER_PAID_LLM_CALL", 1.0):
-                usage.reset_for_tests()
-                usage.record_llm(True, "gemini_paid", 1)
-                ok, reason = usage.can_use_llm(True, "gemini_paid")
-                self.assertFalse(ok)
-                self.assertEqual(reason, "monthly_budget")
+        with mock.patch.object(usage, "APP_MONTHLY_BUDGET_JPY", 1):
+            with mock.patch.object(usage, "PAID_MONTHLY_BUDGET_JPY", 1500):
+                with mock.patch.object(usage, "JPY_PER_PAID_LLM_CALL", 1.0):
+                    usage.reset_for_tests()
+                    # トークン無し → コール推定フォールバック（¥1）でアプリ予算超過
+                    usage.record_llm(True, "gemini_paid", 0)
+                    ok, reason = usage.can_use_llm(True, "gemini_paid")
+                    self.assertFalse(ok)
+                    self.assertEqual(reason, "monthly_budget")
 
     def test_mark_exhausted_and_ratelimit_header(self):
         usage.note_ratelimit("groq", {"x-ratelimit-remaining-requests": "3", "x-ratelimit-remaining-tokens": "100"})
@@ -116,27 +118,34 @@ class FreeTalkPaidToggleTests(unittest.TestCase):
         s.start()
         s.next_chunk("ある")
         n = len(s.turns)
-        info = s.set_paid(True)
+        with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-x"}, clear=False):
+            info = s.set_paid(True)
         self.assertEqual(info["cost_mode"], "gachi")
         self.assertEqual(len(s.turns), n)  # 履歴は消えない
-        # キー無しなので LLM は無料／モックへ
-        self.assertIn(info["llm"], ("mock", "gemini"))
 
-    def test_paid_without_key_falls_back(self):
-        with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": ""}, clear=False):
-            s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", lottery=False)
+    def test_paid_without_key_does_not_use_free_gemini(self):
+        with mock.patch.dict("os.environ", {
+            "GEMINI_PAID_API_KEY": "", "GROQ_API_KEY": "", "GEMINI_API_KEY": "free-key",
+        }, clear=False):
+            s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi",
+                                llm_free="gemini", llm_paid="gemini_paid", lottery=False)
             s.start()
             self.assertEqual(s.cost_mode, "gachi")
-            self.assertIn(s._llm_name, ("mock", "gemini"))
-            self.assertTrue(s.paid_notice)
+            self.assertEqual(s.key_lane, "live")
+            self.assertNotEqual(s._llm_name, "gemini")
+            self.assertTrue(s.wrap_requested or s.paid_notice)
 
-    def test_cap_forces_free_path(self):
+    def test_cap_forces_soft_close_not_free_gemini(self):
         with mock.patch.object(usage, "PAID_DAILY_LLM_CALLS", 0):
             usage.reset_for_tests()
-            with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "x"}, clear=False):
-                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi", llm_paid="gemini_paid", llm_free="mock", lottery=False)
+            with mock.patch.dict("os.environ", {
+                "GEMINI_PAID_API_KEY": "x", "GEMINI_API_KEY": "free-key",
+            }, clear=False):
+                s = FreeTalkSession(self.topic, llm="mock", cost_mode="gachi",
+                                    llm_paid="gemini_paid", llm_free="gemini", lottery=False)
                 s.start()
-                self.assertEqual(s._llm_name, "mock")
+                self.assertNotEqual(s._llm_name, "gemini")
+                self.assertTrue(s.wrap_requested)
 
 
 class ApiUsageAndPaidTests(unittest.TestCase):
@@ -182,13 +191,23 @@ class ApiUsageAndPaidTests(unittest.TestCase):
     def test_start_and_toggle_paid(self):
         r = self._post("/api/start", {
             "engine": "freetalk", "lang": "ja", "topic_id": "random", "llm": "mock",
-            "cost_mode": "auto", "llm_free": "mock", "llm_paid": "gemini_paid",
+            "cost_mode": "free", "llm_free": "mock", "llm_paid": "gemini_paid",
             "tts_free": "browser", "tts_paid": "chirp3_hd",
         })
         sid = r["session_id"]
-        self.assertEqual(r.get("cost_mode"), "auto")
+        self.assertEqual(r.get("cost_mode"), "free")
         self.assertEqual(r.get("paid_badge"), "無料")
-        t = self._post("/api/freetalk/paid", {"session_id": sid, "cost_mode": "gachi"})
+        # 有料キー無しの gachi 切替は拒否される（無料キーへ落とさない）
+        with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": ""}, clear=False):
+            try:
+                self._post("/api/freetalk/paid", {"session_id": sid, "cost_mode": "gachi"})
+                self.fail("expected HTTP 400")
+            except urllib.error.HTTPError as e:
+                self.assertEqual(e.code, 400)
+        with mock.patch.dict("os.environ", {"GEMINI_PAID_API_KEY": "paid-for-test"}, clear=False):
+            with mock.patch.object(usage, "ensure_hydrated_for_paid", return_value=True):
+                with mock.patch.object(usage, "paid_budget_ready", return_value=True):
+                    t = self._post("/api/freetalk/paid", {"session_id": sid, "cost_mode": "gachi"})
         self.assertTrue(t["ok"])
         self.assertEqual(t["cost_mode"], "gachi")
         self.assertIn("usage", t)
@@ -216,7 +235,8 @@ class GroqClientMockHttpTests(unittest.TestCase):
         self.assertEqual(snap["providers"]["groq"]["remaining_requests"], 12)
         self.assertEqual(snap["providers"]["groq"]["kind"], "actual")
 
-    def test_groq_429_marks_exhausted(self):
+    def test_groq_429_does_not_mark_exhausted(self):
+        """一時的 429 は当日枯渇にしない（クールダウン＋待ちは呼び出し側）。"""
         usage.reset_for_tests()
 
         def http(method, url, headers, body, timeout):
@@ -226,7 +246,7 @@ class GroqClientMockHttpTests(unittest.TestCase):
         with self.assertRaises(llm_provider.LLMUnavailable) as cm:
             client.generate("s", "u")
         self.assertEqual(cm.exception.reason, "rate_limit")
-        self.assertTrue(usage.is_exhausted("groq"))
+        self.assertFalse(usage.is_exhausted("groq"))
 
 
 if __name__ == "__main__":

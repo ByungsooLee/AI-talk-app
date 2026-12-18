@@ -27,8 +27,8 @@ class ScenePresetDefsInJs(unittest.TestCase):
         self.assertIn('id: "custom"', js)
         self.assertIn('scene_preset: "daily"', js)
         self.assertIn("料金かかりません（無料枠の回数に上限あり）", js)
-        self.assertIn("ほぼ無料、混んだときだけ少し有料", js)
-        self.assertIn("¥1,500上限に注意", js)
+        self.assertIn("開発キーと本番キーを両方選べます（自動では有料へ上がりません）", js)
+        self.assertIn("本番ゲスト（有料キー）", js)
         self.assertIn("Gemini TTSが無効なので端末の声にしました", js)
         self.assertIn("markCustomFromFieldChange", js)
         self.assertIn("ScenePresets", js)
@@ -196,7 +196,10 @@ class ScenePresetPlaywright(unittest.TestCase):
                     "() => document.getElementById('ttsPaid').disabled"
                 ))
                 hint = page.evaluate("() => document.getElementById('costModeFieldHint').textContent")
-                self.assertIn("ガチ", hint)
+                self.assertTrue(
+                    ("本番ゲスト" in hint) or ("有料キー" in hint) or ("ガチ" in hint),
+                    hint,
+                )
             finally:
                 browser.close()
 

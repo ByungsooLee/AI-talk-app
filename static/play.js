@@ -23,8 +23,9 @@
     scene_preset: "daily", pushtotalk: "0",
     stt_engine: "device", webaudio_voice: "1",
   };
-  // 話速プリセット（実測: はやい=1.20 / ふつう=1.10 / ゆっくり=0.95）
+  // 話速プリセット（Gemini/端末: はやい=1.20。Chirp は落ち着いた別レーン）
   const TEMPO_RATES = { slow: 0.95, normal: 1.1, fast: 1.2 };
+  const CHIRP_TEMPO_RATES = { slow: 0.85, normal: 0.95, fast: 1.05 };
   // 割り込み: VAD 最短継続。iOS は audio.volume 無視のため Gain で ~80ms 停止
   const BARGE_VAD_MS = 300;
   const BARGE_FADE_MS = 80;
@@ -63,9 +64,9 @@
     },
     {
       id: "daily",
-      label: "ふだん（自動・おすすめ）",
+      label: "ふだん（両キー・おすすめ）",
       badge: "おすすめ",
-      note: "ほぼ無料、混んだときだけ少し有料",
+      note: "開発キーと本番キーを両方選べます（自動では有料へ上がりません）",
       cost_mode: "auto",
       llm_free: "gemini",
       llm_paid: "gemini_paid",
@@ -75,19 +76,21 @@
       tts_paid_fallback: "browser",
       style: "dandy_algieba",
       gemini_voice: "Algieba",
+      chirp_voice: "Algieba",
     },
     {
       id: "gachi",
-      label: "ガチ",
-      note: "有料。1月以降はGemini TTSの単価が上がるので¥1,500上限に注意",
+      label: "本番ゲスト（有料キー）",
+      note: "有料キー。有料TTS既定は Chirp 3 HD Algieba（Gemini dandy は⚙で聞き比べ）",
       cost_mode: "gachi",
       llm_free: "gemini",
       llm_paid: "gemini_paid",
       tts_free: "browser",
-      tts_paid: "gemini_tts",
-      tts_paid_fallback: "chirp3_hd",
+      tts_paid: "chirp3_hd",
+      tts_paid_fallback: "gemini_tts",
       style: "dandy_algieba",
       gemini_voice: "Algieba",
+      chirp_voice: "Algieba",
     },
     {
       id: "device",
@@ -130,7 +133,7 @@
     needRecRebuild: false, recRebuildTimer: 0, echoWindowUntil: 0,
     bargeFloorRms: 0, bargeFloorUntil: 0,
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
-    paid: false, tts: "browser", paidNotice: "", costMode: "auto",
+    paid: false, tts: "browser", paidNotice: "", costMode: "auto", keyLane: "dev",
     // 計測・発話デバウンス
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
@@ -216,6 +219,7 @@
     if (r.target_sec != null) S.targetSec = +r.target_sec || 0;
     if (r.elapsed_sec != null) S.elapsedSec = +r.elapsed_sec || 0;
     if (r.cost_mode) S.costMode = r.cost_mode;
+    if (r.key_lane) S.keyLane = r.key_lane;
     if (r.paid != null) S.paid = !!r.paid;
     if (r.tts) S.tts = r.tts;
     if (r.paid_notice != null) S.paidNotice = r.paid_notice || "";
@@ -299,11 +303,11 @@
     if (deviceOnly) {
       hint = "端末だけ：端末の読み上げのみ（有料の声・有料モデルは使いません）";
     } else if (mode === "free") {
-      hint = "無料のみ：有料の会話モデルと有料の声は選べません";
+      hint = "開発・テスト（無料キー）：有料キーのモデルと声は選べません";
     } else if (mode === "gachi") {
-      hint = "ガチ：無料の会話モデルと無料の声は選べません";
+      hint = "本番ゲスト（有料キー）：無料キー欄は使いません。有料TTS既定は Chirp Algieba";
     } else {
-      hint = "自動：無料と有料の両方を選べます（足りなければ有料へ）";
+      hint = "両キー併用：無料キーと有料キーを手動で選びます（自動では切り替わりません）";
     }
     if ($("costModeFieldHint")) $("costModeFieldHint").textContent = hint;
     if ($("costModeVoiceHint")) {
@@ -312,9 +316,9 @@
     }
     if ($("setVoiceHint")) {
       if (deviceOnly) $("setVoiceHint").textContent = "端末の読み上げのみ";
-      else if (mode === "gachi") $("setVoiceHint").textContent = "ガチでは有料の声を使います";
-      else if (mode === "free") $("setVoiceHint").textContent = "無料のみでは無料の声を使います";
-      else $("setVoiceHint").textContent = "自動モードは無料／有料で切り替わります";
+      else if (mode === "gachi") $("setVoiceHint").textContent = "本番ゲストでは有料の声（既定 Chirp Algieba）を使います";
+      else if (mode === "free") $("setVoiceHint").textContent = "開発・テストでは無料キーの声を使います";
+      else $("setVoiceHint").textContent = "両キー併用でも自動では有料へ上がりません（手動切替）";
     }
   }
   function syncPaidUi() {
@@ -420,6 +424,12 @@
       + " / " + (p.llm_calls_cap != null ? p.llm_calls_cap : "—"));
     lines.push("TTS文字残 " + (p.tts_chars_remaining != null ? p.tts_chars_remaining : "—")
       + " / " + (p.tts_chars_cap != null ? p.tts_chars_cap : "—"));
+    if (u.chirp_free_monthly_remaining && u.chirp_free_monthly_remaining.remaining != null) {
+      const c = u.chirp_free_monthly_remaining;
+      lines.push("Chirp無料枠残 " + c.remaining
+        + (c.free_monthly != null ? (" / " + c.free_monthly) : "")
+        + " 文字（月・目安）");
+    }
     lines.push("月の目安 ¥" + (p.month_yen_used_estimated != null ? p.month_yen_used_estimated : "—")
       + " / ¥" + (p.month_budget_jpy != null ? p.month_budget_jpy : "—")
       + "（残 ¥" + (p.month_yen_remaining_estimated != null ? p.month_yen_remaining_estimated : "—") + "）");
@@ -516,6 +526,7 @@
       const el = $(id);
       if (el) el.textContent = text;
     });
+    updateChirpRemainingHint(merged);
     renderQuotaLinks(merged);
   }
   let _monthNotionCache = null;
@@ -784,6 +795,30 @@
     if (fromTempo) return fromTempo;
     return Math.max(0.7, Math.min(1.4, (+cfg("rate") || 120) / 100));
   }
+  /** Chirp 専用の落ち着いた話速（Gemini/端末テンポとは別）。既定≈0.95 */
+  function chirpSpeakingRate() {
+    const fromTempo = CHIRP_TEMPO_RATES[tempoId()];
+    if (fromTempo) return fromTempo;
+    return 0.95;
+  }
+  function ttsSpeakingRate(voiceName) {
+    if (voiceName === "chirp3_hd") return chirpSpeakingRate();
+    return speakingRate();
+  }
+  function updateChirpRemainingHint(usageOrStatus) {
+    const el = $("chirpFreeRemainingHint");
+    if (!el) return;
+    const fromUsage = usageOrStatus && usageOrStatus.chirp_free_monthly_remaining;
+    const fromVoices = S.status && S.status.voices && S.status.voices.chirp_free_monthly_remaining;
+    const info = fromUsage || fromVoices;
+    if (!info || info.remaining == null) {
+      el.textContent = "";
+      return;
+    }
+    const rem = info.remaining;
+    const free = info.free_monthly != null ? info.free_monthly : 1000000;
+    el.textContent = "Chirp無料枠（月）残り 約" + rem.toLocaleString() + " / " + free.toLocaleString() + " 文字（目安）";
+  }
   function isTooShortUtterance(text) {
     const t = String(text || "").trim();
     if (!t) return true;
@@ -877,7 +912,9 @@
         return LS("gemini_voice_" + lang, "") || "";
       }
       if (voiceName === "chirp3_hd") {
-        return LS("chirp_voice_" + lang, "") || "";
+        return LS("chirp_voice_" + lang, "")
+          || (S.status && S.status.voices && S.status.voices.default_chirp_speaker)
+          || "Algieba";
       }
       return "";
     }
@@ -1030,7 +1067,7 @@
         text: text,
         lang: S.lang || "ja",
         paid: S.paid ? "1" : "0",
-        rate: String(speakingRate()),
+        rate: String(ttsSpeakingRate(voiceName)),
       });
       if (S.sid) q.set("session_id", S.sid);
       const tv = ttsVoiceParam(voiceName);
@@ -2517,9 +2554,21 @@
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
       const targetMin = +($("setDuration") && $("setDuration").value);
-      const costMode = ($("setupCostMode") && $("setupCostMode").value)
+      let costMode = ($("setupCostMode") && $("setupCostMode").value)
         || ($("setCostMode") && $("setCostMode").value)
         || cfg("cost_mode") || "auto";
+      // 有料キー無しの auto/gachi は黙って free に落とさない。開始を止めて明示選択を促す。
+      try {
+        const paidOpt = (S.status && S.status.llm && S.status.llm.options || [])
+          .find((o) => o && o.value === "gemini_paid");
+        const paidKeyOk = !!(paidOpt && paidOpt.available);
+        if (!paidKeyOk && costMode !== "free") {
+          $("setupErr").textContent =
+            "有料キーが未設定なので本番ゲストでは始められない。開発・テストは⚙で明示的に選ぶ";
+          $("startBtn").disabled = false;
+          return;
+        }
+      } catch (_) {}
       setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
       const llmPaid = ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid") || DEF_LLM_PAID;
@@ -2568,6 +2617,7 @@
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
+      S.keyLane = r.key_lane || (costMode === "free" ? "dev" : "live");
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
       if ($("lotteryReveal")) $("lotteryReveal").classList.add("hidden");
@@ -2579,7 +2629,8 @@
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
-      const modeLabel = S.costMode === "gachi" ? "ガチ" : (S.costMode === "free" ? "無料のみ" : "自動");
+      const modeLabel = S.costMode === "gachi" ? "本番ゲスト（有料キー）"
+        : (S.costMode === "free" ? "開発・テスト（無料キー）" : "両キー併用（手動切替）");
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
       S.queued = [r];
       Mic.start();
@@ -2725,6 +2776,8 @@
         }
         if (d.gemini_voice) setLS("gemini_voice_" + lang, d.gemini_voice);
       }
+      if (d.chirp_voice) setLS("chirp_voice_" + lang, d.chirp_voice);
+      else if (d.tts_paid === "chirp3_hd") setLS("chirp_voice_" + lang, "Algieba");
       if ($("presetFallbackNote")) {
         $("presetFallbackNote").textContent = notes.filter((x, i, a) => a.indexOf(x) === i).join(" ");
       }
@@ -2864,8 +2917,10 @@
         if (freeOnly && (o.paid && o.tier === "paid" && o.value !== "gemini_tts")) continue;
         const e = document.createElement("option");
         e.value = o.value;
-        e.textContent = o.label + (o.available === false ? "（無効）" : "");
-        e.disabled = o.available === false;
+        // 有料欄の Gemini TTS は available_paid（有料キー）を見る。無いときは選べない。
+        const avail = (paidOnly && o.available_paid !== undefined) ? o.available_paid : o.available;
+        e.textContent = o.label + (avail === false ? "（無効）" : "");
+        e.disabled = avail === false;
         if (o.hint) e.title = o.hint;
         sel.appendChild(e);
       }
@@ -3212,6 +3267,7 @@
         const q = new URLSearchParams({
           voice: voiceName, text, lang,
           paid: voiceName === "chirp3_hd" ? "1" : "0",
+          rate: String(ttsSpeakingRate(voiceName)),
         });
         if (ttsVoice) q.set("tts_voice", ttsVoice);
         if (voiceName === "gemini_tts") q.set("tts_style", ttsStyle || "none");
@@ -3277,7 +3333,9 @@
       const cur = selected(kind, lang);
       const defName = kind === "gemini"
         ? ((st.voices && st.voices.gemini_tts_voice) || "Algieba")
-        : (((st.voices && st.voices.chirp_voices) || {})[lang] || "").split("-").pop();
+        : ((st.voices && st.voices.default_chirp_speaker)
+          || (((st.voices && st.voices.chirp_voices) || {})[lang] || "").split("-").pop()
+          || "Algieba");
       host.innerHTML = "";
       (items || []).forEach((v) => {
         const name = v.name;
@@ -3296,7 +3354,11 @@
         row.querySelector("[data-vpick-choose]").onclick = () => choose(kind, lang, name);
         const opt = ((st.voices && st.voices.options) || []).find((o) => o.value === (kind === "gemini" ? "gemini_tts" : "chirp3_hd"));
         const btn = row.querySelector("[data-vpick-btn]");
-        if (opt && opt.available === false) {
+        // Gemini 試聴は無料キー経路。有料キーだけ／未設定なら試せない表示にする。
+        const canTry = kind === "gemini"
+          ? !!(opt && opt.available !== false)
+          : !!(opt && opt.available !== false);
+        if (!canTry) {
           btn.disabled = true;
           btn.textContent = "試せません";
         } else {
@@ -3313,6 +3375,7 @@
       if (!st || !st.voices) return;
       fillList($("geminiVoiceList"), "gemini", st.voices.gemini_tts_voices, st);
       fillList($("chirpVoiceList"), "chirp", st.voices.chirp_speakers, st);
+      updateChirpRemainingHint(st.voices);
       syncVoiceEngineOpts();
     }
     return { render, stopAll, previewStyle };
@@ -3405,10 +3468,20 @@
       });
     }
     async function playServerVoice(voiceName, text, lang, signal, myGen, onFirst) {
+      // Gemini TTS の試聴は有料キーがあるときだけ paid=1。無いときは無料キー（開発・テスト）のみ。
+      let usePaid = voiceName === "chirp3_hd" ? "1" : "0";
+      if (voiceName === "gemini_tts") {
+        const gemOpt = ((S.status && S.status.voices && S.status.voices.options) || [])
+          .find((o) => o && o.value === "gemini_tts");
+        usePaid = (gemOpt && gemOpt.available_paid) ? "1" : "0";
+        if (usePaid === "0" && !(gemOpt && gemOpt.available)) {
+          throw new Error("Gemini TTS のキーが未設定です（開発・テストは無料キー、本番は有料キー）");
+        }
+      }
       const q = new URLSearchParams({
         voice: voiceName, text, lang,
-        paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
-        rate: String(speakingRate()),
+        paid: usePaid,
+        rate: String(ttsSpeakingRate(voiceName)),
       });
       let tv = "";
       if (voiceName === "gemini_tts") {
@@ -3416,7 +3489,7 @@
         tv = (sid === "dandy_algieba") ? "Algieba" : (LS("gemini_voice_" + lang, "") || "");
         q.set("tts_style", sid || "none");
       } else if (voiceName === "chirp3_hd") {
-        tv = LS("chirp_voice_" + lang, "") || "";
+        tv = LS("chirp_voice_" + lang, "") || "Algieba";
       }
       if (tv) q.set("tts_voice", tv);
       const res = await fetch("/api/tts?" + q.toString(), { signal });
@@ -3735,6 +3808,13 @@
     $("sessionPaid").onchange = async () => {
       if (!S.running || S.ended || !S.sid) return;
       const paid = !!$("sessionPaid").checked;
+      // 本番（live）セッション中の「ガチ」解除は拒否（履歴を無料キーへ渡さない）
+      const liveNow = S.keyLane === "live" || S.costMode === "gachi" || (S.costMode === "auto" && S.paid);
+      if (!paid && liveNow) {
+        $("sessionPaid").checked = true;
+        add("sys", "本番で始めた番組は無料に切り替えられません。終了してから開発・テストで新規開始してください。");
+        return;
+      }
       const costMode = paid ? "gachi" : "free";
       try {
         const info = await api("/api/freetalk/paid", {
@@ -3746,6 +3826,7 @@
           tts_paid: ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid"),
         });
         S.costMode = info.cost_mode || costMode;
+        if (info.key_lane) S.keyLane = info.key_lane;
         S.paid = !!info.paid;
         S.tts = info.tts || S.tts;
         S.paidNotice = info.paid_notice || "";

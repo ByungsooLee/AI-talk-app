@@ -23,7 +23,8 @@ class HostQuestionsTests(unittest.TestCase):
     def test_extract_and_pass_host_questions(self):
         s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         s.start()
-        s.next_chunk("みどり")  # 名乗り後の話題質問が host_questions に載る
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")  # 名乗り後の話題質問が host_questions に載る
         self.assertTrue(s.host_questions)
         # 生成ペイロードに載ることを _generate の user JSON 経由で確認
         captured = {}
@@ -56,7 +57,8 @@ class HostQuestionsTests(unittest.TestCase):
     def test_duplicate_listener_does_not_double_llm(self):
         s = FreeTalkSession(self.topic, llm="mock", cost_mode="free", lottery=False)
         s.start()
-        s.next_chunk("みどり")  # 名乗りを終えてから本編
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")  # 名乗りを終えてから本編
         calls0 = s.calls
         # ホスト未返答のあいだに同じ文が再送されたときだけ無視（追記しない）
         s.turns.append({"role": "listener", "text": "ある"})

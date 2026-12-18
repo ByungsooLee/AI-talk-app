@@ -74,7 +74,9 @@ FALLBACK_NOTE = {"no_key": "キー未設定", "cap": "上限", "rate_limit": "�
                  "network": "通信エラー", "timeout": "時間切れ", "auth": "キー拒否", "blocked": "返答なし",
                  "bad_response": "返答を使えず", "rejected": "返答を使えず", "echo": "言い換えで代用", "bad_json": "返答を読めず",
                  "not_enabled": "未許可", "bad_request": "設定エラー", "quota": "残枠なし", "daily_cap": "日次上限",
-                 "monthly_budget": "月予算"}
+                 "monthly_budget": "月予算", "resource_exhausted": "枠なし（課金上限）"}
+# novel_words やり直しのハード上限（有料プロバイダへのエスカレートはしない）
+MAX_NOVEL_REGENERATIONS = 1
 
 CLASSES = ("answer", "on_topic", "tangent", "end")
 
@@ -165,7 +167,7 @@ def parse_decision(text):
 
 
 class LLMUnavailable(Exception):
-    """reason: no_key / cap / rate_limit / cooldown / server / network / timeout / auth / blocked / bad_response / bad_request / not_enabled"""
+    """reason: no_key / cap / rate_limit / resource_exhausted / cooldown / server / network / timeout / auth / blocked / bad_response / bad_request / not_enabled"""
 
     def __init__(self, reason, detail="", retry_after=None):
         super().__init__(reason + (": " + detail if detail else ""))
@@ -226,7 +228,8 @@ class GeminiClient:
         key = self.key_getter()
         if not key:
             raise LLMUnavailable("no_key")
-        gen = {"maxOutputTokens": max_tokens, "temperature": 0.5}
+        # Gemini 3.5 Flash-Lite は temperature を無視／非推奨のため送らない
+        gen = {"maxOutputTokens": max_tokens}
         if json_mode:
             gen["responseMimeType"] = "application/json"
         if self.thinking:
@@ -250,15 +253,14 @@ class GeminiClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub("%s %s" % (err.get("status", ""), str(err.get("message", ""))[:160]), key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 try:
                     ra = float(hdrs.get("retry-after", ""))
                 except ValueError:
                     ra = None
                 raise LLMUnavailable("rate_limit", detail, ra)
+            if status == 402:
+                raise LLMUnavailable("resource_exhausted", "HTTP 402 %s" % detail)
             if status in (401, 403):
                 raise LLMUnavailable("auth", "HTTP %d %s" % (status, detail))
             if status >= 500:
@@ -278,6 +280,7 @@ class GeminiClient:
         tin = u.get("promptTokenCount")
         cand = u.get("candidatesTokenCount")
         thoughts = u.get("thoughtsTokenCount")
+        cached = u.get("cachedContentTokenCount")
         # tout は後方互換（candidates+thoughts）。詳細は別キー。
         tout_sum = None
         if cand is not None or thoughts is not None:
@@ -285,6 +288,7 @@ class GeminiClient:
         return {
             "text": text, "latency_ms": ms,
             "tin": tin, "tout": tout_sum,
+            "cached_tin": int(cached) if cached is not None else 0,
             "candidates_tokens": cand, "thoughts_tokens": thoughts,
             "total_tokens": u.get("totalTokenCount"),
             "model": self.model, "provider": self.name,
@@ -324,7 +328,6 @@ class GroqClient:
         body = {
             "model": self.model,
             "messages": messages,
-            "temperature": 0.5,
             "max_tokens": max_tokens,
             # thinking off（対応モデル向け。未知キーはサーバが無視しうる）
             "include_reasoning": False,
@@ -347,11 +350,10 @@ class GroqClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 raise LLMUnavailable("rate_limit", detail)
+            if status == 402:
+                raise LLMUnavailable("resource_exhausted", "HTTP 402 %s" % detail)
             if status in (401, 403):
                 raise LLMUnavailable("auth", "HTTP %d %s" % (status, detail))
             if status >= 500:
@@ -405,7 +407,6 @@ class OpenAIClient:
         body = {
             "model": self.model,
             "messages": messages,
-            "temperature": 0.5,
             "max_tokens": max_tokens,
             # Chat Completions: reasoning_effort=none（公式: function calling も none 必須）
             "reasoning_effort": "none",
@@ -428,11 +429,10 @@ class OpenAIClient:
             err = (j.get("error") or {}) if isinstance(j, dict) else {}
             detail = self.scrub(str(err.get("message", ""))[:160], key).strip()
             if status == 429:
-                try:
-                    usage_mod.mark_exhausted(self.name)
-                except Exception:
-                    pass
+                # 一時的 RPM 超過は当日枯渇にしない（クールダウンは呼び出し側）
                 raise LLMUnavailable("rate_limit", detail)
+            if status == 402:
+                raise LLMUnavailable("resource_exhausted", "HTTP 402 %s" % detail)
             if status in (401, 403):
                 raise LLMUnavailable("auth", "HTTP %d %s" % (status, detail))
             if status >= 500:
@@ -495,14 +495,17 @@ def clean_reply(text, allow_question=False):
 class Reactor:
     """1セッション分。呼び出し回数の上限・冷却・記録をもち、返事の本文（または None）と状態を返す。"""
 
-    def __init__(self, provider, client=None, max_calls=None, clock=time.monotonic, style="strict"):
+    def __init__(self, provider, client=None, max_calls=None, clock=time.monotonic, style="strict",
+                 on_regenerate=None):
         self.provider, self.client, self.clock = provider, client, clock
         self.style = style if style in REPLY_STYLES else "strict"
+        self.on_regenerate = on_regenerate  # optional callback(regenerate_count) → 予算カウンタ等
         try:
             self.max_calls = int(max_calls if max_calls is not None else os.environ.get("TEATENDER_LLM_MAX_CALLS") or DEFAULT_MAX_CALLS)
         except ValueError:
             self.max_calls = DEFAULT_MAX_CALLS
         self.calls = 0
+        self.regenerate_count = 0  # novel_words やり直し累計（予算向け）
         self.cooldown_until = 0.0
         self.history = []          # 呼び出しごとの記録（キーは入れない）
         self.last = None
@@ -514,6 +517,7 @@ class Reactor:
             label = "AI: 台本のみ（%s）" % FALLBACK_NOTE.get(reason, "返答なし")
         return {"provider": self.provider, "model": getattr(self.client, "model", None), "state": state, "reason": reason,
                 "label": label, "calls": self.calls, "max_calls": self.max_calls,
+                "regenerate_count": self.regenerate_count,
                 "cost_note": COST_NOTES.get(self.provider, ""), "free_tier": self.provider == "gemini"}
 
     def mark_rejected(self, reason="rejected"):
@@ -543,11 +547,13 @@ class Reactor:
     def react(self, ctx):
         """ctx: 番組の文脈（listener, waiting_at_ask, segment_label, segment_lines_so_far, ask …）。1回の呼び出しで判定と返事をもらう。
         returns (decision|None, info)。decision = {"class": ..., "reply": str|None}（返事が使えないときは reply=None → 中立なあいづち）。
-        decision が None のときは判定も使えない（従来のキーワード判定に戻る）。"""
+        decision が None のときは判定も使えない（従来のキーワード判定に戻る）。
+        novel_words やり直しは MAX_NOVEL_REGENERATIONS（1）まで。別プロバイダへのエスカレートはしない。"""
         if self.provider == "mock":
             return None, self.status("idle")
-        rec = {"ok": False, "reason": "", "latency_ms": None, "class": None, "reply": None}
+        rec = {"ok": False, "reason": "", "latency_ms": None, "class": None, "reply": None, "regenerate_count": 0}
         self.history.append(rec)
+        turn_regen = 0
         try:
             if self.client is None:
                 raise LLMUnavailable("not_enabled")
@@ -566,13 +572,37 @@ class Reactor:
             rec["class"] = cls
             reply, bad, novel = self._vet(decision["reply"], ctx)
             source, retried = "llm", False
-            # 新しい内容語を足していたら、同じ上限の中で、厳しい指示で1回だけやり直す（end は言い直さない）
-            if reply is None and novel and cls != "end" and self.calls < self.max_calls and self.clock() >= self.cooldown_until:
+            # 新しい内容語を足していたら、同じプロバイダで厳しい指示で最大1回だけやり直す（end は言い直さない）
+            if (
+                reply is None and novel and cls != "end"
+                and turn_regen < MAX_NOVEL_REGENERATIONS
+                and self.calls < self.max_calls
+                and self.clock() >= self.cooldown_until
+            ):
                 retried = True
+                turn_regen = 1
+                self.regenerate_count += 1
                 self.calls += 1
+                if self.on_regenerate:
+                    try:
+                        self.on_regenerate(self.regenerate_count)
+                    except Exception:
+                        pass
                 try:
                     out2 = self.client.generate(SYSTEM_PROMPT, user + "\n\n" + STRICT_ADDENDUM.format(words="・".join(novel[:6])), 300, json_mode=True)
                     rec["latency_ms"] = (rec["latency_ms"] or 0) + (out2.get("latency_ms") or 0)
+                    # 有料プロバイダの regenerate は usage に1回計上（llm_regen）
+                    try:
+                        import usage as usage_mod
+                        if self.provider in PAID_LLM_PROVIDERS:
+                            tin2 = int(out2.get("tin") or 0)
+                            tout2 = int(out2.get("tout") or 0)
+                            usage_mod.record_llm(
+                                True, self.provider,
+                                tokens=tin2 + tout2, tin=tin2 or None, tout=tout2 or None, regen=True,
+                            )
+                    except Exception:
+                        pass
                     reply2, bad2, novel2 = self._vet(parse_decision(out2["text"])["reply"], ctx)
                     if reply2 is not None:
                         reply, bad, source = reply2, None, "retry"
@@ -583,25 +613,31 @@ class Reactor:
                 echo = reply_guard.echo_reply(ctx.get("listener"))
                 if echo and clean_reply(echo) and not check_reply(echo):
                     reply, source = echo, "echo"
-            rec.update(retried=retried, reply_source=source if reply else None, novel_words=novel)
+            rec.update(retried=retried, reply_source=source if reply else None, novel_words=novel,
+                       regenerate_count=turn_regen)
             if reply is None:
                 rec.update(reason="rejected:" + (bad or "form"))
                 self.last = self.status("fallback", "rejected")
-                self.last.update(latency_ms=rec["latency_ms"], **{"class": cls}, retried=retried, reply_source=None)
+                self.last.update(latency_ms=rec["latency_ms"], **{"class": cls}, retried=retried,
+                                 reply_source=None, regenerate_count=turn_regen)
                 return dict({"class": cls, "reply": None}, **sfx_extra), self.last
             rec.update(ok=True, reply=reply)
             self.last = self.status("ok")
             if source == "echo":
                 self.last["label"] = "AI: Gemini（返事は言い換え）" if self.provider == "gemini" else self.last["label"] + "（言い換え）"
-            self.last.update(latency_ms=rec["latency_ms"], **{"class": cls}, retried=retried, reply_source=source)
+            self.last.update(latency_ms=rec["latency_ms"], **{"class": cls}, retried=retried,
+                             reply_source=source, regenerate_count=turn_regen)
             return dict({"class": cls, "reply": reply}, **sfx_extra), self.last
         except LLMUnavailable as e:
             if e.reason == "rate_limit":
                 self.cooldown_until = self.clock() + min(max(e.retry_after or COOLDOWN_SEC, 1), 120)
             rec["reason"] = e.reason
+            rec["regenerate_count"] = turn_regen
             self.last = self.status("fallback", e.reason)
             self.last["latency_ms"] = rec["latency_ms"]
+            self.last["regenerate_count"] = turn_regen
             return None, self.last
+
 
 
 def make_llm_client(provider, http=None, model=None, live=None):

@@ -46,7 +46,8 @@ class SpokenShowNameTests(unittest.TestCase):
         self.assertIn("never the Latin spelling", SYSTEM_PROMPT)
         # プロンプトは禁止例として引用する（生成させないための文面）
         self.assertIn('Do NOT write "teatender の時間です"', SYSTEM_PROMPT)
-        self.assertIn("never \"teatender\"", SYSTEM_PROMPT)
+        self.assertIn("teatender", SYSTEM_PROMPT)
+        self.assertIn("never Latin", SYSTEM_PROMPT)
 
 
 class RadioOpeningAllModesTests(unittest.TestCase):
@@ -114,7 +115,8 @@ class RadioOpeningAllModesTests(unittest.TestCase):
     def test_name_then_first_question_lottery_off(self):
         s = FreeTalkSession(self.snap, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        q = s.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        q = give_name(s, "ゆき")
         self.assertEqual(s.guest_name, "ゆき")
         self.assertIn(self.snap["title"], q["text"])
         self.assertTrue(

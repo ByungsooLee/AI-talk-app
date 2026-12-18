@@ -59,9 +59,19 @@ class UsageLogUnitTests(unittest.TestCase):
             self.assertEqual(row["scene"], "ふだん")
             self.assertEqual(row["paid_llm_calls"], 1)
             self.assertEqual(row["free_llm_calls"], 1)
-            self.assertEqual(row["llm_in_tokens"], 112)
-            self.assertEqual(row["llm_out_tokens"], 48)
+            # 予算用 llm_in/out は有料分のみ（無料は合算しない）
+            self.assertEqual(row["paid_llm_in_tokens"], 100)
+            self.assertEqual(row["paid_llm_out_tokens"], 45)  # 40 candidates + 5 thoughts
+            self.assertEqual(row["llm_in_tokens"], 100)
+            self.assertEqual(row["llm_out_tokens"], 45)
+            self.assertEqual(row["free_llm_in_tokens"], 12)
             self.assertEqual(row["thoughts_tokens"], 8)
+            # 無料トークンは円に入れない
+            yen = usage_log.get_or_create("sid1").estimate_jpy()
+            paid_only, _ = __import__("usage_cost", fromlist=["llm_token_yen"]).llm_token_yen(
+                100, 45, provider="gemini_paid",
+            )
+            self.assertAlmostEqual(yen, round(paid_only, 1), places=1)
             self.assertEqual(row["paid_tts_chars"], 2000)
             self.assertEqual(row["chirp_chars"], 2000)
             self.assertEqual(row["gemini_stt_sessions"], 2)

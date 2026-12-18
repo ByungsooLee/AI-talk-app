@@ -71,6 +71,7 @@ class ConversationHarness:
                     "opening_stage": pack.get("opening_stage"),
                     "guest_name": pack.get("guest_name"),
                     "invite": pack.get("invite"),
+                    "name_state": getattr(self.session, "name_state", None),
                 },
             ))
         return pack

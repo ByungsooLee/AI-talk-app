@@ -131,6 +131,7 @@ class AppState:
         self._catalogs = {}
         self.sessions = {}
         self.lock = threading.Lock()
+        # Notion 月次シードは初回 usage.snapshot() で best-effort（AppState 起動時は urlopen モックと衝突しうる）
 
     def catalog_for(self, profile):
         """選曲プロファイルごとのカタログ（起動時に一度読み込んで使い回す）。読めなければ既定のカタログ。"""
@@ -173,9 +174,9 @@ class AppState:
                 "default_tts_paid": "chirp3_hd",
                 "default_cost_mode": "auto",
                 "cost_modes": [
-                    {"value": "free", "label": {"ja": "無料のみ", "en": "Free only", "ko": "무료만"}},
-                    {"value": "auto", "label": {"ja": "自動（無料→足りなければ有料）", "en": "Auto (free→paid)", "ko": "자동(무료→유료)"}},
-                    {"value": "gachi", "label": {"ja": "ガチ", "en": "Paid", "ko": "유료"}},
+                    {"value": "free", "label": {"ja": "開発・テスト（無料キー）", "en": "Dev/test (free key)", "ko": "개발·테스트(무료 키)"}},
+                    {"value": "auto", "label": {"ja": "両キー併用（手動切替・自動昇格なし）", "en": "Both keys (manual; no auto escalate)", "ko": "양쪽 키(수동·자동 승격 없음)"}},
+                    {"value": "gachi", "label": {"ja": "本番ゲスト（有料キー）", "en": "Live guest (paid key)", "ko": "실제 게스트(유료 키)"}},
                 ],
                 "ai_sfx_modes": [
                     {"value": "off", "label": "オフ"},
@@ -250,6 +251,18 @@ class AppState:
         if cost_mode is None and truthy(body.get("paid") or body.get("gachi")):
             cost_mode = "gachi"
         cost_mode = normalize_cost_mode(cost_mode or DEFAULT_COST_MODE)
+        from freetalk.session import live_mode_key_gate
+        ok_lane, lane_err = live_mode_key_gate(cost_mode)
+        if not ok_lane:
+            raise ValueError(lane_err)
+        # 有料レーンは Notion 月次 hydrate 成功まで fail-closed
+        if cost_mode != "free":
+            usage.ensure_hydrated_for_paid()
+            if not usage.paid_budget_ready():
+                raise ValueError(
+                    "利用ログ（Notion）から今月の使用量を読めないため、有料モードを開始できません。"
+                    "TEATENDER_USAGE_DB_ID と NOTION_TEATENDER_TOKEN を確認するか、開発・テストモードを選んでください。"
+                )
         llm_free = str(body.get("llm_free") or choice or "gemini")
         llm_paid = str(body.get("llm_paid") or "gemini_paid")
         tts_free = str(body.get("tts_free") or body.get("voice") or "browser")
@@ -400,7 +413,18 @@ class AppState:
                 info = sess.mode_fields()
             info.update(ok=True, usage=usage.snapshot())
             return info
+        from freetalk.session import live_mode_key_gate
+        ok_lane, lane_err = live_mode_key_gate(mode)
+        if not ok_lane:
+            raise ValueError(lane_err)
+        if mode != "free":
+            usage.ensure_hydrated_for_paid()
+            if not usage.paid_budget_ready():
+                raise ValueError(
+                    "利用ログ（Notion）から今月の使用量を読めないため、有料モードに切り替えできません。"
+                )
         with self.lock:
+            # live→dev 拒否は set_cost_mode が ValueError（→ HTTP 400）
             info = sess.set_cost_mode(mode)
         info.update(ok=True, usage=usage.snapshot())
         return info

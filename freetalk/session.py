@@ -37,10 +37,35 @@ DEFAULT_TARGET_MIN = 10
 TARGET_MIN_CHOICES = (0, 5, 10, 15, 20)
 FIRM_GRACE_SEC = 3 * 60  # 目標超過後、さらにこの秒で締めヒントを強める
 
-# 課金モード: free=無料のみ / auto=無料→足りなければ有料（既定） / gachi=最初から有料
+# 課金モード: free=無料のみ / auto=開始時にキーレーン選択（途中昇格なし） / gachi=最初から有料
 COST_MODES = ("free", "auto", "gachi")
-DEFAULT_COST_MODE = "auto"
-ESCALATE_FAIL_THRESHOLD = 2  # 無料プロバイダの連続失敗で昇格
+# サーバ省略時の安全既定は free（無料キーのみ）。UI のおすすめは auto のまま。
+DEFAULT_COST_MODE = "free"
+ESCALATE_FAIL_THRESHOLD = 2  # 互換のため残す（自動昇格は無効）
+# key_lane: dev=GEMINI_API_KEY（テスト専用） / live=GEMINI_PAID_API_KEY（ゲスト本番）
+KEY_LANES = ("dev", "live")
+# 5xx の同一ターン再試行上限（有料キーへの切替はしない）
+SERVER_RETRY_LIMIT = 1
+# en/ko 番組での日本語かな漏れ検出（ひらがな・カタカナ）
+_JA_KANA_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
+# 混雑待ち一言（連続同一を避けるためローテ）
+_WAIT_PLEASE_LINES = {
+    "ja": (
+        "少し待ってくださいね。",
+        "いま混み合っています。少しだけお待ちを。",
+        "通信が遅れています。もう少々だけ。",
+    ),
+    "en": (
+        "One moment — please wait a second.",
+        "Hang on a second — still catching up.",
+        "Just a moment more, please.",
+    ),
+    "ko": (
+        "잠깐만 기다려 주세요.",
+        "잠깐만요. 조금만 기다려 주세요.",
+        "통신이 늦어요. 조금만 더요.",
+    ),
+}
 
 ESCALATE_NOTICE = {
     "llm_cap": {
@@ -74,9 +99,9 @@ ESCALATE_NOTICE = {
         "ko": "무료 목소리가 이어지지 않아 유료 목소리로 바꿨어요",
     },
     "paid_exhausted": {
-        "ja": "有料枠も使えません。無料側で続けます",
-        "en": "Paid quota unavailable — staying on free",
-        "ko": "유료 한도도 쓸 수 없어 무료로 이어가요",
+        "ja": "有料枠が使えないため、ここで締めます",
+        "en": "Paid quota unavailable — wrapping up.",
+        "ko": "유료 한도를 쓸 수 없어 여기서 마무리할게요.",
     },
 }
 
@@ -91,6 +116,41 @@ def normalize_cost_mode(raw) -> str:
         return "auto"
     # 旧 API: paid=true → gachi
     return DEFAULT_COST_MODE
+
+
+def resolve_key_lane(cost_mode: str, env=None) -> str:
+    """cost_mode → key_lane。途中切替なし。
+
+    free → dev（GEMINI_API_KEY のみ。明示的な開発・テスト）
+    gachi → live（GEMINI_PAID_API_KEY のみ。無料キーへは落とさない）
+    auto → 有料キー必須で live。無ければ start が拒否（dev に黙って落とさない）
+    """
+    mode = normalize_cost_mode(cost_mode)
+    if mode == "free":
+        return "dev"
+    # gachi / auto は本番レーン。無料キーへの暗黙フォールバックはしない。
+    return "live"
+
+
+def live_mode_key_gate(cost_mode: str, env=None) -> tuple[bool, str]:
+    """本番／両キー開始前のゲート。(ok, error_message)。
+
+    無料キーは cost_mode=free（開発・テスト）でのみ許可。
+    """
+    mode = normalize_cost_mode(cost_mode)
+    if mode == "free":
+        return True, ""
+    if not llm_provider.llm_key_present("gemini_paid", env=env):
+        if mode == "gachi":
+            return False, (
+                "有料キーが未設定なので本番ゲストでは始められない。"
+                "開発・テストは設定で明示的に選んでください。"
+            )
+        return False, (
+            "有料キーが未設定なので本番ゲストでは始められない。"
+            "開発・テストは設定で明示的に選んでください。"
+        )
+    return True, ""
 
 
 def detect_lang(text: str) -> str | None:
@@ -153,13 +213,16 @@ class FreeTalkSession:
         self._pending_notices: list[str] = []
         self._last_listener_fingerprint = ""  # 同一発話の二重 LLM 防止
         self._last_listener_at = 0.0  # 再送判定用
-        self._rejected_stt_terms: list[str] = []  # ゲストが否定した誤認識語
-        self._preferred_guest_terms: list[str] = []  # 訂正後の語
+        # 誤認識→訂正の対応（順序保持 dict。複数回訂正で取り違えない）
+        self._stt_corrections: dict[str, str] = {}  # bad -> good
+        # 互換: リスト参照用プロパティは @property で公開
         self._stt_pending_confirm: str | None = None  # 確認待ちの表面形（一字一句）
         self._stt_confirmed_terms: list[str] = []  # 確認済み語
         self._unclear_flagged_utterances: list[str] = []  # 誤認識確認中のゲスト発話
         self._pending_template_override: str | None = None
         self._closing_regen_used = False
+        # ゲスト事実（未確認を断定しない）
+        self.guest_facts: list[dict] = []  # {surface, status: confirmed|unconfirmed|denied}
         # 冒頭おみくじ
         self.lottery_enabled = True if lottery is None else bool(lottery)
         try:
@@ -173,6 +236,8 @@ class FreeTalkSession:
         # 開口：名乗り → 第一質問
         self.opening_stage = "await_name" if self.lottery_enabled else "off"  # await_name|done|off
         self.guest_name: str | None = None
+        self.name_state = "unasked"  # unasked|candidate|confirmed|rejected
+        self._name_candidate: str | None = None
         self.name_nudged = False
         self.invite_nudge_count = 0
         self._nudge_lines_used: list[str] = []
@@ -198,13 +263,21 @@ class FreeTalkSession:
         if cost_mode is None and paid:
             cost_mode = "gachi"
         self.cost_mode = normalize_cost_mode(cost_mode)
-        self.llm_escalated = self.cost_mode == "gachi"
-        self.tts_escalated = self.cost_mode == "gachi"
+        self.key_lane = resolve_key_lane(self.cost_mode)
+        # key_lane=live なら開始から有料意図（auto でも途中昇格はしない）
+        self.llm_escalated = self.key_lane == "live"
+        self.tts_escalated = self.key_lane == "live"
         self._llm_fail_streak = 0
         self._tts_fail_streak = 0
-        self._apply_llm_mode(prefer=llm if self.cost_mode != "gachi" else None)
+        self._server_retry_used = 0
+        self.llm_regen = 0
+        prefer = None
+        if self.key_lane == "dev":
+            prefer = llm if llm else None
+        self._apply_llm_mode(prefer=prefer)
         self.last_ai = {"provider": self._llm_name, "state": "idle", "calls": 0,
-                        "max_calls": self.max_calls, "paid": self._llm_is_paid}
+                        "max_calls": self.max_calls, "paid": self._llm_is_paid,
+                        "key_lane": self.key_lane}
 
     @property
     def paid(self) -> bool:
@@ -236,170 +309,171 @@ class FreeTalkSession:
         return out
 
     def _want_llm_paid(self) -> bool:
-        if self.cost_mode == "free":
-            return False
-        if self.cost_mode == "gachi":
-            return True
-        return bool(self.llm_escalated)
+        return self.key_lane == "live"
 
     def _want_tts_paid(self) -> bool:
-        if self.cost_mode == "free":
-            return False
-        if self.cost_mode == "gachi":
-            return True
-        return bool(self.tts_escalated)
+        return self.key_lane == "live"
 
     def _can_escalate(self) -> bool:
-        return self.cost_mode == "auto"
+        """自動昇格は無効（キーレーンは開始時に固定）。"""
+        return False
 
     def escalate_llm(self, reason_key: str = "llm_quota") -> bool:
-        """無料→有料 LLM。成功したら True。無料のみでは何もしない。"""
-        import usage as usage_mod
-        if self.cost_mode == "free":
-            return False
-        if self.llm_escalated and getattr(self, "_llm_is_paid", False):
-            return False
-        if not llm_provider.llm_key_present(self.llm_paid):
-            self._notice("paid_exhausted")
-            return False
-        ok, reason = usage_mod.can_use_llm(True, self.llm_paid)
-        if not ok:
-            self._notice("paid_exhausted")
-            return False
-        self.llm_escalated = True
-        self._llm_fail_streak = 0
-        self._notice(reason_key)
-        prev = getattr(self, "_llm_name", None)
-        self._llm_name = self.llm_paid
-        self._llm_is_paid = True
-        self._client = llm_provider.make_llm_client(self.llm_paid, http=self._http, model=self._model)
-        if prev is not None and prev != self._llm_name:
-            self.prefetched = None
-        return True
+        """自動昇格は無効。常に False。"""
+        return False
 
     def escalate_tts(self, reason_key: str = "tts_quota") -> bool:
-        import usage as usage_mod
-        import voice as voice_mod
-        if self.cost_mode == "free":
-            return False
-        if self.tts_escalated:
-            # 既に有料指定でもキー無しなら通知
-            tts, _ = voice_mod.resolve_tts(self.tts_paid, paid_mode=True)
-            return tts == self.tts_paid or tts == "chirp3_hd"
-        if not voice_mod.google_tts_key_present() and self.tts_paid == "chirp3_hd":
-            # gemini_tts など別の有料プリセットならキー確認は緩く
-            if self.tts_paid not in ("gemini_tts", "chirp3_hd"):
-                pass
-            elif self.tts_paid == "chirp3_hd":
-                self._notice("paid_exhausted")
-                return False
-        ok, reason = usage_mod.can_use_tts(True, self.tts_paid or "chirp3_hd", 0)
-        if not ok:
-            self._notice("paid_exhausted")
-            return False
-        self.tts_escalated = True
-        self._tts_fail_streak = 0
-        self._notice(reason_key)
-        return True
+        """自動昇格は無効。常に False。"""
+        return False
 
     def note_llm_failure(self, reason: str = "") -> bool:
-        """無料 LLM 失敗を記録。必要なら自動昇格。"""
-        if self._want_llm_paid() or self.cost_mode == "free":
-            return False
+        """失敗を記録するだけ（自動昇格しない）。"""
         r = (reason or "").lower()
-        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap"):
-            return self.escalate_llm("llm_quota" if r != "daily_cap" else "llm_cap")
-        self._llm_fail_streak += 1
-        if self._llm_fail_streak >= ESCALATE_FAIL_THRESHOLD:
-            return self.escalate_llm("llm_fail")
+        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "server", "network", "timeout"):
+            self._llm_fail_streak += 1
         return False
 
     def note_tts_failure(self, reason: str = "") -> bool:
-        if self._want_tts_paid() or self.cost_mode == "free":
-            return False
+        """失敗を記録するだけ（自動昇格しない）。"""
         r = (reason or "").lower()
-        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "tts_disabled"):
-            return self.escalate_tts("tts_quota" if r != "daily_cap" else "tts_cap")
-        self._tts_fail_streak += 1
-        if self._tts_fail_streak >= ESCALATE_FAIL_THRESHOLD:
-            return self.escalate_tts("tts_fail")
+        if r in ("rate_limit", "quota", "resource_exhausted", "daily_cap", "tts_disabled", "server"):
+            self._tts_fail_streak += 1
         return False
 
     def _maybe_escalate_llm_for_cap(self) -> None:
-        import usage as usage_mod
-        if not self._can_escalate() or self.llm_escalated:
-            return
-        ok, reason = usage_mod.can_use_llm(False, self.llm_free if self.llm_free != "mock" else "gemini")
-        if not ok and reason == "daily_cap":
-            self.escalate_llm("llm_cap")
+        return
 
     def _maybe_escalate_tts_for_cap(self) -> None:
-        import usage as usage_mod
-        if not self._can_escalate() or self.tts_escalated:
-            return
-        # 無料 TTS が browser だけのときはキャップ昇格しない（端末は無料）
-        if self.tts_free in ("browser", "aida", "algieba"):
-            return
-        ok, reason = usage_mod.can_use_tts(False, self.tts_free, 1)
-        if not ok and reason == "daily_cap":
-            self.escalate_tts("tts_cap")
+        return
+
+    def _soft_close_show(self, reason: str = "resource_exhausted") -> None:
+        """402 等で番組をやさしく締めへ（有料リトライなし）。"""
+        self.wrap_requested = True
+        self.phase = "closing"
+        self.prefetched = None
+        self.paid_notice = (
+            "本日の枠に達したため、ここで締めます"
+            if self.lang == "ja"
+            else ("We've hit today's limit — wrapping up." if self.lang == "en"
+                  else "오늘 한도에 닿아 여기서 마무리할게요.")
+        )
 
     def _apply_llm_mode(self, prefer=None):
-        """コストモード／昇格状態に合わせてクライアントを差し替え。会話履歴は消さない。"""
+        """キーレーン／コストモードに合わせてクライアントを差し替え。会話履歴は消さない。途中昇格なし。
+
+        live レーンでは無料 Gemini に絶対に落とさない。キー無し・429・予算切れは mock＋穏やかな締め。
+        """
         import usage as usage_mod
-        self._maybe_escalate_llm_for_cap()
         want = prefer if prefer in llm_provider.PROVIDERS else None
         use_paid = self._want_llm_paid()
+        live = self.key_lane == "live"
         if want is None:
             want = self.llm_paid if use_paid else self.llm_free
-        # gachi / 昇格後でもキー無し・有料枯渇 → 無料へ
         notice_extra = ""
-        if want != "mock":
+        soft_close = False
+        if live:
+            # 本番ゲスト: 有料プロバイダのみ。失敗時は無料キーへ送らない。
+            if want not in llm_provider.PAID_LLM_PROVIDERS and want != "mock":
+                want = self.llm_paid if self.llm_paid in llm_provider.PAID_LLM_PROVIDERS else "gemini_paid"
+            if want != "mock":
+                if not llm_provider.llm_key_present(want):
+                    notice_extra = self._notice("paid_exhausted")
+                    want = "mock"
+                    soft_close = True
+                else:
+                    ok, reason = usage_mod.can_use_llm(True, want)
+                    if not ok:
+                        notice_extra = self._notice("paid_exhausted")
+                        want = "mock"
+                        soft_close = True
+        elif want != "mock":
             if not llm_provider.llm_key_present(want):
-                if use_paid and self._can_escalate():
-                    notice_extra = self._notice("paid_exhausted")
-                elif use_paid and self.cost_mode == "gachi":
-                    notice_extra = self._notice("paid_exhausted")
                 want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                use_paid = False
-                self.llm_escalated = False if self.cost_mode != "gachi" else self.llm_escalated
             else:
                 paid_flag = want in llm_provider.PAID_LLM_PROVIDERS
                 ok, reason = usage_mod.can_use_llm(paid_flag, want)
                 if not ok:
-                    if paid_flag:
-                        notice_extra = self._notice("paid_exhausted")
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                        use_paid = False
-                    elif self._can_escalate():
-                        if self.escalate_llm("llm_cap" if reason == "daily_cap" else "llm_quota"):
-                            return  # escalate_llm がクライアントまで設定済み
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                    else:
-                        want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-        if want == "gemini" and not llm_provider.llm_key_present("gemini"):
-            want = "mock"
+                    want = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
+            if want == "gemini" and not llm_provider.llm_key_present("gemini"):
+                want = "mock"
         prev = getattr(self, "_llm_name", None)
         self._llm_name = want
         self._llm_is_paid = want in llm_provider.PAID_LLM_PROVIDERS
         self._client = llm_provider.make_llm_client(want, http=self._http, model=self._model)
         if notice_extra and not self.paid_notice:
             self.paid_notice = notice_extra
+        # 開始前（__init__）は mock に落とすだけ。締めは start 後／生成時に行う。
+        if soft_close and not self.wrap_requested and self.started_at is not None:
+            self._soft_close_show(reason="paid_exhausted")
         if prev is not None and prev != want:
             self.prefetched = None
 
+    @property
+    def _rejected_stt_terms(self) -> list[str]:
+        return list(self._stt_corrections.keys())
+
+    @_rejected_stt_terms.setter
+    def _rejected_stt_terms(self, values) -> None:
+        """テスト互換: リスト代入時は既存 good を可能な範囲で保持。"""
+        goods = list(self._stt_corrections.values())
+        self._stt_corrections = {}
+        for i, bad in enumerate(values or []):
+            b = str(bad or "").strip()
+            if not b:
+                continue
+            self._stt_corrections[b] = goods[i] if i < len(goods) else self._stt_corrections.get(b, "")
+
+    @property
+    def _preferred_guest_terms(self) -> list[str]:
+        return list(self._stt_corrections.values())
+
+    @_preferred_guest_terms.setter
+    def _preferred_guest_terms(self, values) -> None:
+        """テスト互換: リスト代入時は既存 bad キー順に good を載せる。"""
+        bads = list(self._stt_corrections.keys())
+        vals = [str(v or "").strip() for v in (values or [])]
+        if not bads and vals:
+            # bad 未登録のときはプレースホルダキーを作らない（空 dict のまま values だけは不可）
+            return
+        for i, bad in enumerate(bads):
+            self._stt_corrections[bad] = vals[i] if i < len(vals) else self._stt_corrections.get(bad, "")
+
+    def _note_stt_correction(self, bad: str, good: str) -> None:
+        """誤認識語→訂正語のペアを登録（同一 bad は上書き）。"""
+        b = (bad or "").strip()[:40]
+        g = (good or "").strip()[:40]
+        if not b:
+            return
+        if g:
+            self._stt_corrections[b] = g
+        elif b not in self._stt_corrections:
+            self._stt_corrections[b] = ""
+
     def set_cost_mode(self, cost_mode: str) -> dict:
-        """途中切替（会話維持）。gachi / free / auto。"""
-        self.cost_mode = normalize_cost_mode(cost_mode)
-        if self.cost_mode == "gachi":
-            self.llm_escalated = True
-            self.tts_escalated = True
-        elif self.cost_mode == "free":
-            self.llm_escalated = False
-            self.tts_escalated = False
+        """途中切替（会話維持）。gachi / free / auto。キーレーンを明示再選択（ミッドエラー昇格ではない）。
+
+        live（本番）で開始済み／発話済みのセッションから free（dev）への切替は拒否。
+        """
+        new_mode = normalize_cost_mode(cost_mode)
+        new_lane = resolve_key_lane(new_mode)
+        if self.key_lane == "live" and new_lane == "dev":
+            live_used = (
+                self.started_at is not None
+                or int(getattr(self, "calls", 0) or 0) > 0
+                or any((t.get("role") == "listener") for t in (self.turns or []))
+            )
+            if live_used:
+                raise ValueError(
+                    "本番（有料キー）で開始した番組を無料に切り替えられません。"
+                    "番組を終了してから、開発・テストとして新規開始してください。"
+                )
+        self.cost_mode = new_mode
+        self.key_lane = new_lane
+        self.llm_escalated = self.key_lane == "live"
+        self.tts_escalated = self.key_lane == "live"
+        if self.cost_mode == "free":
             self._llm_fail_streak = 0
             self._tts_fail_streak = 0
-        # auto: 既存の昇格状態は維持（手動で auto に戻しても有料継続可）
         self._apply_llm_mode()
         return self.mode_fields()
 
@@ -429,6 +503,7 @@ class FreeTalkSession:
             self.paid_notice = notice
         return {
             "cost_mode": self.cost_mode,
+            "key_lane": self.key_lane,
             "paid": any_paid and (llm_paid_active or tts_paid_active or self.cost_mode == "gachi"),
             "paid_badge": "有料" if (llm_paid_active or tts_paid_active) else "無料",
             "llm": self._llm_name,
@@ -441,6 +516,7 @@ class FreeTalkSession:
             "tts_escalated": self.tts_escalated,
             "paid_notice": notice,
             "switch_notices": notices,
+            "llm_regen": int(getattr(self, "llm_regen", 0) or 0),
         }
 
 
@@ -536,14 +612,78 @@ class FreeTalkSession:
             return False
         compact = re.sub(r"[\s。．！？!?、,「」\"']+", "", s)
         shorts = {
+            # ja 承認・二択
             "ある", "あるよ", "ない", "うん", "ええ", "はい", "そう", "そうだね", "そうですね",
-            "同じ", "別", "なるほど", "yes", "yeah", "yep", "ok", "okay", "sure",
-            "same", "different", "no", "nope", "있어요", "없어요", "네", "응", "어",
-            "그래", "그래요", "비슷해요",
+            "同じ", "別", "なるほど", "わかった", "了解", "こっち", "あっち", "前者", "後者",
+            "左", "右", "どっちも", "どちらも", "最初", "二つ目",
+            # en
+            "yes", "yeah", "yep", "ok", "okay", "sure", "same", "different", "no", "nope",
+            "first", "second", "former", "latter", "this", "that", "thisone", "thatone",
+            "either", "neither", "both",
+            # ko
+            "있어요", "없어요", "네", "응", "어", "그래", "그래요", "비슷해요", "달라요",
+            "이쪽", "저쪽", "첫번째", "두번째", "둘다", "둘 다", "아니요", "아니",
         }
-        if compact.lower() in shorts or s.strip().lower() in shorts:
+        low = compact.lower()
+        if low in shorts or s.strip().lower() in shorts:
             return True
         return len(compact) <= 3
+
+    def last_host_question(self) -> str:
+        """直近のホスト質問（host_questions[-1]）。無ければ空。"""
+        if not self.host_questions:
+            return ""
+        return str(self.host_questions[-1] or "")
+
+    def short_reply_to_last_question(self, text: str | None = None) -> bool:
+        """短い承認／選択答えを、直前のホスト質問への返答として扱うか。"""
+        return bool(self.last_host_question()) and self._is_short_reply(text)
+
+    def _conversation_state_fields(self) -> dict:
+        """パック／計測用の会話状態スナップショット。"""
+        return {
+            "name_state": self.name_state,
+            "name_candidate": self._name_candidate,
+            "guest_facts": list(self.guest_facts),
+            "last_host_question": self.last_host_question(),
+            "short_reply_to_last_question": self.short_reply_to_last_question(),
+        }
+
+    def _set_name_candidate(self, name: str) -> None:
+        self._name_candidate = (name or "").strip() or None
+        self.name_state = "candidate"
+
+    def confirm_guest_name(self, name: str | None = None) -> str | None:
+        """候補を確定名にする。candidate → confirmed。"""
+        n = (name if name is not None else self._name_candidate) or ""
+        n = n.strip()
+        if not n:
+            return None
+        self.guest_name = n
+        self._name_candidate = n
+        self.name_state = "confirmed"
+        return n
+
+    def reject_name_offer(self, raw: str | None = None) -> None:
+        """はい／分かった等は名前ではない → rejected。"""
+        self._name_candidate = None
+        self.name_state = "rejected"
+        if raw:
+            # 計測・デバッグ用に表面を残さない（名前扱いにしない）
+            pass
+
+    def _upsert_guest_fact(self, surface: str, status: str) -> None:
+        """guest_facts を surface 単位で更新。status: confirmed|unconfirmed|denied。"""
+        s = (surface or "").strip()
+        if not s or status not in ("confirmed", "unconfirmed", "denied"):
+            return
+        for row in self.guest_facts:
+            if row.get("surface") == s:
+                row["status"] = status
+                return
+        self.guest_facts.append({"surface": s, "status": status})
+        if len(self.guest_facts) > 40:
+            self.guest_facts = self.guest_facts[-40:]
 
     def _receive_phrase(self, text: str | None = None) -> str:
         """受け取り用にゲストの一言から短いフレーズを1つ（全文オウム返ししない）。"""
@@ -823,6 +963,7 @@ class FreeTalkSession:
         )
         pack["opening_stage"] = self.opening_stage
         pack["guest_name"] = self.guest_name
+        pack["name_state"] = self.name_state
         pack["invite_nudge"] = True
         return pack
 
@@ -841,25 +982,125 @@ class FreeTalkSession:
             return None
         return self._llm_extract_guest_name(text)
 
-    def _llm_extract_guest_name(self, text: str) -> str | None:
-        """無料 LLM があるときだけ、名前 or NONE を厳密に聞く。失敗時は None。"""
-        client = None
-        # 有料課金を避ける：無料 gemini キーのみ
-        if llm_provider.llm_key_present("gemini"):
+    def _lane_llm_name(self) -> str:
+        """key_lane に従うプロバイダ名（live→gemini_paid、dev→gemini）。"""
+        if getattr(self, "key_lane", "dev") == "live":
+            return "gemini_paid"
+        return "gemini"
+
+    def _metered_llm_generate(
+        self,
+        system: str,
+        user: str,
+        *,
+        max_tokens: int = 256,
+        json_mode: bool = False,
+        provider: str | None = None,
+        est_tokens: int = 800,
+        client=None,
+    ) -> dict | None:
+        """reserve → generate → settle → usage_log.note_llm。失敗時は予約解放して None または再送出。
+
+        戻り値は client.generate の dict（失敗で握り潰す用途では None）。
+        LLMUnavailable は呼び出し側で扱いたいときのため再送出する。
+        """
+        import usage as usage_mod
+        name = provider or self._lane_llm_name()
+        paid = name in llm_provider.PAID_LLM_PROVIDERS
+        if client is None:
+            if not llm_provider.llm_key_present(name):
+                return None
             try:
-                client = llm_provider.make_llm_client("gemini", http=self._http)
+                client = llm_provider.make_llm_client(name, http=self._http, model=self._model)
             except Exception:
-                client = None
+                return None
         if client is None or not getattr(client, "key_present", False):
             return None
+        reserved_yen = 0.0
         try:
-            res = client.generate(
+            ok_r, reason_r, reserved_yen = usage_mod.reserve_llm(paid, name, est_tokens=est_tokens)
+            if not ok_r:
+                raise llm_provider.LLMUnavailable(reason_r or "monthly_budget")
+            res = client.generate(system, user, max_tokens=max_tokens, json_mode=json_mode)
+            tin = int((res or {}).get("tin") or 0)
+            thoughts = int((res or {}).get("thoughts_tokens") or 0)
+            cand = (res or {}).get("candidates_tokens")
+            if (res or {}).get("tout") is not None:
+                tout = int((res or {}).get("tout") or 0)
+            elif cand is not None or thoughts:
+                tout = int(cand or 0) + thoughts
+            else:
+                tout = 0
+            cached_tin = int((res or {}).get("cached_tin") or 0)
+            tokens = tin + tout
+            try:
+                usage_mod.settle_llm(
+                    paid, name, reserved_yen=reserved_yen, tin=tin, tout=tout,
+                    tokens=tokens, cached_tin=cached_tin, failed=False,
+                )
+                reserved_yen = 0.0
+            except Exception:
+                try:
+                    usage_mod.record_llm(paid, name, tokens, tin=tin, tout=tout, cached_tin=cached_tin)
+                except Exception:
+                    pass
+            try:
+                import usage_log as _ulog
+                if self.session_id:
+                    _ulog.note_llm(
+                        self.session_id,
+                        paid=paid,
+                        provider=name,
+                        tokens=tokens,
+                        model=str((res or {}).get("model") or ""),
+                        tin=(res or {}).get("tin"),
+                        tout=tout,
+                        thoughts=(res or {}).get("thoughts_tokens"),
+                        candidates=(res or {}).get("candidates_tokens"),
+                        fallback=False,
+                        usage_kind=str((res or {}).get("usage_kind") or "measured"),
+                    )
+            except Exception:
+                pass
+            return res or {}
+        except llm_provider.LLMUnavailable:
+            if reserved_yen:
+                try:
+                    usage_mod.settle_llm(paid, name, reserved_yen=reserved_yen, failed=True)
+                except Exception:
+                    pass
+            raise
+        except Exception:
+            if reserved_yen:
+                try:
+                    usage_mod.settle_llm(paid, name, reserved_yen=reserved_yen, failed=True)
+                except Exception:
+                    pass
+            return None
+
+    def _llm_extract_guest_name(self, text: str) -> str | None:
+        """名前 or NONE を厳密に聞く。失敗時は None。
+
+        live レーンでは有料キーのみ（無料キーへは絶対に送らない）。
+        予約・精算・Notion ログを共通ヘルパ経由。
+        """
+        name = self._lane_llm_name()
+        if not llm_provider.llm_key_present(name):
+            return None
+        try:
+            res = self._metered_llm_generate(
                 lottery_topics.NAME_LLM_SYSTEM,
                 f"lang={self.lang}\nutterance: {(text or '')[:80]}",
                 max_tokens=24,
                 json_mode=False,
+                provider=name,
+                est_tokens=200,
             )
+            if not res:
+                return None
             return lottery_topics.parse_llm_name_reply((res or {}).get("text") or "")
+        except llm_provider.LLMUnavailable:
+            return None
         except Exception:
             return None
 
@@ -945,19 +1186,22 @@ class FreeTalkSession:
         return self._topic_title_spoken
 
     def _translate_topic_title(self, title: str, lang: str) -> str:
-        if not llm_provider.llm_key_present("gemini"):
+        """en/ko 題材翻訳。key_lane に従い（live→gemini_paid）予約・精算・Notion ログを通す。"""
+        name = self._lane_llm_name()
+        if not llm_provider.llm_key_present(name):
             return ""
         try:
-            client = llm_provider.make_llm_client("gemini", http=self._http)
-            if not getattr(client, "key_present", False):
-                return ""
             dest = "English" if lang == "en" else "Korean"
-            res = client.generate(
+            res = self._metered_llm_generate(
                 "Translate the radio topic title into " + dest + ". Reply with ONLY the translation. No quotes.",
                 title[:120],
                 max_tokens=48,
                 json_mode=False,
+                provider=name,
+                est_tokens=120,
             )
+            if not res:
+                return ""
             out = ((res or {}).get("text") or "").strip()
             # かぎ括弧・引用符は両側とも除去（「…」의… のように閉じ側が文中に残る問題）
             out = re.sub(r"[「」『』\"'“”]+", "", out)
@@ -965,6 +1209,8 @@ class FreeTalkSession:
             if re.search(r"[ぁ-んァ-ン一-龥]", out):
                 return ""
             return out[:80]
+        except llm_provider.LLMUnavailable:
+            return ""
         except Exception:
             return ""
 
@@ -1166,6 +1412,19 @@ class FreeTalkSession:
                     "source": "warmup",
                 }
         self.opening_stage = "await_name"
+        self.name_state = "unasked"
+        self._name_candidate = None
+        # live で有料不可なら開始時点で穏やかに締める（無料キーへは落とさない）
+        if self.key_lane == "live":
+            import usage as usage_mod
+            self._apply_llm_mode()
+            paid_ok = (
+                self._llm_is_paid
+                and llm_provider.llm_key_present(self._llm_name)
+                and usage_mod.can_use_llm(True, self._llm_name)[0]
+            )
+            if not paid_ok and not self.wrap_requested:
+                self._soft_close_show("paid_exhausted")
         return self._opening_radio_pack()
 
     def next_chunk(self, listener: str | None = None, *, silence: bool = False,
@@ -1220,6 +1479,7 @@ class FreeTalkSession:
                 just_heard = True
 
         # 開口：名乗り待ち（締め要求中はスキップして締める）
+        # ゲストが言った名前は確認往復なしでそのまま使う。取れないときだけ短く聞き直す。
         if self.opening_stage == "await_name" and not self.wrap_requested:
             if silence and not just_heard:
                 if not self.name_nudged:
@@ -1227,25 +1487,33 @@ class FreeTalkSession:
                     return self._name_nudge_pack()
                 # 2回目の沈黙 → 名前なしで話題へ（『あなた、ですね』は言わない）
                 self._use_default_guest_name()
+                if self.name_state == "unasked":
+                    self.name_state = "rejected"
                 return self._first_question_pack()
             if just_heard:
-                name = self._resolve_guest_name(self._last_listener())
+                raw_name = self._last_listener()
+                name = self._resolve_guest_name(raw_name)
                 if name:
-                    self.guest_name = name
+                    self.confirm_guest_name(name)
                     return self._first_question_pack()
+                # はい／分かった等は名前ではない → もう一度短く聞く
+                if lottery_topics.is_not_a_name(raw_name, self.lang):
+                    self.reject_name_offer(raw_name)
                 if not self.name_nudged:
                     self.name_nudged = True
                     return self._name_nudge_pack()
                 self._use_default_guest_name()
+                if self.name_state not in ("confirmed", "rejected"):
+                    self.name_state = "rejected"
                 return self._first_question_pack()
         elif self.opening_stage == "await_name" and self.wrap_requested:
             self.opening_stage = "done"
 
-        # C5: 開口後でも短い名乗りなら名前を後から採用
+        # C5: 開口後でも短い名乗りならそのまま確定（確認往復なし）
         if just_heard and self.opening_stage == "done" and self._name_is_unset():
             late = self._try_late_name(self._last_listener())
             if late:
-                self.guest_name = late
+                self.confirm_guest_name(late)
 
         wm_early = self.wrap_mode(just_heard_listener=just_heard)
 
@@ -1347,11 +1615,23 @@ class FreeTalkSession:
                 reason="closing_short_only", summary_update=self.summary or "closing",
             )
         if phase == "closing":
-            # ちょうど1回だけ LLM 生成。不合格なら定型（再生成しない）
+            # ちょうど1回だけ LLM 生成。不合格／日本語かな漏れなら定型（再生成しない）
             chunk, ai = self._generate(phase="closing", wrap_mode=wm)
             text = chunk.get("text") or ""
+            if self.lang in ("en", "ko") and self.contains_japanese_kana(text):
+                return self._emit_host(
+                    self._lang_safe_fallback_line(phase="closing"),
+                    phase="closing", invite=False, from_llm=False,
+                    reason="closing_lang_lock", summary_update=self.summary or "closing",
+                )
             verified, ok = self._verify_or_replace_closing(text, allow_template=False)
             if ok and verified:
+                if self.lang in ("en", "ko") and self.contains_japanese_kana(verified):
+                    return self._emit_host(
+                        self._lang_safe_fallback_line(phase="closing"),
+                        phase="closing", invite=False, from_llm=False,
+                        reason="closing_lang_lock", summary_update=self.summary or "closing",
+                    )
                 return self._emit_host(
                     verified, phase="closing", invite=False,
                     from_llm=ai.get("state") == "ok",
@@ -1415,7 +1695,7 @@ class FreeTalkSession:
             return chunk, ai
 
         if self.clock() < self._cooldown_until:
-            # 混雑時: awaiting にせず待ち一言（クールダウン明けに保留答えで再試行）
+            # 混雑時: awaiting を維持した待ち一言（クールダウン明けに保留答えで再試行）
             chunk = self._wait_or_resume_chunk(reason="cooldown", phase=phase)
             state = "llm_retry"
             ai = {"provider": self._llm_name, "state": state, "reason": "cooldown",
@@ -1451,7 +1731,19 @@ class FreeTalkSession:
             ),
             "last_listener": last_listener,
             "short_reply": self._is_short_reply(last_listener),
+            "last_host_question": self.last_host_question(),
+            "short_reply_to_last_question": self.short_reply_to_last_question(last_listener),
+            "short_reply_bind_rule": (
+                "If short_reply_to_last_question is true, treat the guest answer as binding to "
+                "last_host_question (ack/choice). Do not re-ask that question; advance from it."
+            ),
             "receive_phrase": self._receive_phrase(last_listener),
+            "name_state": self.name_state,
+            "guest_facts": list(self.guest_facts),
+            "guest_facts_rule": (
+                "Never assert guest_facts with status unconfirmed as fact. "
+                "Only confirmed may be treated as known. denied must not be reused as premise."
+            ),
             "confirmed_guest_words": list(self._stt_confirmed_terms),
             "rejected_stt_words": list(self._rejected_stt_terms),
             "preferred_guest_words": list(self._preferred_guest_terms),
@@ -1466,16 +1758,51 @@ class FreeTalkSession:
             "sfx_allowlist": list(ai_sfx_mod.ALLOWLIST),
             "sfx_hint": "Return sfx=none unless a clear match. App may still skip playback.",
         }, ensure_ascii=False)
+        reserved_yen = 0.0
         try:
             if self.calls >= self.max_calls:
                 raise llm_provider.LLMUnavailable("cap")
+            # 呼び出し前に推定円を予約（有料のみ）。失敗したら呼び出し中止。
+            # 見積: 入力〜600 + 出力〜400 + 思考〜500（Flash-Lite 短返事想定）
+            try:
+                ok_r, reason_r, reserved_yen = usage_mod.reserve_llm(
+                    self._llm_is_paid, self._llm_name, est_tokens=1500,
+                )
+                if not ok_r:
+                    raise llm_provider.LLMUnavailable(reason_r or "monthly_budget")
+            except llm_provider.LLMUnavailable:
+                raise
+            except Exception as ex:
+                raise llm_provider.LLMUnavailable("server", f"reserve_failed:{type(ex).__name__}")
             res, style_info = self._request_chunk(user, phase)
             self.calls += 1
-            tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
+            tin = int(res.get("tin") or 0)
+            # tout は candidates + thoughts（GeminiClient が合算済み）。無ければ足す。
+            thoughts = int(res.get("thoughts_tokens") or 0)
+            cand = res.get("candidates_tokens")
+            if res.get("tout") is not None:
+                tout = int(res.get("tout") or 0)
+            elif cand is not None or thoughts:
+                tout = int(cand or 0) + thoughts
+            else:
+                tout = 0
+            cached_tin = int(res.get("cached_tin") or 0)
+            tokens = tin + tout
             try:
-                usage_mod.record_llm(self._llm_is_paid, self._llm_name, tokens)
+                usage_mod.settle_llm(
+                    self._llm_is_paid, self._llm_name,
+                    reserved_yen=reserved_yen, tin=tin, tout=tout, tokens=tokens,
+                    cached_tin=cached_tin, failed=False,
+                )
+                reserved_yen = 0.0
             except Exception:
-                pass
+                try:
+                    usage_mod.record_llm(
+                        self._llm_is_paid, self._llm_name, tokens,
+                        tin=tin, tout=tout, cached_tin=cached_tin,
+                    )
+                except Exception:
+                    pass
             try:
                 import usage_log as _ulog
                 if self.session_id:
@@ -1486,7 +1813,7 @@ class FreeTalkSession:
                         tokens=tokens,
                         model=str(res.get("model") or ""),
                         tin=res.get("tin"),
-                        tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
+                        tout=tout,
                         thoughts=res.get("thoughts_tokens"),
                         candidates=res.get("candidates_tokens"),
                         fallback=False,
@@ -1495,6 +1822,7 @@ class FreeTalkSession:
             except Exception:
                 pass
             self._llm_fail_streak = 0
+            self._server_retry_used = 0
             self._pending_llm_retry = False
             self._llm_wait_streak = 0
             raw = res.get("text") or ""
@@ -1506,92 +1834,115 @@ class FreeTalkSession:
                 chunk, user=user, phase=phase, style_info=style_info, label_base=label_base,
                 res=res, paid=self._llm_is_paid,
             )
+            # en/ko: 日本語かな漏れ → 予算内なら1回だけ再生成、だめなら純 en/ko 定型
+            chunk, lang_extra = self._guard_japanese_leak_in_chunk(
+                chunk, user=user, phase=phase, style_info=style_info, label_base=label_base,
+            )
             _ = reply_guard  # imported for safety stack / future hooks
             ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
                   "label": "AI: " + label_base, "model": res.get("model"),
                   "latency_ms": res.get("latency_ms"), "paid": self._llm_is_paid,
-                  "escalated": self.llm_escalated and self.cost_mode == "auto"}
+                  "key_lane": self.key_lane, "escalated": False,
+                  "llm_regen": int(getattr(self, "llm_regen", 0) or 0)}
             if ai_extra:
                 ai.update(ai_extra)
+            if lang_extra:
+                ai.update(lang_extra)
             self.last_ai = ai
             return chunk, ai
         except llm_provider.LLMUnavailable as e:
+            # 予約解放
+            if reserved_yen:
+                try:
+                    usage_mod.settle_llm(
+                        self._llm_is_paid, self._llm_name,
+                        reserved_yen=reserved_yen, failed=True,
+                    )
+                except Exception:
+                    pass
+                reserved_yen = 0.0
+            self.calls += 1
+            self.note_llm_failure(e.reason)
+
+            # 402 resource_exhausted → 有料リトライせずソフトクローズ
+            if e.reason == "resource_exhausted":
+                self._soft_close_show("resource_exhausted")
+                chunk = {
+                    "text": self._soft_closing(),
+                    "phase": "closing",
+                    "invite": False,
+                    "lang": self.lang,
+                    "summary_update": self.summary or "closing",
+                }
+                ai = {"provider": self._llm_name, "state": "fallback", "reason": "resource_exhausted",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 枠なし（締め）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane, "wrap_requested": True}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 429 → 一時待ち（live/dev とも mark_exhausted しない。402/残高枯渇のみ締め）
             if e.reason == "rate_limit":
                 self._cooldown_until = self.clock() + llm_provider.COOLDOWN_SEC
+                chunk = self._wait_or_resume_chunk(reason="rate_limit", phase=phase)
+                ai = {"provider": self._llm_name, "state": "llm_retry", "reason": "rate_limit",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 待ち（混雑）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 5xx → 限定再試行（同じキーレーン・別プロバイダへは行かない）
+            if e.reason == "server" and self._server_retry_used < SERVER_RETRY_LIMIT:
+                self._server_retry_used += 1
+                self.llm_regen += 1
                 try:
-                    usage_mod.mark_exhausted(self._llm_name)
+                    if self._llm_is_paid:
+                        usage_mod.record_llm(True, self._llm_name, tokens=0, regen=True)
                 except Exception:
                     pass
                 try:
-                    import usage_log as _ulog
-                    if self.session_id:
-                        _ulog.flush_cap(self.session_id, memo=f"llm_rate_limit:{self._llm_name}")
-                except Exception:
-                    pass
-            self.calls += 1
-            # 無料失敗 → 自動モードなら有料へ。有料失敗 → 無料へ戻す
-            if not self._llm_is_paid and self._can_escalate():
-                if self.note_llm_failure(e.reason):
-                    # 昇格できたので有料でもう一度だけ試す
-                    try:
-                        res, style_info = self._request_chunk(user, phase)
-                        tokens = int(res.get("tin") or 0) + int(res.get("tout") or 0)
-                        try:
-                            usage_mod.record_llm(True, self._llm_name, tokens)
-                        except Exception:
-                            pass
-                        try:
-                            import usage_log as _ulog
-                            if self.session_id:
-                                _ulog.note_llm(
-                                    self.session_id, paid=True, provider=self._llm_name,
-                                    tokens=tokens, model=str(res.get("model") or ""),
-                                    tin=res.get("tin"),
-                                    tout=res.get("candidates_tokens") if res.get("candidates_tokens") is not None else res.get("tout"),
-                                    thoughts=res.get("thoughts_tokens"),
-                                    candidates=res.get("candidates_tokens"),
-                                    fallback=True,
-                                    usage_kind=str(res.get("usage_kind") or "measured"),
-                                )
-                        except Exception:
-                            pass
-                        raw = res.get("text") or ""
-                        chunk = self._parse_chunk(raw, fallback_phase=phase)
-                        chunk["text"] = self._clean_speech(chunk["text"])
-                        if chunk["text"]:
-                            chunk, ai_extra = self._apply_unclear_word_gate(
-                                chunk, user=user, phase=phase, style_info=style_info,
-                                label_base=llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name),
-                                res=res, paid=True,
-                            )
-                            ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls,
-                                  "max_calls": self.max_calls, "label": "AI: " + llm_provider.BADGE_NAMES.get(self._llm_name, self._llm_name),
-                                  "model": res.get("model"), "latency_ms": res.get("latency_ms"),
-                                  "paid": True, "escalated": True}
-                            if ai_extra:
-                                ai.update(ai_extra)
-                            self.last_ai = ai
-                            self._llm_fail_streak = 0
-                            return chunk, ai
-                    except llm_provider.LLMUnavailable:
-                        pass
-            elif self._llm_is_paid:
-                self._notice("paid_exhausted")
-                self.llm_escalated = False if self.cost_mode == "auto" else self.llm_escalated
-                self._llm_name = self.llm_free if llm_provider.llm_key_present(self.llm_free) else "mock"
-                self._llm_is_paid = False
-                self._client = llm_provider.make_llm_client(self._llm_name, http=self._http, model=self._model)
-            else:
-                self.note_llm_failure(e.reason)
-            # 無料キーのみ: クールダウン外ならその場で1回バックオフ再試行
-            if (
-                not self._llm_is_paid
-                and self._llm_name == "gemini"
-                and self.clock() >= self._cooldown_until
-                and e.reason != "cap"
-            ):
-                try:
+                    ok_r, _, reserved_yen = usage_mod.reserve_llm(
+                        self._llm_is_paid, self._llm_name, est_tokens=1500,
+                    )
+                    if not ok_r:
+                        raise llm_provider.LLMUnavailable("monthly_budget")
                     res2, style2 = self._request_chunk(user, phase)
+                    tin2 = int(res2.get("tin") or 0)
+                    thoughts2 = int(res2.get("thoughts_tokens") or 0)
+                    cand2 = res2.get("candidates_tokens")
+                    if res2.get("tout") is not None:
+                        tout2 = int(res2.get("tout") or 0)
+                    elif cand2 is not None or thoughts2:
+                        tout2 = int(cand2 or 0) + thoughts2
+                    else:
+                        tout2 = 0
+                    cached2 = int(res2.get("cached_tin") or 0)
+                    tokens2 = tin2 + tout2
+                    usage_mod.settle_llm(
+                        self._llm_is_paid, self._llm_name,
+                        reserved_yen=reserved_yen, tin=tin2, tout=tout2,
+                        tokens=tokens2, cached_tin=cached2, failed=False, regen=False,
+                    )
+                    reserved_yen = 0.0
+                    try:
+                        import usage_log as _ulog
+                        if self.session_id:
+                            _ulog.note_llm(
+                                self.session_id,
+                                paid=self._llm_is_paid,
+                                provider=self._llm_name,
+                                tokens=tokens2,
+                                model=str(res2.get("model") or ""),
+                                tin=res2.get("tin"),
+                                tout=tout2,
+                                thoughts=res2.get("thoughts_tokens"),
+                                candidates=res2.get("candidates_tokens"),
+                                fallback=False,
+                                usage_kind=str(res2.get("usage_kind") or "measured"),
+                            )
+                    except Exception:
+                        pass
                     raw2 = res2.get("text") or ""
                     chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
                     chunk2["text"] = self._clean_speech(chunk2["text"])
@@ -1601,13 +1952,79 @@ class FreeTalkSession:
                         ai = {**style2, "provider": self._llm_name, "state": "ok", "calls": self.calls,
                               "max_calls": self.max_calls,
                               "label": "AI: " + label_base, "model": res2.get("model"),
-                              "latency_ms": res2.get("latency_ms"), "paid": False,
+                              "latency_ms": res2.get("latency_ms"), "paid": self._llm_is_paid,
+                              "retried": True, "key_lane": self.key_lane,
+                              "llm_regen": self.llm_regen}
+                        self.last_ai = ai
+                        return chunk2, ai
+                except llm_provider.LLMUnavailable as e2:
+                    if reserved_yen:
+                        try:
+                            usage_mod.settle_llm(
+                                self._llm_is_paid, self._llm_name,
+                                reserved_yen=reserved_yen, failed=True,
+                            )
+                        except Exception:
+                            pass
+                        reserved_yen = 0.0
+                    # 5xx 再試行中の 402 / 残高枯渇 → 穏やかな締め
+                    if e2.reason == "resource_exhausted":
+                        self._soft_close_show("resource_exhausted")
+                        chunk = {
+                            "text": self._soft_closing(),
+                            "phase": "closing",
+                            "invite": False,
+                            "lang": self.lang,
+                            "summary_update": self.summary or "closing",
+                        }
+                        ai = {"provider": self._llm_name, "state": "fallback",
+                              "reason": "resource_exhausted",
+                              "calls": self.calls, "max_calls": self.max_calls,
+                              "label": "AI: 枠なし（締め）", "paid": self._llm_is_paid,
+                              "key_lane": self.key_lane, "wrap_requested": True,
                               "retried": True}
+                        self.last_ai = ai
+                        return chunk, ai
+                # 再試行失敗 → ソフトメッセージ
+                chunk = self._wait_or_resume_chunk(reason="server", phase=phase)
+                ai = {"provider": self._llm_name, "state": "llm_retry", "reason": "server",
+                      "calls": self.calls, "max_calls": self.max_calls,
+                      "label": "AI: 待ち（通信エラー）", "paid": self._llm_is_paid,
+                      "key_lane": self.key_lane}
+                self.last_ai = ai
+                return chunk, ai
+
+            # 有料枯渇時は通知のみ（キーレーンは維持・ミッド昇格なし）
+            if self._llm_is_paid and e.reason in ("daily_cap", "monthly_budget", "quota", "auth"):
+                self._notice("paid_exhausted")
+
+            # 無料キーのみ: クールダウン外ならその場で1回バックオフ再試行（昇格なし）
+            if (
+                not self._llm_is_paid
+                and self._llm_name == "gemini"
+                and self.clock() >= self._cooldown_until
+                and e.reason not in ("cap", "resource_exhausted", "rate_limit")
+            ):
+                try:
+                    res2, style2 = self._request_chunk(user, phase)
+                    raw2 = res2.get("text") or ""
+                    chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
+                    chunk2["text"] = self._clean_speech(chunk2["text"])
+                    if chunk2["text"]:
+                        self._pending_llm_retry = False
+                        self._llm_wait_streak = 0
+                        self.llm_regen += 1
+                        ai = {**style2, "provider": self._llm_name, "state": "ok", "calls": self.calls,
+                              "max_calls": self.max_calls,
+                              "label": "AI: " + label_base, "model": res2.get("model"),
+                              "latency_ms": res2.get("latency_ms"), "paid": False,
+                              "retried": True, "key_lane": self.key_lane,
+                              "llm_regen": self.llm_regen}
                         self.last_ai = ai
                         return chunk2, ai
                 except llm_provider.LLMUnavailable:
                     pass
-            # 失敗時は awaiting にせず待ち／定型再開（止まらない）
+            # 失敗時は awaiting 維持の待ち／定型再開（止まらない）
             if self._llm_name == "mock":
                 chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
                 state = "fallback"
@@ -1618,7 +2035,7 @@ class FreeTalkSession:
                 label = "AI: 待ち（%s）" % llm_provider.FALLBACK_NOTE.get(e.reason, e.reason)
             ai = {"provider": self._llm_name, "state": state, "reason": e.reason,
                   "calls": self.calls, "max_calls": self.max_calls,
-                  "label": label, "paid": self._llm_is_paid}
+                  "label": label, "paid": self._llm_is_paid, "key_lane": self.key_lane}
             self.last_ai = ai
             return chunk, ai
 
@@ -1768,11 +2185,9 @@ class FreeTalkSession:
             return False
         if s in self._unclear_flagged_utterances:
             return False
-        # 未確認の誤認識語を含む発話は締めに使わない
-        for bad in self._rejected_stt_terms:
-            if bad and bad in s and not any(
-                good and good in s for good in self._preferred_guest_terms
-            ):
+        # 未確認の誤認識語を含む発話は締めに使わない（対応する訂正語があれば OK）
+        for bad, good in self._stt_corrections.items():
+            if bad and bad in s and not (good and good in s):
                 return False
         if self._stt_pending_confirm and self._stt_pending_confirm in s:
             if self._stt_pending_confirm not in self._stt_confirmed_terms:
@@ -2011,7 +2426,7 @@ class FreeTalkSession:
         return False
 
     def _verify_or_replace_closing(self, text: str, *, allow_template: bool = True) -> tuple[str, bool]:
-        """LLM締めを基本採用。固有・具体の創作断定だけ不合格。
+        """LLM締めを基本採用。固有・具体の創作断定・en/ko の日本語かな漏れは不合格。
 
         Returns (text, ok). ok=False なら呼び出し側で定型へ（再生成しない）。
         """
@@ -2023,18 +2438,25 @@ class FreeTalkSession:
         raw = self._strip_closing_questions((text or "").strip())
         if not raw:
             return "", False
+        if self.lang in ("en", "ko") and self.contains_japanese_kana(raw):
+            return raw, False
         if self._closing_invents_ungrounded_facts(raw):
             return raw, False
         return raw, True
 
     def _soft_closing(self) -> str:
-        """定型締め。引用するなら内容のあるゲスト全文のみ（否定・未確認誤認識は不可）。"""
+        """定型締め。引用するなら内容のあるゲスト全文のみ（否定・未確認誤認識は不可）。
+
+        en/ko では引用に日本語かなが混ざる場合は中立締めへ（R15）。
+        """
         if self._guest_only_short_or_negation():
             return self._neutral_closing()
         crumb = self._best_guest_crumb()
         if crumb and (self._is_negation_utterance(crumb) or crumb in self._unclear_flagged_utterances):
             crumb = ""
         lang = self.lang
+        if lang in ("en", "ko") and crumb and self.contains_japanese_kana(crumb):
+            crumb = ""
         if lang == "en":
             if crumb:
                 return f"You said “{crumb}” — I'll hold onto that. That's all for today. Thanks for listening."
@@ -2326,12 +2748,137 @@ class FreeTalkSession:
         # 全部質問なら礼だけ
         return self._soft_closing()
 
-    def _wait_please_line(self) -> str:
+    @staticmethod
+    def contains_japanese_kana(text: str) -> bool:
+        """ひらがな・カタカナの有無（en/ko 番組の言語漏れ検出用）。"""
+        return bool(_JA_KANA_RE.search(text or ""))
+
+    def _lang_safe_fallback_line(self, *, phase: str = "react") -> str:
+        """en/ko で日本語ゼロの定型。締めは中立お礼、それ以外は短い質問。"""
+        if phase == "closing":
+            return self._neutral_closing()
         if self.lang == "en":
-            return "One moment — please wait a second."
+            return "What else comes to mind for you right now?"
         if self.lang == "ko":
-            return "잠깐만 기다려 주세요."
-        return "少し待ってくださいね。"
+            return "지금 떠오르는 건 뭐예요?"
+        return "いま、思い浮かぶことはありますか？"
+
+    def _guard_japanese_leak_in_chunk(
+        self, chunk: dict, *, user: str, phase: str, style_info: dict, label_base: str,
+    ) -> tuple[dict, dict]:
+        """en/ko 生成文にかな漏れがあれば、予算内1回再生成 → だめなら純 en/ko。
+
+        closing は呼び出し側で定型フォールバックするため、ここでは検出のみ（再生成しない）。
+        """
+        text = (chunk or {}).get("text") or ""
+        if self.lang not in ("en", "ko") or not self.contains_japanese_kana(text):
+            return chunk, {}
+        if phase == "closing":
+            # closing 経路で定型置換。ここではフラグだけ残す。
+            return chunk, {"lang_leak": True, "lang_leak_action": "closing_fallback"}
+        # 通常ターン: まだ再生成していなければ1回だけ（reserve→settle→note_llm）
+        if int(getattr(self, "llm_regen", 0) or 0) < 1:
+            try:
+                import usage as usage_mod
+                self.llm_regen += 1
+                if self._llm_is_paid:
+                    try:
+                        usage_mod.record_llm(True, self._llm_name, tokens=0, regen=True)
+                    except Exception:
+                        pass
+                # ユーザー JSON に言語ロック再指示を足す
+                try:
+                    payload = json.loads(user)
+                except Exception:
+                    payload = {}
+                payload["lang_lock_retry"] = (
+                    "Previous host line leaked Japanese. Rewrite entirely in "
+                    f"{self.lang} with ZERO Japanese kana/kanji. Show name: "
+                    + ("Tea Tender" if self.lang == "en" else "티텐더")
+                )
+                user2 = json.dumps(payload, ensure_ascii=False)
+                reserved2 = 0.0
+                try:
+                    ok_r, _, reserved2 = usage_mod.reserve_llm(
+                        self._llm_is_paid, self._llm_name, est_tokens=1500,
+                    )
+                    if not ok_r:
+                        raise llm_provider.LLMUnavailable("monthly_budget")
+                    res2, style2 = self._request_chunk(user2, phase)
+                    self.calls += 1
+                    tin2 = int(res2.get("tin") or 0)
+                    thoughts2 = int(res2.get("thoughts_tokens") or 0)
+                    cand2 = res2.get("candidates_tokens")
+                    if res2.get("tout") is not None:
+                        tout2 = int(res2.get("tout") or 0)
+                    elif cand2 is not None or thoughts2:
+                        tout2 = int(cand2 or 0) + thoughts2
+                    else:
+                        tout2 = 0
+                    cached2 = int(res2.get("cached_tin") or 0)
+                    tokens2 = tin2 + tout2
+                    usage_mod.settle_llm(
+                        self._llm_is_paid, self._llm_name,
+                        reserved_yen=reserved2, tin=tin2, tout=tout2,
+                        tokens=tokens2, cached_tin=cached2, failed=False,
+                    )
+                    reserved2 = 0.0
+                    try:
+                        import usage_log as _ulog
+                        if self.session_id:
+                            _ulog.note_llm(
+                                self.session_id,
+                                paid=self._llm_is_paid,
+                                provider=self._llm_name,
+                                tokens=tokens2,
+                                model=str(res2.get("model") or ""),
+                                tin=res2.get("tin"),
+                                tout=tout2,
+                                thoughts=res2.get("thoughts_tokens"),
+                                candidates=res2.get("candidates_tokens"),
+                                fallback=False,
+                                usage_kind=str(res2.get("usage_kind") or "measured"),
+                            )
+                    except Exception:
+                        pass
+                    raw2 = res2.get("text") or ""
+                    chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
+                    chunk2["text"] = self._clean_speech(chunk2["text"])
+                    if chunk2.get("text") and not self.contains_japanese_kana(chunk2["text"]):
+                        return chunk2, {
+                            "lang_leak": True, "lang_leak_action": "regenerated",
+                            "retried": True, "llm_regen": self.llm_regen,
+                            **(style2 or {}),
+                        }
+                except Exception:
+                    if reserved2:
+                        try:
+                            usage_mod.settle_llm(
+                                self._llm_is_paid, self._llm_name,
+                                reserved_yen=reserved2, failed=True,
+                            )
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+        # 再生成済み／失敗 → 純 en/ko
+        out = dict(chunk)
+        out["text"] = self._lang_safe_fallback_line(phase=phase or "react")
+        out["invite"] = True
+        return out, {
+            "lang_leak": True, "lang_leak_action": "fallback",
+            "llm_regen": int(getattr(self, "llm_regen", 0) or 0),
+            "state": "template_override",
+            "reason": "lang_lock",
+        }
+
+    def _wait_please_line(self) -> str:
+        """混雑待ち一言。連続同一を避けるため streak でローテ。"""
+        lines = _WAIT_PLEASE_LINES.get(self.lang) or _WAIT_PLEASE_LINES["ja"]
+        streak = max(0, int(getattr(self, "_llm_wait_streak", 0) or 0))
+        # streak は呼び出し前に増える想定なので、直前の index とずらす
+        idx = (streak - 1) % len(lines) if streak > 0 else 0
+        return lines[idx]
 
     def _resume_after_llm_fail_line(self) -> str:
         """再試行も失敗したときだけの短い定型質問。"""
@@ -2342,14 +2889,14 @@ class FreeTalkSession:
         return "少し待ちました。いま、思い浮かぶことはありますか？"
 
     def _wait_or_resume_chunk(self, *, reason: str, phase: str = "react") -> dict:
-        """失敗時: awaiting にせず待ち一言。ゲスト返答は turns に残し、次回で再試行。"""
+        """一時的 429/5xx: awaiting を維持したまま待ち一言。文言はローテ。"""
         self._llm_wait_streak = (self._llm_wait_streak or 0) + 1
         self._pending_llm_retry = True
         self._pending_retry_phase = phase or "react"
         return {
             "text": self._wait_please_line(),
             "phase": "develop",
-            "invite": False,  # awaiting_guest にしない
+            "invite": True,  # awaiting_guest を落とさない（R4）
             "summary_update": self.summary or "wait",
             "sfx": "none",
             "sfx_reason": reason,
@@ -2378,6 +2925,8 @@ class FreeTalkSession:
             term = self._stt_pending_confirm
             if term and term not in self._stt_confirmed_terms:
                 self._stt_confirmed_terms.append(term)
+            if term:
+                self._upsert_guest_fact(term, "confirmed")
             self._stt_pending_confirm = None
             return
         patterns = (
@@ -2399,10 +2948,7 @@ class FreeTalkSession:
                 if n != pending and n not in (self.guest_name or "") and not re.fullmatch(
                     r"(音|声|sound|noise|소리)", n, re.I,
                 ):
-                    if pending not in self._rejected_stt_terms:
-                        self._rejected_stt_terms.append(pending)
-                    if n not in self._preferred_guest_terms:
-                        self._preferred_guest_terms.append(n)
+                    self._note_stt_correction(pending, n)
                     self._stt_pending_confirm = None
                     if n not in self._stt_confirmed_terms:
                         self._stt_confirmed_terms.append(n)
@@ -2424,10 +2970,12 @@ class FreeTalkSession:
                     bad, good = g1, g2
             bad = (bad or "")[:40]
             good = (good or "")[:40]
-            if bad and bad not in self._rejected_stt_terms:
-                self._rejected_stt_terms.append(bad)
-            if good and good not in self._preferred_guest_terms:
-                self._preferred_guest_terms.append(good)
+            if bad:
+                self._upsert_guest_fact(bad, "denied")
+            if good:
+                self._upsert_guest_fact(good, "confirmed")
+            if bad:
+                self._note_stt_correction(bad, good)
             if good and good not in self._stt_confirmed_terms:
                 self._stt_confirmed_terms.append(good)
             self._stt_pending_confirm = None
@@ -2622,6 +3170,7 @@ class FreeTalkSession:
         whole = bool(guest) and (surface == guest or unclear.strip() == guest)
         if quotes_ok and not whole:
             self._stt_pending_confirm = surface
+            self._upsert_guest_fact(surface, "unconfirmed")
             if guest and guest not in self._unclear_flagged_utterances:
                 self._unclear_flagged_utterances.append(guest)
             return {**chunk, "unclear_word": surface}, extra
@@ -2630,6 +3179,7 @@ class FreeTalkSession:
         if llm_text and re.search(r"[？?]", llm_text):
             soft = self._fix_quoted_surfaces_to_guest(llm_text, guest)
             self._stt_pending_confirm = surface
+            self._upsert_guest_fact(surface, "unconfirmed")
             if guest and guest not in self._unclear_flagged_utterances:
                 self._unclear_flagged_utterances.append(guest)
             return {
@@ -2641,6 +3191,7 @@ class FreeTalkSession:
         # 空／無効なときだけ単語引用の確認問い（定型）
         fixed = self._stt_confirm_question(surface)
         self._stt_pending_confirm = surface
+        self._upsert_guest_fact(surface, "unconfirmed")
         if guest and guest not in self._unclear_flagged_utterances:
             self._unclear_flagged_utterances.append(guest)
         self._mark_template_override("unclear_word_template")
@@ -2706,9 +3257,8 @@ class FreeTalkSession:
                 # 確認済みなら問いを続けさせない → 表面だけ直し、定型にはしない
                 pass
 
-        for bad in self._rejected_stt_terms:
+        for bad, good in list(self._stt_corrections.items()):
             if bad and bad in raw and not self._is_confirming_question_about(raw, bad):
-                good = (self._preferred_guest_terms[-1] if self._preferred_guest_terms else "")
                 if good and good in guest:
                     # 定型『X、ですね』は使わず、拒否語を訂正語に置換して LLM 文を活かす
                     raw2 = raw.replace(bad, good)
@@ -2827,14 +3377,14 @@ class FreeTalkSession:
             if stt_over and from_llm and not llm_ok:
                 self._mark_template_override("template_override")
             text = self._sanitize_speech_brackets(text)
-            # ゲストがホストに聞いたとき: 無効 LLM のみ定型でかわす
+            # ゲストがホストに聞いたとき: 正常 LLM 出力でも個人的好み・架空体験をかわす
             if (
-                not llm_ok
-                and self._guest_asked_about_host()
+                self._guest_asked_about_host()
                 and self._host_claims_personal_experience(text)
             ):
                 text = self._deflect_host_self_ask()
-                self._mark_template_override("template_override")
+                if from_llm:
+                    self._mark_template_override("template_override")
             text = self._avoid_repeat_host_line(text)
         if phase == "closing":
             if not from_llm:
@@ -2851,9 +3401,17 @@ class FreeTalkSession:
                     self._mark_template_override("closing_template")
             invite = False
         ai = dict(self.last_ai)
+        # en/ko 最終ガード（emit 直前）
+        if self.lang in ("en", "ko") and self.contains_japanese_kana(text):
+            text = self._lang_safe_fallback_line(phase=phase)
+            if from_llm:
+                self._mark_template_override("lang_lock")
+            invite = bool(invite) if phase != "closing" else False
+            if phase != "closing":
+                invite = True
         _tmpl_states = (
             "llm_retry_template", "closing_template", "closing_short_only",
-            "template_override", "unclear_word_template",
+            "closing_lang_lock", "template_override", "unclear_word_template", "lang_lock",
         )
         if reason and not from_llm:
             ai["state"] = reason if reason in _tmpl_states else (
@@ -2988,6 +3546,7 @@ class FreeTalkSession:
                 "ai_sfx": decision,
                 "hum": self._last_hum_decision,
             },
+            **self._conversation_state_fields(),
             **self._timing_fields(),
         }
         if commit:
@@ -3011,6 +3570,7 @@ class FreeTalkSession:
             self.turns.append({"role": "host", "text": host_text, "phase": self.phase})
             self._remember_host_questions(host_text)
         pack["host_questions_asked"] = list(self.host_questions)
+        pack.update(self._conversation_state_fields())
         if pack.get("phase") == "closing":
             self.done = True
             pack["done"] = True
