@@ -46,7 +46,8 @@ class SpokenShowNameTests(unittest.TestCase):
         self.assertIn("never the Latin spelling", SYSTEM_PROMPT)
         # プロンプトは禁止例として引用する（生成させないための文面）
         self.assertIn('Do NOT write "teatender の時間です"', SYSTEM_PROMPT)
-        self.assertIn("never \"teatender\"", SYSTEM_PROMPT)
+        self.assertIn("teatender", SYSTEM_PROMPT)
+        self.assertIn("never Latin", SYSTEM_PROMPT)
 
 
 class RadioOpeningAllModesTests(unittest.TestCase):

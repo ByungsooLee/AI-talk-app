@@ -172,19 +172,32 @@ class NegationConstraintTests(unittest.TestCase):
 
 
 class LlmFailDoesNotStallTests(unittest.TestCase):
-    def test_wait_please_is_not_awaiting_guest(self):
+    def test_wait_please_keeps_awaiting_guest(self):
+        """一時的 429/5xx の待ち一言は awaiting を落とさない（R4）。"""
         s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")
         s.start()
         from tests.freetalk_helpers import give_name
         give_name(s, "みどり")
         chunk = s._wait_or_resume_chunk(reason="rate_limit", phase="react")
-        self.assertFalse(chunk.get("invite"))
+        self.assertTrue(chunk.get("invite"))
         self.assertTrue(s._pending_llm_retry)
         pack = s._emit_host(
-            chunk["text"], phase=chunk["phase"], invite=False, from_llm=False, reason="rate_limit",
+            chunk["text"], phase=chunk["phase"], invite=True, from_llm=False, reason="rate_limit",
         )
-        self.assertFalse(pack.get("awaiting_guest"))
+        self.assertTrue(pack.get("awaiting_guest"))
         self.assertNotEqual((pack.get("ai") or {}).get("state"), "ok")
+
+    def test_consecutive_wait_lines_rotate(self):
+        """連続 llm_retry で同じ待ち文言が続かない（R6）。"""
+        s = FreeTalkSession(SONG, lang="en", llm="gemini", lottery=False, cost_mode="free")
+        a = s._wait_or_resume_chunk(reason="rate_limit", phase="react")["text"]
+        b = s._wait_or_resume_chunk(reason="server", phase="react")["text"]
+        self.assertNotEqual(a, b)
+        self.assertTrue(a.strip())
+        self.assertTrue(b.strip())
+        # かな漏れなし
+        self.assertFalse(s.contains_japanese_kana(a))
+        self.assertFalse(s.contains_japanese_kana(b))
 
     def test_pending_retry_then_template_state(self):
         s = FreeTalkSession(SONG, lang="ja", llm="gemini", lottery=False, cost_mode="free")

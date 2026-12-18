@@ -46,6 +46,26 @@ ESCALATE_FAIL_THRESHOLD = 2  # 互換のため残す（自動昇格は無効）
 KEY_LANES = ("dev", "live")
 # 5xx の同一ターン再試行上限（有料キーへの切替はしない）
 SERVER_RETRY_LIMIT = 1
+# en/ko 番組での日本語かな漏れ検出（ひらがな・カタカナ）
+_JA_KANA_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
+# 混雑待ち一言（連続同一を避けるためローテ）
+_WAIT_PLEASE_LINES = {
+    "ja": (
+        "少し待ってくださいね。",
+        "いま混み合っています。少しだけお待ちを。",
+        "通信が遅れています。もう少々だけ。",
+    ),
+    "en": (
+        "One moment — please wait a second.",
+        "Hang on a second — still catching up.",
+        "Just a moment more, please.",
+    ),
+    "ko": (
+        "잠깐만 기다려 주세요.",
+        "잠깐만요. 조금만 기다려 주세요.",
+        "통신이 늦어요. 조금만 더요.",
+    ),
+}
 
 ESCALATE_NOTICE = {
     "llm_cap": {
@@ -1441,11 +1461,23 @@ class FreeTalkSession:
                 reason="closing_short_only", summary_update=self.summary or "closing",
             )
         if phase == "closing":
-            # ちょうど1回だけ LLM 生成。不合格なら定型（再生成しない）
+            # ちょうど1回だけ LLM 生成。不合格／日本語かな漏れなら定型（再生成しない）
             chunk, ai = self._generate(phase="closing", wrap_mode=wm)
             text = chunk.get("text") or ""
+            if self.lang in ("en", "ko") and self.contains_japanese_kana(text):
+                return self._emit_host(
+                    self._lang_safe_fallback_line(phase="closing"),
+                    phase="closing", invite=False, from_llm=False,
+                    reason="closing_lang_lock", summary_update=self.summary or "closing",
+                )
             verified, ok = self._verify_or_replace_closing(text, allow_template=False)
             if ok and verified:
+                if self.lang in ("en", "ko") and self.contains_japanese_kana(verified):
+                    return self._emit_host(
+                        self._lang_safe_fallback_line(phase="closing"),
+                        phase="closing", invite=False, from_llm=False,
+                        reason="closing_lang_lock", summary_update=self.summary or "closing",
+                    )
                 return self._emit_host(
                     verified, phase="closing", invite=False,
                     from_llm=ai.get("state") == "ok",
@@ -1509,7 +1541,7 @@ class FreeTalkSession:
             return chunk, ai
 
         if self.clock() < self._cooldown_until:
-            # 混雑時: awaiting にせず待ち一言（クールダウン明けに保留答えで再試行）
+            # 混雑時: awaiting を維持した待ち一言（クールダウン明けに保留答えで再試行）
             chunk = self._wait_or_resume_chunk(reason="cooldown", phase=phase)
             state = "llm_retry"
             ai = {"provider": self._llm_name, "state": state, "reason": "cooldown",
@@ -1648,6 +1680,10 @@ class FreeTalkSession:
                 chunk, user=user, phase=phase, style_info=style_info, label_base=label_base,
                 res=res, paid=self._llm_is_paid,
             )
+            # en/ko: 日本語かな漏れ → 予算内なら1回だけ再生成、だめなら純 en/ko 定型
+            chunk, lang_extra = self._guard_japanese_leak_in_chunk(
+                chunk, user=user, phase=phase, style_info=style_info, label_base=label_base,
+            )
             _ = reply_guard  # imported for safety stack / future hooks
             ai = {**style_info, "provider": self._llm_name, "state": "ok", "calls": self.calls, "max_calls": self.max_calls,
                   "label": "AI: " + label_base, "model": res.get("model"),
@@ -1656,6 +1692,8 @@ class FreeTalkSession:
                   "llm_regen": int(getattr(self, "llm_regen", 0) or 0)}
             if ai_extra:
                 ai.update(ai_extra)
+            if lang_extra:
+                ai.update(lang_extra)
             self.last_ai = ai
             return chunk, ai
         except llm_provider.LLMUnavailable as e:
@@ -1819,7 +1857,7 @@ class FreeTalkSession:
                         return chunk2, ai
                 except llm_provider.LLMUnavailable:
                     pass
-            # 失敗時は awaiting にせず待ち／定型再開（止まらない）
+            # 失敗時は awaiting 維持の待ち／定型再開（止まらない）
             if self._llm_name == "mock":
                 chunk = self._mock_chunk(phase, wrap_mode=wrap_mode)
                 state = "fallback"
@@ -2223,7 +2261,7 @@ class FreeTalkSession:
         return False
 
     def _verify_or_replace_closing(self, text: str, *, allow_template: bool = True) -> tuple[str, bool]:
-        """LLM締めを基本採用。固有・具体の創作断定だけ不合格。
+        """LLM締めを基本採用。固有・具体の創作断定・en/ko の日本語かな漏れは不合格。
 
         Returns (text, ok). ok=False なら呼び出し側で定型へ（再生成しない）。
         """
@@ -2235,18 +2273,25 @@ class FreeTalkSession:
         raw = self._strip_closing_questions((text or "").strip())
         if not raw:
             return "", False
+        if self.lang in ("en", "ko") and self.contains_japanese_kana(raw):
+            return raw, False
         if self._closing_invents_ungrounded_facts(raw):
             return raw, False
         return raw, True
 
     def _soft_closing(self) -> str:
-        """定型締め。引用するなら内容のあるゲスト全文のみ（否定・未確認誤認識は不可）。"""
+        """定型締め。引用するなら内容のあるゲスト全文のみ（否定・未確認誤認識は不可）。
+
+        en/ko では引用に日本語かなが混ざる場合は中立締めへ（R15）。
+        """
         if self._guest_only_short_or_negation():
             return self._neutral_closing()
         crumb = self._best_guest_crumb()
         if crumb and (self._is_negation_utterance(crumb) or crumb in self._unclear_flagged_utterances):
             crumb = ""
         lang = self.lang
+        if lang in ("en", "ko") and crumb and self.contains_japanese_kana(crumb):
+            crumb = ""
         if lang == "en":
             if crumb:
                 return f"You said “{crumb}” — I'll hold onto that. That's all for today. Thanks for listening."
@@ -2538,12 +2583,86 @@ class FreeTalkSession:
         # 全部質問なら礼だけ
         return self._soft_closing()
 
-    def _wait_please_line(self) -> str:
+    @staticmethod
+    def contains_japanese_kana(text: str) -> bool:
+        """ひらがな・カタカナの有無（en/ko 番組の言語漏れ検出用）。"""
+        return bool(_JA_KANA_RE.search(text or ""))
+
+    def _lang_safe_fallback_line(self, *, phase: str = "react") -> str:
+        """en/ko で日本語ゼロの定型。締めは中立お礼、それ以外は短い質問。"""
+        if phase == "closing":
+            return self._neutral_closing()
         if self.lang == "en":
-            return "One moment — please wait a second."
+            return "What else comes to mind for you right now?"
         if self.lang == "ko":
-            return "잠깐만 기다려 주세요."
-        return "少し待ってくださいね。"
+            return "지금 떠오르는 건 뭐예요?"
+        return "いま、思い浮かぶことはありますか？"
+
+    def _guard_japanese_leak_in_chunk(
+        self, chunk: dict, *, user: str, phase: str, style_info: dict, label_base: str,
+    ) -> tuple[dict, dict]:
+        """en/ko 生成文にかな漏れがあれば、予算内1回再生成 → だめなら純 en/ko。
+
+        closing は呼び出し側で定型フォールバックするため、ここでは検出のみ（再生成しない）。
+        """
+        text = (chunk or {}).get("text") or ""
+        if self.lang not in ("en", "ko") or not self.contains_japanese_kana(text):
+            return chunk, {}
+        if phase == "closing":
+            # closing 経路で定型置換。ここではフラグだけ残す。
+            return chunk, {"lang_leak": True, "lang_leak_action": "closing_fallback"}
+        # 通常ターン: まだ再生成していなければ1回だけ（予算に計上）
+        if int(getattr(self, "llm_regen", 0) or 0) < 1:
+            try:
+                import usage as usage_mod
+                self.llm_regen += 1
+                if self._llm_is_paid:
+                    try:
+                        usage_mod.record_llm(True, self._llm_name, tokens=0, regen=True)
+                    except Exception:
+                        pass
+                # ユーザー JSON に言語ロック再指示を足す
+                try:
+                    payload = json.loads(user)
+                except Exception:
+                    payload = {}
+                payload["lang_lock_retry"] = (
+                    "Previous host line leaked Japanese. Rewrite entirely in "
+                    f"{self.lang} with ZERO Japanese kana/kanji. Show name: "
+                    + ("Tea Tender" if self.lang == "en" else "티텐더")
+                )
+                user2 = json.dumps(payload, ensure_ascii=False)
+                res2, style2 = self._request_chunk(user2, phase)
+                self.calls += 1
+                raw2 = res2.get("text") or ""
+                chunk2 = self._parse_chunk(raw2, fallback_phase=phase)
+                chunk2["text"] = self._clean_speech(chunk2["text"])
+                if chunk2.get("text") and not self.contains_japanese_kana(chunk2["text"]):
+                    return chunk2, {
+                        "lang_leak": True, "lang_leak_action": "regenerated",
+                        "retried": True, "llm_regen": self.llm_regen,
+                        **(style2 or {}),
+                    }
+            except Exception:
+                pass
+        # 再生成済み／失敗 → 純 en/ko
+        out = dict(chunk)
+        out["text"] = self._lang_safe_fallback_line(phase=phase or "react")
+        out["invite"] = True
+        return out, {
+            "lang_leak": True, "lang_leak_action": "fallback",
+            "llm_regen": int(getattr(self, "llm_regen", 0) or 0),
+            "state": "template_override",
+            "reason": "lang_lock",
+        }
+
+    def _wait_please_line(self) -> str:
+        """混雑待ち一言。連続同一を避けるため streak でローテ。"""
+        lines = _WAIT_PLEASE_LINES.get(self.lang) or _WAIT_PLEASE_LINES["ja"]
+        streak = max(0, int(getattr(self, "_llm_wait_streak", 0) or 0))
+        # streak は呼び出し前に増える想定なので、直前の index とずらす
+        idx = (streak - 1) % len(lines) if streak > 0 else 0
+        return lines[idx]
 
     def _resume_after_llm_fail_line(self) -> str:
         """再試行も失敗したときだけの短い定型質問。"""
@@ -2554,14 +2673,14 @@ class FreeTalkSession:
         return "少し待ちました。いま、思い浮かぶことはありますか？"
 
     def _wait_or_resume_chunk(self, *, reason: str, phase: str = "react") -> dict:
-        """失敗時: awaiting にせず待ち一言。ゲスト返答は turns に残し、次回で再試行。"""
+        """一時的 429/5xx: awaiting を維持したまま待ち一言。文言はローテ。"""
         self._llm_wait_streak = (self._llm_wait_streak or 0) + 1
         self._pending_llm_retry = True
         self._pending_retry_phase = phase or "react"
         return {
             "text": self._wait_please_line(),
             "phase": "develop",
-            "invite": False,  # awaiting_guest にしない
+            "invite": True,  # awaiting_guest を落とさない（R4）
             "summary_update": self.summary or "wait",
             "sfx": "none",
             "sfx_reason": reason,
@@ -3072,9 +3191,17 @@ class FreeTalkSession:
                     self._mark_template_override("closing_template")
             invite = False
         ai = dict(self.last_ai)
+        # en/ko 最終ガード（emit 直前）
+        if self.lang in ("en", "ko") and self.contains_japanese_kana(text):
+            text = self._lang_safe_fallback_line(phase=phase)
+            if from_llm:
+                self._mark_template_override("lang_lock")
+            invite = bool(invite) if phase != "closing" else False
+            if phase != "closing":
+                invite = True
         _tmpl_states = (
             "llm_retry_template", "closing_template", "closing_short_only",
-            "template_override", "unclear_word_template",
+            "closing_lang_lock", "template_override", "unclear_word_template", "lang_lock",
         )
         if reason and not from_llm:
             ai["state"] = reason if reason in _tmpl_states else (
