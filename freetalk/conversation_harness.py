@@ -71,6 +71,7 @@ class ConversationHarness:
                     "opening_stage": pack.get("opening_stage"),
                     "guest_name": pack.get("guest_name"),
                     "invite": pack.get("invite"),
+                    "name_state": getattr(self.session, "name_state", None),
                 },
             ))
         return pack
@@ -157,9 +158,10 @@ class ConversationHarness:
             if self.session.guest_name != expect_name:
                 raise AssertionError(f"expected guest_name={expect_name!r}, got {self.session.guest_name!r}")
         if expect_default_name:
-            if self.session.guest_name != lottery_topics.default_guest_name(self.lang):
+            # C5: 既定名は状態に残さない（「あなた」等を呼ばない）
+            if self.session.guest_name not in (None, ""):
                 raise AssertionError(
-                    f"expected default guest_name, got {self.session.guest_name!r}"
+                    f"expected empty guest_name after failed name capture, got {self.session.guest_name!r}"
                 )
             if self.session.opening_stage != "done":
                 raise AssertionError("opening should be done after default name")

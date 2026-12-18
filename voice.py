@@ -112,7 +112,7 @@ CHIRP_LANG = {"ja": "ja-JP", "en": "en-US", "ko": "ko-KR"}
 
 
 def chirp_voice_full_name(lang: str, speaker: str) -> str:
-    """ja/en/ko + スピーカー名 → ja-JP-Chirp3-HD-Aoede 形式。"""
+    """ja/en/ko + スピーカー名 → ja-JP-Chirp3-HD-Algieba 形式。"""
     lang = lang if lang in CHIRP_LANG else "ja"
     sp = (speaker or "").strip()
     if sp in CHIRP_HD_SPEAKER_NAMES:
@@ -142,8 +142,11 @@ def resolve_gemini_voice(requested: str | None = None) -> str:
     return "Algieba"
 
 
+DEFAULT_CHIRP_SPEAKER = "Algieba"
+
+
 def resolve_chirp_voice(lang: str, requested: str | None = None) -> str:
-    """許可リスト外・空は TEATENDER_CHIRP_VOICE_* / Aoede。"""
+    """許可リスト外・空は TEATENDER_CHIRP_VOICE_* / Algieba（ダンディー感に合わせた既定）。"""
     lang = lang if lang in CHIRP_LANG else "ja"
     full = chirp_voice_full_name(lang, requested or "")
     if full:
@@ -159,7 +162,7 @@ def resolve_chirp_voice(lang: str, requested: str | None = None) -> str:
             p = f"{loc}-Chirp3-HD-"
             if env_v.startswith(p) and env_v[len(p):] in CHIRP_HD_SPEAKER_NAMES:
                 return f"{CHIRP_LANG[lang]}-Chirp3-HD-{env_v[len(p):]}"
-    return f"{CHIRP_LANG[lang]}-Chirp3-HD-Aoede"
+    return f"{CHIRP_LANG[lang]}-Chirp3-HD-{DEFAULT_CHIRP_SPEAKER}"
 
 
 # 後方互換: 言語ごとの既定フル名（status / 旧コード用）
@@ -174,8 +177,9 @@ CHIRP_VOICES = {
 # https://ai.google.dev/gemini-api/docs/speech-generation
 # 文言は tools/make_algieba_clips.py の STYLE を再利用（2026-12-14 承認）。実在人物の模倣なし。
 # ja: 軽い非ネイティブアクセント注記あり / en・ko: 同じ温かい低めの話し方のみ（アクセント注記なし）。
-# 既定の話速（オーナー要望 2026-12-17: はやめ。Chirp speakingRate / クライアント再生倍率）。
+# 既定の話速（Gemini/browser: はやめ。Chirp は落ち着いた遅めを別既定）。
 DEFAULT_SPEAKING_RATE = 1.2
+DEFAULT_CHIRP_SPEAKING_RATE = 0.95
 MIN_SPEAKING_RATE = 0.7
 MAX_SPEAKING_RATE = 1.4
 
@@ -289,8 +293,9 @@ SHOW_NAME_SPOKEN = {
 
 
 def normalize_spoken_show_name(text: str, lang: str = "ja") -> str:
-    """TTS 直前の番組名正規化。/tea\\s*tender/i → 言語ごとの読み。"""
+    """TTS 直前の番組名正規化。teatender / tea tender → ティーテンダー / Tea Tender / 티텐더。"""
     spoken = SHOW_NAME_SPOKEN.get(lang) or SHOW_NAME_SPOKEN["ja"]
+    # tea + 任意空白 + tender（一語 teatender も含む）
     return re.sub(r"tea\s*tender", spoken, text or "", flags=re.I)
 
 
@@ -307,6 +312,38 @@ def clamp_speaking_rate(rate) -> float:
     if r <= 0:
         r = DEFAULT_SPEAKING_RATE
     return round(max(MIN_SPEAKING_RATE, min(MAX_SPEAKING_RATE, r)), 2)
+
+
+def wav_duration_sec(data: bytes) -> float | None:
+    """LINEAR16 PCM WAV の長さ（秒）。非対応形式は None。"""
+    if not data or len(data) < 44 or data[:4] != b"RIFF" or data[8:12] != b"WAVE":
+        return None
+    i = 12
+    fmt = None
+    data_off = data_size = None
+    while i + 8 <= len(data):
+        chunk_id = data[i:i + 4]
+        chunk_sz = int.from_bytes(data[i + 4:i + 8], "little")
+        chunk_data_off = i + 8
+        if chunk_id == b"fmt " and chunk_sz >= 16:
+            fmt = data[chunk_data_off:chunk_data_off + chunk_sz]
+        elif chunk_id == b"data":
+            data_off = chunk_data_off
+            data_size = chunk_sz
+            break
+        i = chunk_data_off + chunk_sz + (chunk_sz & 1)
+    if not fmt or data_off is None or data_size is None:
+        return None
+    channels = int.from_bytes(fmt[2:4], "little")
+    sample_rate = int.from_bytes(fmt[4:8], "little")
+    bits = int.from_bytes(fmt[14:16], "little")
+    if sample_rate <= 0 or bits <= 0 or channels <= 0:
+        return None
+    frame = channels * (bits // 8)
+    if frame <= 0:
+        return None
+    n_frames = max(0, int(data_size) // frame)
+    return n_frames / float(sample_rate)
 
 
 def trim_wav_silence(data: bytes, *, thresh: int = 480, pad_ms: int = 35) -> bytes:
@@ -419,7 +456,13 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
     text = clean(text)
     # 全エンジン共通：teatender を言語ごとの読みに揃えてから合成
     text = normalize_spoken_show_name(text, lang)
-    rate = clamp_speaking_rate(speaking_rate if speaking_rate is not None else DEFAULT_SPEAKING_RATE)
+    # Chirp は落ち着いた既定（0.95）。Gemini/その他は DEFAULT_SPEAKING_RATE。
+    if speaking_rate is not None:
+        rate = clamp_speaking_rate(speaking_rate)
+    elif voice == "chirp3_hd":
+        rate = clamp_speaking_rate(DEFAULT_CHIRP_SPEAKING_RATE)
+    else:
+        rate = clamp_speaking_rate(DEFAULT_SPEAKING_RATE)
     style_id, style_text = ("none", "")
     if voice == "gemini_tts":
         style_id, style_text = resolve_speaking_style(tts_style, lang)
@@ -474,11 +517,10 @@ def synth(voice, text, *, lang="ja", paid=False, tts_voice=None, tts_style=None,
 
 
 def _gemini_tts_key(paid: bool) -> str:
+    """paid=True は有料キーのみ（無料キーへフォールバックしない）。"""
     if paid:
-        k = os.environ.get(GEMINI_PAID_KEY_ENV, "") or os.environ.get(GEMINI_KEY_ENV, "")
-    else:
-        k = os.environ.get(GEMINI_KEY_ENV, "")
-    return k
+        return (os.environ.get(GEMINI_PAID_KEY_ENV) or "").strip()
+    return (os.environ.get(GEMINI_KEY_ENV) or "").strip()
 
 
 def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style_text="", style_id="none", session_id=None, speaking_rate=None):
@@ -508,6 +550,10 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
     style_text = (style_text or "").strip()
     with _lock:
         if cache_path.is_file():
+            try:
+                usage_mod.record_tts(paid, "gemini_tts", len(text), from_cache=True)
+            except Exception:
+                pass
             return cache_path.read_bytes(), "audio/wav"
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_TTS_MODEL}:generateContent"
         # 本文は verbatim。スタイルは speechMetadata（読み上げない）
@@ -565,17 +611,29 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
             raise VoiceUnavailable("tts_error")
         except (urllib.error.URLError, OSError, ValueError, KeyError):
             raise VoiceUnavailable("tts_error")
-        usage_mod.record_tts(paid, "gemini_tts", len(text))
+        wav = trim_wav_silence(wav)
+        # 課金は実音声の長さ（秒×25 トークン）を優先。API の candidates は参考。
+        import usage_cost as cost
+        audio_sec = wav_duration_sec(wav)
+        if audio_sec is not None:
+            audio_tokens = cost.gemini_tts_audio_tokens_from_sec(audio_sec)
+        elif audio_tokens is None:
+            # 長さ不明時は予約と同程度の保守推定
+            audio_tokens, _ = cost.gemini_tts_reserve_estimate(len(text))
+            audio_sec = None
+        usage_mod.record_tts(
+            paid, "gemini_tts", len(text),
+            audio_tokens=audio_tokens, audio_sec=audio_sec, input_chars=len(text),
+        )
         if session_id:
             try:
                 import usage_log as _ulog
                 _ulog.note_tts(
                     session_id, paid=paid, provider="gemini_tts", chars=len(text),
-                    audio_tokens=audio_tokens,
+                    audio_tokens=audio_tokens, audio_sec=audio_sec,
                 )
             except Exception:
                 pass
-        wav = trim_wav_silence(wav)
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         tmp = cache_path.with_suffix(".tmp")
         tmp.write_bytes(wav)
@@ -584,10 +642,10 @@ def _synth_gemini_tts(text, cache_path: Path, paid=False, voice_name=None, style
 
 
 def _google_tts_auth_header_and_url():
-    """API キーまたはサービスアカウント JSON（簡易：APIキー優先）。"""
+    """API キーは x-goog-api-key ヘッダで送る（URL ?key= は使わない）。"""
     api_key = (os.environ.get(GOOGLE_TTS_KEY_ENV) or "").strip()
     if api_key:
-        return {}, CHIRP_TTS_URL + "?key=" + urllib.parse.quote(api_key)
+        return {"x-goog-api-key": api_key}, CHIRP_TTS_URL
     sa_raw = (os.environ.get(GOOGLE_TTS_SA_ENV) or "").strip()
     if not sa_raw:
         raise VoiceUnavailable("no_key")
@@ -612,9 +670,16 @@ def _synth_chirp(text, cache_path: Path, lang="ja", paid=True, voice_name=None, 
     lang = lang if lang in CHIRP_LANG else "ja"
     voice_name = resolve_chirp_voice(lang, voice_name)
     lang_code = CHIRP_LANG[lang]
-    rate = clamp_speaking_rate(speaking_rate if speaking_rate is not None else DEFAULT_SPEAKING_RATE)
+    # Chirp audioConfig は speakingRate のみ（SSML style 非対応）
+    rate = clamp_speaking_rate(
+        speaking_rate if speaking_rate is not None else DEFAULT_CHIRP_SPEAKING_RATE
+    )
     with _lock:
         if cache_path.is_file():
+            try:
+                usage_mod.record_tts(True, "chirp3_hd", len(text), from_cache=True)
+            except Exception:
+                pass
             return cache_path.read_bytes(), "audio/wav"
         headers, url = _google_tts_auth_header_and_url()
         body = {
@@ -717,34 +782,48 @@ def status():
                  "available": ok, "paid": False, "tier": "free"})
     opts.append({"value": "algieba", "label": f"Algieba（作り置き {n} 本だけ・無い行は予備の声）",
                  "available": True, "paid": False, "tier": "free"})
+    free_gemini_key = bool((os.environ.get(GEMINI_KEY_ENV) or "").strip())
+    paid_gemini_key = bool((os.environ.get(GEMINI_PAID_KEY_ENV) or "").strip())
     opts.append({
         "value": "gemini_tts",
         "label": "Gemini TTS" + ("（有効）" if tts_on else "（未設定）"),
-        "available": bool(tts_on and (os.environ.get(GEMINI_KEY_ENV) or os.environ.get(GEMINI_PAID_KEY_ENV))),
+        # 無料欄は無料キー、有料欄は有料キー。片方だけでは「両方選べる」ように見せない。
+        "available": bool(tts_on and free_gemini_key),
+        "available_paid": bool(tts_on and paid_gemini_key),
         "hint": (
             f"モデル {GEMINI_TTS_MODEL} / 既定の声 {resolve_gemini_voice()}。TEATENDER_GEMINI_TTS=1 が必要。"
+            + (" 有料キー無しでは有料の声としては使えません。" if tts_on and not paid_gemini_key else "")
             if tts_on else "サーバーで TEATENDER_GEMINI_TTS=1 を明示しないと使えません"
         ),
         "paid": False,
         "tier": "both",
         "enabled_by_env": tts_on,
-        "key_present": bool(os.environ.get(GEMINI_KEY_ENV) or os.environ.get(GEMINI_PAID_KEY_ENV)),
+        "key_present": free_gemini_key or paid_gemini_key,
+        "paid_key_present": paid_gemini_key,
     })
     opts.append({
         "value": "chirp3_hd",
-        "label": "Chirp 3 HD（Google Cloud TTS・有料）",
+        "label": f"Chirp 3 HD（有料・既定 {DEFAULT_CHIRP_SPEAKER}）",
         "available": chirp_ok,
         "hint": (
-            "ja-JP / en-US / ko-KR。スタイル指示は付けられません（Gemini TTS のみ）。"
+            f"既定スピーカー {DEFAULT_CHIRP_SPEAKER}（ja/en/ko）。speakingRate のみ（既定 {DEFAULT_CHIRP_SPEAKING_RATE}）。"
+            "スタイル指示は Gemini TTS（dandy_algieba）で聞き比べ。"
             if chirp_ok else "GOOGLE_TTS_API_KEY 未設定・無効"
         ),
         "paid": True,
         "tier": "paid",
         "key_present": chirp_ok,
         "voices": {k: resolve_chirp_voice(k) for k in CHIRP_LANG},
+        "default_speaker": DEFAULT_CHIRP_SPEAKER,
     })
     default = "browser"
     credit = aida_credit or ("音声: AivisSpeech（fumifumi / Lux, ACML 1.0）" if ok else "")
+    chirp_remaining = None
+    try:
+        import usage_log as _ulog
+        chirp_remaining = _ulog.chirp_free_monthly_remaining()
+    except Exception:
+        chirp_remaining = None
     return {
         "options": opts, "default": default, "aivis": ok, "algieba_clips": n, "aida": aida_ok,
         "gemini_tts": tts_on, "gemini_tts_model": GEMINI_TTS_MODEL,
@@ -764,10 +843,13 @@ def status():
         ],
         "default_speaking_style": DEFAULT_GEMINI_STYLE,
         "chirp3_hd": chirp_ok,
+        "default_chirp_speaker": DEFAULT_CHIRP_SPEAKER,
+        "default_chirp_speaking_rate": DEFAULT_CHIRP_SPEAKING_RATE,
         "chirp_voices": {k: resolve_chirp_voice(k) for k in CHIRP_LANG},
         "chirp_speakers": [
             {"name": s["name"], "gender": s["gender"], "note_ja": s["note_ja"]} for s in CHIRP_HD_SPEAKERS
         ],
+        "chirp_free_monthly_remaining": chirp_remaining,
         "compare_lines": VOICE_COMPARE_LINES,
         "defaults": {"free": "browser", "paid": "chirp3_hd" if chirp_ok else "browser"},
         "credit": credit,

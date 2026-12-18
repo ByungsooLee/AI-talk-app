@@ -1,4 +1,4 @@
-"""isEcho：部分フレーズ／語幹のホスト重複も落とす + 日本語 tokenizeHint。"""
+"""isEcho：ほぼ全文一致のみ。短い答え・部分フレーズは捨てない + 日本語 tokenizeHint。"""
 from __future__ import annotations
 
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from speech.echo import is_echo, is_partial_phrase_echo, tokenize_hint  # noqa: E402
+from speech.echo import is_echo, tokenize_hint  # noqa: E402
 
 
 HOST_OPEN = "こんばんは。夜の時間に、少しだけお付き合いください。"
@@ -22,14 +22,15 @@ HOST_ARU = "学生のころよく聴いてた曲、ありますか？"
 
 
 class EchoRewriteCases(unittest.TestCase):
-    def test_partial_choice_and_stem_are_echo(self):
-        self.assertTrue(is_partial_phrase_echo(HOST_CHOICE, "違う感じ"))
-        self.assertTrue(is_echo("違う感じ", HOST_CHOICE, [HOST_CHOICE]))
-        self.assertTrue(is_echo("変わった", HOST_CHANGE, [HOST_CHANGE]))
-        self.assertTrue(is_echo("重なるところ", HOST_OVERLAP, [HOST_OVERLAP]))
-        # 短い相づち「あるよ」はありますか語幹では落とさない（ゲート側で TTS 漏れを抑止）
+    def test_short_and_partial_are_kept(self):
+        # C3: 部分フレーズ・短い答えは文字列で捨てない
+        self.assertFalse(is_echo("違う感じ", HOST_CHOICE, [HOST_CHOICE]))
+        self.assertFalse(is_echo("変わった", HOST_CHANGE, [HOST_CHANGE]))
+        self.assertFalse(is_echo("重なるところ", HOST_OVERLAP, [HOST_OVERLAP]))
         self.assertFalse(is_echo("あるよ", HOST_ARU, [HOST_ARU]))
         self.assertFalse(is_echo("ある", HOST_ARU, [HOST_ARU]))
+        self.assertFalse(is_echo("same", "Same feeling, or different?", ["Same feeling, or different?"]))
+        self.assertFalse(is_echo("YES", "Do you still feel the same?", ["Do you still feel the same?"]))
 
     def test_near_verbatim_host_line_is_echo(self):
         cur = HOST_STOVE
@@ -37,11 +38,12 @@ class EchoRewriteCases(unittest.TestCase):
         self.assertTrue(is_echo(HOST_STOVE, cur, recent))
         self.assertTrue(is_echo(HOST_STOVE.replace("。", ""), cur, recent))
 
-    def test_host_substring_phrases_are_echo(self):
-        # ホスト文の抜き出しだけの認識はゲストにしない（2026-12-17）
+    def test_short_host_substring_kept(self):
         recent = [HOST_OPEN, HOST_Q1, HOST_STOVE]
         cur = HOST_STOVE
-        self.assertTrue(is_echo("ストーブの音", cur, recent))
+        # 短い部分フレーズ（正規化後 <8）はゲスト答えとして残す
+        self.assertFalse(is_echo("ストーブの音", cur, recent))
+        # 連続 ≥8 字のホスト断片は TTS 漏れとしてエコー
         self.assertTrue(is_echo("どんな音がしますか", cur, recent))
 
     def test_guest_elaboration_kept(self):
@@ -60,12 +62,19 @@ class EchoRewriteCases(unittest.TestCase):
         self.assertFalse(is_echo("そう", cur, [cur]))
         self.assertFalse(is_echo("はい", cur, [cur]))
 
+    def test_choice_option_protected(self):
+        # 選択肢そのものは保護（ほぼ全文一致でも通す）
+        host = "いま同じ気持ちになりますか？それとも違う感じですか？"
+        # 「違う感じですか」はホスト側語なので短い「違う感じ」は保護
+        self.assertFalse(is_echo("違う感じ", host, [host]))
+
     def test_compares_recent_window_not_ancient(self):
         ancient = "学生のころの曲を毎朝聞いていました。"
         cur = "今日の空はどう見えますか？"
-        recent = [ancient, "ひとつ目の文です。", "ふたつ目の文です。", "みっつ目の文です。", cur]
+        mid = "みっつ目の文章はここまで続いています。"
+        recent = [ancient, "ひとつ目の文です。", "ふたつ目の文です。", mid, cur]
         self.assertFalse(is_echo("学生のころの曲", cur, recent, limit=4))
-        self.assertTrue(is_echo("みっつ目の文です。", cur, recent, limit=4))
+        self.assertTrue(is_echo(mid, cur, recent, limit=4))
 
 
 class TokenizeHintJa(unittest.TestCase):
@@ -84,12 +93,13 @@ class TokenizeHintJa(unittest.TestCase):
     def test_play_js_mirrors_tokenize_and_echo(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn("isNearFullContainmentEcho", js)
-        self.assertIn("isPartialPhraseEcho", js)
         self.assertIn("echoCompareTargets", js)
         self.assertIn("[ァ-ヶー]{2,}", js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 900", js)
-        self.assertIn("awaiting_listener: true", js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 600", js)
+        self.assertIn("awaitingGuest", js)
         self.assertIn("echo_drops", js)
+        self.assertIn("rebuildRecAfterGate", js)
+        self.assertIn('voicebarge: "0"', js)
 
 
 class SttAccuracyScoreWithNewTokenize(unittest.TestCase):

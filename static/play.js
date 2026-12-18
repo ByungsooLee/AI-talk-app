@@ -14,7 +14,7 @@
     } catch (_) {}
   })();
   const DEF = {
-    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "1",
+    profile: "dandy", voice: "browser", lang: "ja", automic: "1", voicebarge: "0",
     talkbgm: "duck", sens: "5", window: "6", speechdbg: "0", rate: "120", pitch: "100",
     tempo: "fast",
     duration: "10", lottery: "1", lottery_chat: "60", lottery_source: "builtin",
@@ -23,8 +23,9 @@
     scene_preset: "daily", pushtotalk: "0",
     stt_engine: "device", webaudio_voice: "1",
   };
-  // 話速プリセット（実測: はやい=1.20 / ふつう=1.10 / ゆっくり=0.95）
+  // 話速プリセット（Gemini/端末: はやい=1.20。Chirp は落ち着いた別レーン）
   const TEMPO_RATES = { slow: 0.95, normal: 1.1, fast: 1.2 };
+  const CHIRP_TEMPO_RATES = { slow: 0.85, normal: 0.95, fast: 1.05 };
   // 割り込み: VAD 最短継続。iOS は audio.volume 無視のため Gain で ~80ms 停止
   const BARGE_VAD_MS = 300;
   const BARGE_FADE_MS = 80;
@@ -37,8 +38,8 @@
   const LIVE_SEGMENT_SILENCE_MS = 1000;
   const AI_SPEAK_GATE_START_MS = 350;
   // 1.2x テンポ＋遅延 STT で TTS 尾が認識に乗るのを抑止（旧 180ms は短すぎた）
-  const AI_SPEAK_GATE_END_MS = 900;
-  const AI_SPEAK_GATE_END_OPENING_MS = 1200;
+  const AI_SPEAK_GATE_END_MS = 600; // C3: TTS終了後600msハードゲート
+  const AI_SPEAK_GATE_END_OPENING_MS = 800;
   const ECHO_COMPARE_LIMIT = 4; // 開口3ビートをカバー
   const PARTIAL_ECHO_MAX_LEN = 18;
   const PARTIAL_ECHO_MIN_LEN = 2;
@@ -63,9 +64,9 @@
     },
     {
       id: "daily",
-      label: "ふだん（自動・おすすめ）",
+      label: "ふだん（両キー・おすすめ）",
       badge: "おすすめ",
-      note: "ほぼ無料、混んだときだけ少し有料",
+      note: "開発キーと本番キーを両方選べます（自動では有料へ上がりません）",
       cost_mode: "auto",
       llm_free: "gemini",
       llm_paid: "gemini_paid",
@@ -75,19 +76,21 @@
       tts_paid_fallback: "browser",
       style: "dandy_algieba",
       gemini_voice: "Algieba",
+      chirp_voice: "Algieba",
     },
     {
       id: "gachi",
-      label: "ガチ",
-      note: "有料。1月以降はGemini TTSの単価が上がるので¥1,500上限に注意",
+      label: "本番ゲスト（有料キー）",
+      note: "有料キー。有料TTS既定は Chirp 3 HD Algieba（Gemini dandy は⚙で聞き比べ）",
       cost_mode: "gachi",
       llm_free: "gemini",
       llm_paid: "gemini_paid",
       tts_free: "browser",
-      tts_paid: "gemini_tts",
-      tts_paid_fallback: "chirp3_hd",
+      tts_paid: "chirp3_hd",
+      tts_paid_fallback: "gemini_tts",
       style: "dandy_algieba",
       gemini_voice: "Algieba",
+      chirp_voice: "Algieba",
     },
     {
       id: "device",
@@ -126,9 +129,11 @@
     pending: [], cutPending: false, events: [], loopId: 0, queued: [],
     status: null, lang: "ja", topicId: null, chunkIndex: 0, calls: 0,
     aiSpeakUntil: 0, bargeCooldownUntil: 0, recentSpeech: [], curSpeech: "",
-    openingStage: "", phase: "", guestName: null,
+    openingStage: "", phase: "", guestName: null, awaitingGuest: true, recGen: 0,
+    needRecRebuild: false, recRebuildTimer: 0, echoWindowUntil: 0,
+    bargeFloorRms: 0, bargeFloorUntil: 0,
     startedAt: 0, targetSec: 600, elapsedSec: 0, clockTimer: 0, wrapPending: false,
-    paid: false, tts: "browser", paidNotice: "", costMode: "auto",
+    paid: false, tts: "browser", paidNotice: "", costMode: "auto", keyLane: "dev",
     // 計測・発話デバウンス
     measureLog: [], latencyGuestEndAt: 0, latencyPending: false,
     lastLatencyMs: null, inFlightUtterance: false,
@@ -214,6 +219,7 @@
     if (r.target_sec != null) S.targetSec = +r.target_sec || 0;
     if (r.elapsed_sec != null) S.elapsedSec = +r.elapsed_sec || 0;
     if (r.cost_mode) S.costMode = r.cost_mode;
+    if (r.key_lane) S.keyLane = r.key_lane;
     if (r.paid != null) S.paid = !!r.paid;
     if (r.tts) S.tts = r.tts;
     if (r.paid_notice != null) S.paidNotice = r.paid_notice || "";
@@ -297,11 +303,11 @@
     if (deviceOnly) {
       hint = "端末だけ：端末の読み上げのみ（有料の声・有料モデルは使いません）";
     } else if (mode === "free") {
-      hint = "無料のみ：有料の会話モデルと有料の声は選べません";
+      hint = "開発・テスト（無料キー）：有料キーのモデルと声は選べません";
     } else if (mode === "gachi") {
-      hint = "ガチ：無料の会話モデルと無料の声は選べません";
+      hint = "本番ゲスト（有料キー）：無料キー欄は使いません。有料TTS既定は Chirp Algieba";
     } else {
-      hint = "自動：無料と有料の両方を選べます（足りなければ有料へ）";
+      hint = "両キー併用：無料キーと有料キーを手動で選びます（自動では切り替わりません）";
     }
     if ($("costModeFieldHint")) $("costModeFieldHint").textContent = hint;
     if ($("costModeVoiceHint")) {
@@ -310,9 +316,9 @@
     }
     if ($("setVoiceHint")) {
       if (deviceOnly) $("setVoiceHint").textContent = "端末の読み上げのみ";
-      else if (mode === "gachi") $("setVoiceHint").textContent = "ガチでは有料の声を使います";
-      else if (mode === "free") $("setVoiceHint").textContent = "無料のみでは無料の声を使います";
-      else $("setVoiceHint").textContent = "自動モードは無料／有料で切り替わります";
+      else if (mode === "gachi") $("setVoiceHint").textContent = "本番ゲストでは有料の声（既定 Chirp Algieba）を使います";
+      else if (mode === "free") $("setVoiceHint").textContent = "開発・テストでは無料キーの声を使います";
+      else $("setVoiceHint").textContent = "両キー併用でも自動では有料へ上がりません（手動切替）";
     }
   }
   function syncPaidUi() {
@@ -418,6 +424,12 @@
       + " / " + (p.llm_calls_cap != null ? p.llm_calls_cap : "—"));
     lines.push("TTS文字残 " + (p.tts_chars_remaining != null ? p.tts_chars_remaining : "—")
       + " / " + (p.tts_chars_cap != null ? p.tts_chars_cap : "—"));
+    if (u.chirp_free_monthly_remaining && u.chirp_free_monthly_remaining.remaining != null) {
+      const c = u.chirp_free_monthly_remaining;
+      lines.push("Chirp無料枠残 " + c.remaining
+        + (c.free_monthly != null ? (" / " + c.free_monthly) : "")
+        + " 文字（月・目安）");
+    }
     lines.push("月の目安 ¥" + (p.month_yen_used_estimated != null ? p.month_yen_used_estimated : "—")
       + " / ¥" + (p.month_budget_jpy != null ? p.month_budget_jpy : "—")
       + "（残 ¥" + (p.month_yen_remaining_estimated != null ? p.month_yen_remaining_estimated : "—") + "）");
@@ -514,6 +526,7 @@
       const el = $(id);
       if (el) el.textContent = text;
     });
+    updateChirpRemainingHint(merged);
     renderQuotaLinks(merged);
   }
   let _monthNotionCache = null;
@@ -782,6 +795,30 @@
     if (fromTempo) return fromTempo;
     return Math.max(0.7, Math.min(1.4, (+cfg("rate") || 120) / 100));
   }
+  /** Chirp 専用の落ち着いた話速（Gemini/端末テンポとは別）。既定≈0.95 */
+  function chirpSpeakingRate() {
+    const fromTempo = CHIRP_TEMPO_RATES[tempoId()];
+    if (fromTempo) return fromTempo;
+    return 0.95;
+  }
+  function ttsSpeakingRate(voiceName) {
+    if (voiceName === "chirp3_hd") return chirpSpeakingRate();
+    return speakingRate();
+  }
+  function updateChirpRemainingHint(usageOrStatus) {
+    const el = $("chirpFreeRemainingHint");
+    if (!el) return;
+    const fromUsage = usageOrStatus && usageOrStatus.chirp_free_monthly_remaining;
+    const fromVoices = S.status && S.status.voices && S.status.voices.chirp_free_monthly_remaining;
+    const info = fromUsage || fromVoices;
+    if (!info || info.remaining == null) {
+      el.textContent = "";
+      return;
+    }
+    const rem = info.remaining;
+    const free = info.free_monthly != null ? info.free_monthly : 1000000;
+    el.textContent = "Chirp無料枠（月）残り 約" + rem.toLocaleString() + " / " + free.toLocaleString() + " 文字（目安）";
+  }
   function isTooShortUtterance(text) {
     const t = String(text || "").trim();
     if (!t) return true;
@@ -807,15 +844,37 @@
     const opening = S.openingStage === "await_name" || S.phase === "opening";
     const tail = opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
     S.aiSpeakUntil = Date.now() + tail;
+    // C3: 文字列エコーはゲート終了直後の3秒だけ
+    S.echoWindowUntil = Date.now() + tail + 3000;
+    scheduleRecRebuildAfterGate(tail);
   }
   function aiSpeakingGate() {
     return Voice.speaking() || S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+  }
+  function scheduleRecRebuildAfterGate(delayMs) {
+    if (!S.needRecRebuild) return;
+    if (S.recRebuildTimer) clearTimeout(S.recRebuildTimer);
+    S.recRebuildTimer = setTimeout(() => {
+      S.recRebuildTimer = 0;
+      if (!S.needRecRebuild) return;
+      S.needRecRebuild = false;
+      try { Mic.rebuildRecAfterGate && Mic.rebuildRecAfterGate(); } catch (_) {}
+    }, Math.max(0, delayMs | 0));
+  }
+  function noteGateSttDrop() {
+    S.needRecRebuild = true;
+    if (!Voice.speaking() && S.state !== "speaking") {
+      const rem = Math.max(0, (S.aiSpeakUntil || 0) - Date.now());
+      scheduleRecRebuildAfterGate(rem);
+    }
   }
   function applyChunkMeta(r) {
     if (!r) return;
     if (r.opening_stage != null) S.openingStage = r.opening_stage;
     if (r.phase) S.phase = r.phase;
     if (r.guest_name != null) S.guestName = r.guest_name;
+    if (r.awaiting_guest != null) S.awaitingGuest = !!r.awaiting_guest;
+    else if (r.awaiting_listener != null) S.awaitingGuest = !!r.awaiting_listener;
   }
   function applyChunkLang(r) {
     applyChunkMeta(r);
@@ -853,7 +912,9 @@
         return LS("gemini_voice_" + lang, "") || "";
       }
       if (voiceName === "chirp3_hd") {
-        return LS("chirp_voice_" + lang, "") || "";
+        return LS("chirp_voice_" + lang, "")
+          || (S.status && S.status.voices && S.status.voices.default_chirp_speaker)
+          || "Algieba";
       }
       return "";
     }
@@ -1006,7 +1067,7 @@
         text: text,
         lang: S.lang || "ja",
         paid: S.paid ? "1" : "0",
-        rate: String(speakingRate()),
+        rate: String(ttsSpeakingRate(voiceName)),
       });
       if (S.sid) q.set("session_id", S.sid);
       const tv = ttsVoiceParam(voiceName);
@@ -1276,7 +1337,7 @@
     let lastResultAt = 0, highRmsSince = 0, stallBackoffMs = 300, stallTimer = 0;
     let live = null, liveSpeechOpen = false, liveFallback = false, speechOpenAt = 0;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
-    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, ""); }
+    function normEcho(s) { return (s || "").replace(/[、。！？!?\s「」『』（）()・…\-ー]/g, "").toLowerCase(); }
     function echoCompareTargets() {
       const out = [];
       const seen = new Set();
@@ -1290,58 +1351,52 @@
       }
       return out;
     }
-    const SHORT_ACK_ALLOW = new Set([
-      "ある", "あるよ", "あります", "ない", "うん", "ええ", "はい", "そう",
-      "yes", "yeah", "yep", "ok", "okay", "sure", "no", "nope",
-      "네", "응", "어", "있어요", "없어요",
-    ]);
-    function guestStems(g) {
-      const out = [g];
-      const trimmed = g.replace(/(ましたか|ました|ますか|ます|でしたか|でした|ですか|です|でしょうか|った|んだ|たよ|だよ|た|だ|って|という|ですかね)$/u, "");
-      if (trimmed && trimmed !== g) out.push(trimmed);
-      const soft = (trimmed || g).replace(/[っり]/g, "");
-      if (soft && !out.includes(soft)) out.push(soft);
-      return out.filter((x) => x && x.length >= PARTIAL_ECHO_MIN_LEN);
+    function extractChoiceOptions(host) {
+      const raw = String(host || "");
+      const opts = [];
+      const pats = [
+        /(.+?)[、,]?\s*それとも\s*(.+?)(?:[？?]|$)/,
+        /(.+?)[、,]?\s*か\s*(.+?)(?:[？?]|$)/,
+        /(.+?)\s+or\s+(.+?)(?:[?？]|$)/i,
+        /(.+?)\s+아니면\s*(.+?)(?:[?？]|$)/,
+      ];
+      for (const re of pats) {
+        const m = raw.match(re);
+        if (!m) continue;
+        for (let i = 1; i < m.length; i++) {
+          let t = String(m[i] || "").replace(/[。．.！!？?\s　]+$/g, "").trim();
+          t = t.replace(/^(いま|今|それとも|or|아니면)\s*/i, "");
+          if (normEcho(t).length >= 1 && normEcho(t).length <= 24) opts.push(t);
+        }
+      }
+      return opts;
     }
-    /** ホスト文の部分フレーズ・語幹がゲストとして返ってきたらエコー。 */
-    function isPartialPhraseEcho(host, guest) {
-      const H = normEcho(host), G = normEcho(guest);
-      if (!H || !G || G.length < PARTIAL_ECHO_MIN_LEN || G.length > PARTIAL_ECHO_MAX_LEN) return false;
-      if (SHORT_ACK_ALLOW.has(G) || SHORT_ACK_ALLOW.has(G.toLowerCase())) {
-        return H.includes(G) && G.length >= 4;
-      }
-      if (H.includes(G)) return true;
-      const past = G.match(/^(.+?)[っん]?た$/u);
-      if (past && G.length <= 8) {
-        const base = past[1];
-        if (base && base.length >= 2 && (
-          H.includes(base) || H.includes(base + "り") || H.includes(base + "っ") || H.includes(base + "りました")
-        )) return true;
-      }
-      for (const stem of guestStems(G)) {
-        if (stem.length >= 3 && H.includes(stem)) return true;
-      }
-      const re = /([\w一-龥ぁ-んァ-ヶー]{3,12})(ですか|ますか|ましたか|でしょうか)/gu;
-      let m;
-      while ((m = re.exec(String(host || "")))) {
-        const core = normEcho(m[1]);
-        if (!core || core.length < 3 || SHORT_ACK_ALLOW.has(core)) continue;
-        if (G === core || core.includes(G)) return true;
-        if (G.includes(core) && G.length <= core.length + 4) return true;
+    function isProtectedChoiceAnswer(heard) {
+      const G = normEcho(heard);
+      if (!G || G.length > 24) return false;
+      for (const host of echoCompareTargets()) {
+        for (const opt of extractChoiceOptions(host)) {
+          const O = normEcho(opt);
+          if (!O) continue;
+          if (G === O || O.includes(G) || G.includes(O)) return true;
+        }
       }
       return false;
     }
+    /** C3: ほぼ全文一致のみ（10文字以上・ホストの80%）。短い答えは捨てない。 */
     function isNearFullContainmentEcho(host, guest) {
       const H = normEcho(host), G = normEcho(guest);
-      if (!H || !G || G.length < 6) return false;
+      if (!H || !G || G.length < 10) return false;
       if (!H.includes(G)) return false;
-      return (G.length / H.length) >= 0.55;
+      return (G.length / H.length) >= 0.80;
     }
     function isEcho(heard) {
+      // ゲート直後3秒以外は文字列エコー判定しない（ハードゲートが主防衛）
+      if (Date.now() > (S.echoWindowUntil || 0) && !aiSpeakingGate()) return false;
       const G = normEcho(heard);
-      if (!G || G.length < PARTIAL_ECHO_MIN_LEN) return false;
+      if (!G || G.length < 10) return false;
+      if (isProtectedChoiceAnswer(heard)) return false;
       for (const host of echoCompareTargets()) {
-        if (isPartialPhraseEcho(host, heard)) return true;
         if (isNearFullContainmentEcho(host, heard)) return true;
       }
       return false;
@@ -1390,15 +1445,18 @@
     function handleLiveHeard(heard, isFinal) {
       const t = (heard || "").trim();
       if (!t) return;
+      const gate = aiSpeakingGate();
+      // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
+      if (gate && !voiceBargeOn() && !manual) {
+        noteGateSttDrop();
+        metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live", why: "gate" });
+        micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
+        return;
+      }
       if (isEcho(t)) {
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live" });
         micLog("ignored_echo", { heard: t.slice(0, 80), engine: "gemini_live" });
         log("echo_ignored", { heard: t, engine: "gemini_live" });
-        return;
-      }
-      const gate = aiSpeakingGate();
-      if (gate && !voiceBargeOn() && !manual) {
-        micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
         return;
       }
       if (gate && voiceBargeOn() && !manual) {
@@ -1500,15 +1558,27 @@
             if (useLiveEngine() && Date.now() - aboveSince >= 120) {
               beginLiveSpeechSegment();
             }
-            // 約 300ms 以上の連続発話のみ割り込み（短いノイズ・ホスト漏れは無視）
-            if (
-              Date.now() - aboveSince >= BARGE_VAD_MS
-              && voiceBargeOn()
-              && aiSpeakingGate()
-              && Date.now() > S.bargeCooldownUntil
-            ) {
-              aboveSince = Date.now();
-              onSpeechStart("vad");
+            // C3-6: イヤホンON時のみ。TTS開始1.5秒で測った床×2.5かつ400ms継続
+            if (voiceBargeOn() && aiSpeakingGate()) {
+              if (!S.bargeFloorUntil) {
+                S.bargeFloorUntil = Date.now() + 1500;
+                S.bargeFloorRms = rms;
+              } else if (Date.now() < S.bargeFloorUntil) {
+                S.bargeFloorRms = Math.min(S.bargeFloorRms || rms, rms);
+              }
+              const floor = Math.max(0.01, (S.bargeFloorRms || 0.02) * 2.5);
+              const holdMs = 400;
+              if (
+                rms > floor
+                && Date.now() - aboveSince >= holdMs
+                && Date.now() > S.bargeCooldownUntil
+              ) {
+                aboveSince = Date.now();
+                onSpeechStart("vad");
+              }
+            } else if (!aiSpeakingGate()) {
+              S.bargeFloorUntil = 0;
+              S.bargeFloorRms = 0;
             }
             // 固まり検知: 音量大なのに結果が来ないときだけ再起動（割り込みでは認識を作り直さない）
             if (
@@ -1582,6 +1652,7 @@
       if (useLiveEngine()) return;
       if (!SR || !wantRec) return;
       if (rec) return;
+      const gen = S.recGen || 0;
       rec = new SR();
       rec.lang = sessionSttLang();
       rec.continuous = true;
@@ -1591,6 +1662,10 @@
         rec.onspeechstart = () => { speechOpenAt = Date.now(); noteSttResult("speechstart"); };
       } catch (_) {}
       rec.onresult = (ev) => {
+        if (gen !== (S.recGen || 0)) {
+          micLog("ignored_stale_gen", { gen, cur: S.recGen });
+          return;
+        }
         noteSttResult("result");
         stallBackoffMs = 300;
         let fin = ""; interim = "";
@@ -1616,16 +1691,18 @@
           }
         }
         const heard = (fin || interim).trim();
+        const gate = aiSpeakingGate();
+        // C3: スピーカー既定はゲート中の interim/final をすべて捨てる
+        if (gate && !voiceBargeOn() && !manual) {
+          noteGateSttDrop();
+          metricBump("echo_drops", { heard: (heard || "").slice(0, 80), engine: "device", why: "gate" });
+          micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
+          return;
+        }
         if (heard && isEcho(heard)) {
           metricBump("echo_drops", { heard: heard.slice(0, 80), engine: "device" });
           micLog("ignored_echo", { heard: heard.slice(0, 80), engine: "device", full: heard });
           log("echo_ignored", { heard, engine: "device" });
-          return;
-        }
-        const gate = aiSpeakingGate();
-        // 既定: AI発話中は声の結果を無視（ボタン／字幕タップのみ割り込み可）
-        if (gate && !voiceBargeOn() && !manual) {
-          micLog("ignored_during_ai", { heard: (heard || "").slice(0, 40) });
           return;
         }
         if (gate && voiceBargeOn() && !manual) {
@@ -1691,12 +1768,27 @@
         try { rec.lang = code; } catch (_) {}
       }
     }
+    /** C3: ゲート中に捨てたら世代を上げて認識を作り直す（遅延確定の漏れ防止）。 */
+    function rebuildRecAfterGate() {
+      if (useLiveEngine() || !wantRec || !S.running || S.ended) return;
+      S.recGen = (S.recGen || 0) + 1;
+      interim = "";
+      metricBump("stalls", { why: "gate_rebuild", gen: S.recGen });
+      micLog("rec_rebuild_after_gate", { gen: S.recGen });
+      log("stt_rebuild", { gen: S.recGen });
+      try { if (rec) rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
+      rec = null;
+      // 作り直し直後〜300ms は聞こえない前提（ゲート終了=600ms後に呼ぶ）
+      setTimeout(() => { if (wantRec && !useLiveEngine() && !rec) startRec(); }, 0);
+    }
     function shutdown() {
       wantRec = false; manual = false;
       endLiveSpeechSegment();
       if (live) { try { live.stop(); } catch (_) {} live = null; }
       if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
       if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
+      if (S.recRebuildTimer) { clearTimeout(S.recRebuildTimer); S.recRebuildTimer = 0; }
+      S.needRecRebuild = false;
       cancelAnimationFrame(vadTimer); vadTimer = 0;
       try { if (ringProc) { ringProc.onaudioprocess = null; ringProc.disconnect(); } } catch (_) {}
       try { if (ringSilent) ringSilent.disconnect(); } catch (_) {}
@@ -1733,7 +1825,7 @@
     return {
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
-      beginLiveSpeechSegment, ensureLive,
+      beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate,
       get interim() { return interim; },
       get ringLen() { return ringChunks.length; },
     };
@@ -1931,7 +2023,7 @@
     }
   }
   async function awaitListenerAfterInvite(r) {
-    if (!r || !r.awaiting_listener) return { done: !!r && r.done };
+    if (!r || !(r.awaiting_guest || r.awaiting_listener)) return { done: !!r && r.done };
     setState("talking");
     userTurnBgm(true);
     add("sys", "（あなたの意見を待っています）");
@@ -1947,7 +2039,19 @@
       S.cutPending = false;
       userTurnBgm(false);
       if (silenceRounds >= 3) {
-        // これ以上 silence API で進行させず、ただ待つ
+        add("sys", "（話しかけるか『締める』を押してください）");
+        // C1/T5: 目標超過や wrap 予定なら wrap_up 付きで呼ぶ
+        try {
+          const wrapBody = { session_id: S.sid, silence: true, lang: S.lang };
+          if (S.wrapPending) wrapBody.wrap_up = true;
+          const cont = await api("/api/freetalk/chunk", wrapBody);
+          silenceRounds += 1;
+          await performChunk(cont);
+          if (cont.done) {
+            S.ended = true; setState("ended"); add("sys", "きょうはここまで。"); Mixer.stopBgm(2);
+            return { done: true };
+          }
+        } catch (_) {}
         setState("talking");
         userTurnBgm(true);
         continue;
@@ -2394,16 +2498,17 @@
           refreshMonthNotion().then(() => refreshQuota());
           break;
         }
-        if (r.awaiting_listener) {
+        if (r.awaiting_guest || r.awaiting_listener) {
           const w = await awaitListenerAfterInvite(r);
           if (w.done) break;
         }
         // 招待中はゲストバブル無しで先に進まない（prefetch 単独再生を禁止）
         continue;
       }
-      // ゲスト待ちフェーズではホスト単独チャンクを取りに行かない
-      if (S.openingStage === "await_name" || S.phase === "invite" || S.phase === "react") {
+      // C1: awaiting_guest 中はホスト単独チャンクを取りに行かない
+      if (S.awaitingGuest || S.openingStage === "await_name") {
         const w = await awaitListenerAfterInvite({
+          awaiting_guest: true,
           awaiting_listener: true,
           wait_sec: Math.max(6, Math.min(30, +$("setWindow").value || 6)),
         });
@@ -2423,7 +2528,6 @@
         catch (e) { add("sys", "通信エラー：" + e.message); await sleep(2000); continue; }
       }
       log("chunk", { chunk_index: r.chunk_index, phase: r.phase, calls: r.calls, lang: r.lang, wrap: r.wrap_mode, elapsed: r.elapsed_sec });
-      api("/api/freetalk/prefetch", { session_id: S.sid }).catch(() => {});
       const p = await performChunk(r);
       if (p.cut) { if (!S.pending.length) await clearCutIfSilent(4000); continue; }
       if (r.done) {
@@ -2432,7 +2536,7 @@
         refreshMonthNotion().then(() => refreshQuota());
         break;
       }
-      if (r.awaiting_listener) {
+      if (r.awaiting_guest || r.awaiting_listener) {
         const w = await awaitListenerAfterInvite(r);
         if (w.done) break;
       } else await sleep(LOOP_IDLE_MS);
@@ -2450,9 +2554,21 @@
     $("startBtn").disabled = true; $("setupErr").textContent = "準備中…";
     try {
       const targetMin = +($("setDuration") && $("setDuration").value);
-      const costMode = ($("setupCostMode") && $("setupCostMode").value)
+      let costMode = ($("setupCostMode") && $("setupCostMode").value)
         || ($("setCostMode") && $("setCostMode").value)
         || cfg("cost_mode") || "auto";
+      // 有料キー無しの auto/gachi は黙って free に落とさない。開始を止めて明示選択を促す。
+      try {
+        const paidOpt = (S.status && S.status.llm && S.status.llm.options || [])
+          .find((o) => o && o.value === "gemini_paid");
+        const paidKeyOk = !!(paidOpt && paidOpt.available);
+        if (!paidKeyOk && costMode !== "free") {
+          $("setupErr").textContent =
+            "有料キーが未設定なので本番ゲストでは始められない。開発・テストは⚙で明示的に選ぶ";
+          $("startBtn").disabled = false;
+          return;
+        }
+      } catch (_) {}
       setLS("cost_mode", costMode);
       const llmFree = ($("llmFree") && $("llmFree").value) || cfg("llm_free") || DEF_LLM_FREE;
       const llmPaid = ($("llmPaid") && $("llmPaid").value) || cfg("llm_paid") || DEF_LLM_PAID;
@@ -2501,6 +2617,7 @@
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.lastSentUtterance = ""; S.inFlightUtterance = false;
       S.costMode = r.cost_mode || costMode;
+      S.keyLane = r.key_lane || (costMode === "free" ? "dev" : "live");
       S.paid = !!r.paid; S.tts = r.tts || (startPaid ? ttsPaid : ttsFree);
       S.chunkIndex = r.chunk_index || 1; S.calls = r.calls || 1;
       if ($("lotteryReveal")) $("lotteryReveal").classList.add("hidden");
@@ -2512,7 +2629,8 @@
       setAI(r.ai); log("start", { settings: r.settings, topic: r.topic, target_sec: r.target_sec, cost_mode: S.costMode, paid: S.paid });
       if (r.ai && r.ai.state === "ok") bumpDeviceUsage(r.ai.paid ? "paid" : "free", "llm_calls", 1);
       $("wrapBtn").textContent = WRAP_LABEL[S.lang] || WRAP_LABEL.ja;
-      const modeLabel = S.costMode === "gachi" ? "ガチ" : (S.costMode === "free" ? "無料のみ" : "自動");
+      const modeLabel = S.costMode === "gachi" ? "本番ゲスト（有料キー）"
+        : (S.costMode === "free" ? "開発・テスト（無料キー）" : "両キー併用（手動切替）");
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
       S.queued = [r];
       Mic.start();
@@ -2658,6 +2776,8 @@
         }
         if (d.gemini_voice) setLS("gemini_voice_" + lang, d.gemini_voice);
       }
+      if (d.chirp_voice) setLS("chirp_voice_" + lang, d.chirp_voice);
+      else if (d.tts_paid === "chirp3_hd") setLS("chirp_voice_" + lang, "Algieba");
       if ($("presetFallbackNote")) {
         $("presetFallbackNote").textContent = notes.filter((x, i, a) => a.indexOf(x) === i).join(" ");
       }
@@ -2797,8 +2917,10 @@
         if (freeOnly && (o.paid && o.tier === "paid" && o.value !== "gemini_tts")) continue;
         const e = document.createElement("option");
         e.value = o.value;
-        e.textContent = o.label + (o.available === false ? "（無効）" : "");
-        e.disabled = o.available === false;
+        // 有料欄の Gemini TTS は available_paid（有料キー）を見る。無いときは選べない。
+        const avail = (paidOnly && o.available_paid !== undefined) ? o.available_paid : o.available;
+        e.textContent = o.label + (avail === false ? "（無効）" : "");
+        e.disabled = avail === false;
         if (o.hint) e.title = o.hint;
         sel.appendChild(e);
       }
@@ -3145,6 +3267,7 @@
         const q = new URLSearchParams({
           voice: voiceName, text, lang,
           paid: voiceName === "chirp3_hd" ? "1" : "0",
+          rate: String(ttsSpeakingRate(voiceName)),
         });
         if (ttsVoice) q.set("tts_voice", ttsVoice);
         if (voiceName === "gemini_tts") q.set("tts_style", ttsStyle || "none");
@@ -3210,7 +3333,9 @@
       const cur = selected(kind, lang);
       const defName = kind === "gemini"
         ? ((st.voices && st.voices.gemini_tts_voice) || "Algieba")
-        : (((st.voices && st.voices.chirp_voices) || {})[lang] || "").split("-").pop();
+        : ((st.voices && st.voices.default_chirp_speaker)
+          || (((st.voices && st.voices.chirp_voices) || {})[lang] || "").split("-").pop()
+          || "Algieba");
       host.innerHTML = "";
       (items || []).forEach((v) => {
         const name = v.name;
@@ -3229,7 +3354,11 @@
         row.querySelector("[data-vpick-choose]").onclick = () => choose(kind, lang, name);
         const opt = ((st.voices && st.voices.options) || []).find((o) => o.value === (kind === "gemini" ? "gemini_tts" : "chirp3_hd"));
         const btn = row.querySelector("[data-vpick-btn]");
-        if (opt && opt.available === false) {
+        // Gemini 試聴は無料キー経路。有料キーだけ／未設定なら試せない表示にする。
+        const canTry = kind === "gemini"
+          ? !!(opt && opt.available !== false)
+          : !!(opt && opt.available !== false);
+        if (!canTry) {
           btn.disabled = true;
           btn.textContent = "試せません";
         } else {
@@ -3246,6 +3375,7 @@
       if (!st || !st.voices) return;
       fillList($("geminiVoiceList"), "gemini", st.voices.gemini_tts_voices, st);
       fillList($("chirpVoiceList"), "chirp", st.voices.chirp_speakers, st);
+      updateChirpRemainingHint(st.voices);
       syncVoiceEngineOpts();
     }
     return { render, stopAll, previewStyle };
@@ -3338,10 +3468,20 @@
       });
     }
     async function playServerVoice(voiceName, text, lang, signal, myGen, onFirst) {
+      // Gemini TTS の試聴は有料キーがあるときだけ paid=1。無いときは無料キー（開発・テスト）のみ。
+      let usePaid = voiceName === "chirp3_hd" ? "1" : "0";
+      if (voiceName === "gemini_tts") {
+        const gemOpt = ((S.status && S.status.voices && S.status.voices.options) || [])
+          .find((o) => o && o.value === "gemini_tts");
+        usePaid = (gemOpt && gemOpt.available_paid) ? "1" : "0";
+        if (usePaid === "0" && !(gemOpt && gemOpt.available)) {
+          throw new Error("Gemini TTS のキーが未設定です（開発・テストは無料キー、本番は有料キー）");
+        }
+      }
       const q = new URLSearchParams({
         voice: voiceName, text, lang,
-        paid: (voiceName === "chirp3_hd" || voiceName === "gemini_tts") ? "1" : "0",
-        rate: String(speakingRate()),
+        paid: usePaid,
+        rate: String(ttsSpeakingRate(voiceName)),
       });
       let tv = "";
       if (voiceName === "gemini_tts") {
@@ -3349,7 +3489,7 @@
         tv = (sid === "dandy_algieba") ? "Algieba" : (LS("gemini_voice_" + lang, "") || "");
         q.set("tts_style", sid || "none");
       } else if (voiceName === "chirp3_hd") {
-        tv = LS("chirp_voice_" + lang, "") || "";
+        tv = LS("chirp_voice_" + lang, "") || "Algieba";
       }
       if (tv) q.set("tts_voice", tv);
       const res = await fetch("/api/tts?" + q.toString(), { signal });
@@ -3668,6 +3808,13 @@
     $("sessionPaid").onchange = async () => {
       if (!S.running || S.ended || !S.sid) return;
       const paid = !!$("sessionPaid").checked;
+      // 本番（live）セッション中の「ガチ」解除は拒否（履歴を無料キーへ渡さない）
+      const liveNow = S.keyLane === "live" || S.costMode === "gachi" || (S.costMode === "auto" && S.paid);
+      if (!paid && liveNow) {
+        $("sessionPaid").checked = true;
+        add("sys", "本番で始めた番組は無料に切り替えられません。終了してから開発・テストで新規開始してください。");
+        return;
+      }
       const costMode = paid ? "gachi" : "free";
       try {
         const info = await api("/api/freetalk/paid", {
@@ -3679,6 +3826,7 @@
           tts_paid: ($("ttsPaid") && $("ttsPaid").value) || cfg("tts_paid"),
         });
         S.costMode = info.cost_mode || costMode;
+        if (info.key_lane) S.keyLane = info.key_lane;
         S.paid = !!info.paid;
         S.tts = info.tts || S.tts;
         S.paidNotice = info.paid_notice || "";

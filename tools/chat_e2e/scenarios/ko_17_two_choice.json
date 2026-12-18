@@ -1,0 +1,54 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "e2e_ko_eraser_crumbs",
+ "persona": "한국어 이택 답은 호스트가 이택을 낸 뒤에만. 노래 아닌 화제.",
+ "steps": [
+  {
+   "say": "하늘이에요",
+   "tag": "name",
+   "expect": {
+    "name": "하늘"
+   }
+  },
+  {
+   "say": "지우개 가루가 과자 부스러기처럼 보여요",
+   "tag": "content",
+   "expect": {
+    "echo_ignored": false,
+    "must_pickup": [
+     "과자"
+    ],
+    "host_not_contains": [
+     "노래",
+     "플레이리스트"
+    ]
+   }
+  },
+  {
+   "seed_host": "예전과 같아요, 아니면 지금 다른 느낌이에요?",
+   "tag": "offer_choice"
+  },
+  {
+   "say": "같아요",
+   "tag": "choice_same",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "seed_host": "집에서 먹던 편이에요, 아니면 가게에서 사 먹던 편이에요?",
+   "tag": "offer_choice_2"
+  },
+  {
+   "say": "집이요",
+   "tag": "choice_home",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

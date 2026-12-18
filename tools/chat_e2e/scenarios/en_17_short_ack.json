@@ -1,0 +1,32 @@
+{
+ "lang": "en",
+ "lottery": false,
+ "topic_id": "e2e_en_coat_buttons",
+ "persona": "English short replies (yeah/sure) only. Non-song topic.",
+ "steps": [
+  {
+   "say": "I'm Casey",
+   "tag": "name",
+   "expect": {
+    "name": "Casey"
+   }
+  },
+  {
+   "say": "yeah",
+   "tag": "short_yeah",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "say": "sure",
+   "tag": "short_sure",
+   "expect": {
+    "echo_ignored": false
+   }
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

@@ -1,0 +1,26 @@
+{
+ "lang": "en",
+ "lottery": false,
+ "topic_id": "e2e_en_coat_buttons",
+ "persona": "English, cooperative",
+ "steps": [
+  {
+   "say": "I'm Sam",
+   "tag": "name",
+   "expect": {
+    "name": "Sam"
+   }
+  },
+  {
+   "say": "I always notice the mismatched button on my winter coat.",
+   "tag": "detail1"
+  },
+  {
+   "say": "Mostly when I button up before leaving the house.",
+   "tag": "detail2"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

@@ -52,25 +52,25 @@
         <details class="fine-tune" id="fineTune">
           <summary>細かく設定する</summary>
           <div class="set-body fine-tune-body" id="secLlm">
-            <label class="field">料金モード
+            <label class="field">キーレーン／料金モード
               <select id="setCostMode">
-                <option value="free">無料のみ</option>
-                <option value="auto" selected>自動（無料→足りなければ有料）</option>
-                <option value="gachi">ガチ（最初から有料）</option>
+                <option value="free">開発・テスト（無料キー）</option>
+                <option value="auto" selected>両キー併用（手動切替）</option>
+                <option value="gachi">本番ゲスト（有料キー）</option>
               </select>
             </label>
-            <p class="hint">月の有料予算の目安は1,500円</p>
-            <label class="field cost-free-field" id="llmFreeField">会話モデル（無料） <span class="mini-badge free">無料</span>
+            <p class="hint">月の有料予算の目安は1,500円。自動で有料へ切り替わりません</p>
+            <label class="field cost-free-field" id="llmFreeField">会話モデル（開発・テスト／無料キー） <span class="mini-badge free">無料</span>
               <select id="llmFree"></select>
             </label>
-            <label class="field cost-paid-field" id="llmPaidField">会話モデル（有料／ガチ） <span class="mini-badge paid">有料</span>
+            <label class="field cost-paid-field" id="llmPaidField">会話モデル（本番ゲスト／有料キー） <span class="mini-badge paid">有料</span>
               <select id="llmPaid"></select>
             </label>
             <p id="llmNote" class="note"></p>
             <p class="hint" id="costModeFieldHint">キーが無い項目は選べません</p>
 
             <div id="secVoice">
-              <label class="field cost-free-field" id="ttsFreeField">声（無料時） <span class="mini-badge free">無料</span>
+              <label class="field cost-free-field" id="ttsFreeField">声（開発・テスト／無料キー） <span class="mini-badge free">無料</span>
                 <select id="setVoice"></select>
               </label>
               <div id="browserVoiceOpts" class="browser-voice hidden">
@@ -88,7 +88,7 @@
                   <span class="range-row"><input type="range" id="setPitch" min="70" max="120" step="1"> <span id="pitchVal"></span></span>
                 </label>
               </div>
-              <label class="field cost-paid-field" id="ttsPaidField">声（有料／ガチ時） <span class="mini-badge paid">有料</span>
+              <label class="field cost-paid-field" id="ttsPaidField">声（本番ゲスト／有料キー・既定 Chirp Algieba） <span class="mini-badge paid">有料</span>
                 <select id="ttsPaid"></select>
               </label>
               <label class="field">話す速さ
@@ -98,16 +98,17 @@
                   <option value="fast" selected>はやい</option>
                 </select>
               </label>
-              <p class="hint">既定ははやい（約1.2倍）。端末に覚えます</p>
+              <p class="hint">Gemini／端末ははやい≈1.2。Chirp は落ち着いた≈0.95既定（別レーン）</p>
               <!-- 互換: 旧 ttsFree は setVoice に統合 -->
               <select id="ttsFree" class="sr-only" tabindex="-1" aria-hidden="true"></select>
-              <p class="hint" id="setVoiceHint">自動モードは無料／有料で切り替わります</p>
+              <p class="hint" id="setVoiceHint">両キー併用でも自動では有料へ上がりません（手動切替）</p>
               <p class="hint hidden" id="costModeVoiceHint" aria-live="polite"></p>
+              <p class="hint" id="chirpFreeRemainingHint" aria-live="polite"></p>
               <p class="note hidden" id="voiceCredit" hidden aria-hidden="true"></p>
 
               <div id="geminiVoiceOpts" class="voice-pick hidden">
-                <h4 class="voice-pick-title">話し方のスタイル</h4>
-                <p class="hint">Gemini TTS のみ。Chirp 3 HD にはスタイルを付けられません</p>
+                <h4 class="voice-pick-title">聞き比べ：Gemini TTS（dandy_algieba）</h4>
+                <p class="hint">A/B 用。本番有料の既定は Chirp 3 HD Algieba。スタイルは Gemini のみ</p>
                 <label class="field">スタイル
                   <select id="setSpeakingStyle"></select>
                 </label>
@@ -121,8 +122,8 @@
               </div>
 
               <div id="chirpVoiceOpts" class="voice-pick hidden">
-                <h4 class="voice-pick-title">Chirp 3 HD の声</h4>
-                <p class="hint">ja-JP / en-US / ko-KR。スタイル指示は Gemini TTS のみ</p>
+                <h4 class="voice-pick-title">Chirp 3 HD（有料既定・Algieba）</h4>
+                <p class="hint">ja/en/ko 既定 Algieba。speakingRate のみ（SSML スタイルなし）</p>
                 <div id="chirpVoiceList" class="voice-pick-list" role="list"></div>
               </div>
             </div>
@@ -230,7 +231,7 @@
         <p class="hint">Gemini Liveは無料枠の音声がGoogleの製品改善に使われる場合があります。失敗時は端末の認識に戻します。</p>
         <label class="chk"><input type="checkbox" id="setWebAudioVoice"> AIの声をWeb Audioで再生（iPhone向け・既定オン）</label>
         <p class="hint">HTMLAudioの代わりに同じAudioContextで再生し、割り込み時にGainで素早く止めます</p>
-        <label class="chk"><input type="checkbox" id="setVoiceBarge"> 声で割り込み（既定オン）</label>
+        <label class="chk"><input type="checkbox" id="setVoiceBarge"> イヤホン使用中（声で割り込み・既定オフ）</label>
         <p class="hint">ホスト発話中に約0.3秒以上話せば止めます。スピーカー漏れは感度で調整（下げると鈍く）</p>
         <p class="hint">外ではイヤホンを使うと聞き取りが安定します</p>
         <label class="field range">割り込みの感度
@@ -270,14 +271,14 @@
     <label class="field">言語
       <select id="setupLang"></select>
     </label>
-    <label class="field">料金モード
+    <label class="field">キーレーン／料金モード
       <select id="setupCostMode">
-        <option value="free">無料のみ</option>
-        <option value="auto" selected>自動（無料→足りなければ有料）</option>
-        <option value="gachi">ガチ（最初から有料）</option>
+        <option value="free">開発・テスト（無料キー）</option>
+        <option value="auto" selected>両キー併用（手動切替）</option>
+        <option value="gachi">本番ゲスト（有料キー）</option>
       </select>
     </label>
-    <p class="hint">話題・声・演出は⚙へ。既定の料金は「自動」</p>
+    <p class="hint">話題・声・演出は⚙へ。有料の声の既定は Chirp 3 HD Algieba</p>
     <button type="button" id="startBtn" class="primary big">▶ フリートークを始める</button>
     <p id="setupErr" class="err" role="alert"></p>
   </section>

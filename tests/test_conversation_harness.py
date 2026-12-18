@@ -41,7 +41,7 @@ class StructuralNameJudgeTests(unittest.TestCase):
         self.assertEqual(lottery_topics.extract_guest_name("みどりって呼んで", "ja"), "みどり")
         self.assertEqual(lottery_topics.extract_guest_name("みどりでお願いします", "ja"), "みどり")
         self.assertEqual(lottery_topics.extract_guest_name("Call me Alex", "en"), "Alex")
-        self.assertEqual(lottery_topics.extract_guest_name("준이라고 불러 주세요", "ko"), "준이")
+        self.assertEqual(lottery_topics.extract_guest_name("준이라고 불러 주세요", "ko"), "준")
 
     def test_llm_parse_none(self):
         self.assertIsNone(lottery_topics.parse_llm_name_reply("NONE"))
@@ -57,10 +57,11 @@ class ConversationHarnessE2ETests(unittest.TestCase):
             ["学生のころよく聴いてた曲があります", "スピッツが好きでした"],
             expect_default_name=True,
         )
-        self.assertEqual(out["guest_name"], "あなた")
+        self.assertIn(out["guest_name"], (None, ""))
         host = "\n".join(h.host_lines())
         self.assertIn("呼び名を一言で", host)
         self.assertNotIn("分かりましたさん", host)
+        self.assertNotIn("あなた、ですね", host)
         self.assertIn("思春期の歌", host)
         self.assertIn("聴いてた曲", host)
         self.assertRegex(host, r"[？?]")
@@ -72,7 +73,7 @@ class ConversationHarnessE2ETests(unittest.TestCase):
             ["とか よく聞いてた", "朝の通勤中ですね"],
             expect_default_name=True,
         )
-        self.assertEqual(h.session.guest_name, "あなた")
+        self.assertIn(h.session.guest_name, (None, ""))
         self.assertNotIn("Dさん", "\n".join(h.host_lines()))
         self.assertNotIn("かさん", "\n".join(h.host_lines()))
 
@@ -117,9 +118,8 @@ class OpeningEchoGateTests(unittest.TestCase):
         open2 = "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
         open3 = "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
         recent = [open1, open2, open3]
-        # ホスト文そのものはエコー
+        # ホスト文そのものはエコー（ほぼ全文一致）
         self.assertTrue(is_echo(open3, open3, recent))
-        # 開口の少し前の文も窓に残る
         self.assertTrue(is_echo(open2, open3, recent))
         # 「分かりました」はホストに無いのでエコーではない（名前誤判定の原因は別）
         self.assertFalse(is_echo("分かりました", open3, recent))
@@ -128,8 +128,9 @@ class OpeningEchoGateTests(unittest.TestCase):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn("ECHO_COMPARE_LIMIT = 4", js)
         self.assertIn("AI_SPEAK_GATE_END_OPENING_MS", js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 900", js)
-        self.assertIn("isPartialPhraseEcho", js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 600", js)
+        self.assertIn("isNearFullContainmentEcho", js)
+        self.assertIn("rebuildRecAfterGate", js)
         self.assertIn("openingStage", js)
         self.assertIn("applyChunkMeta", js)
 
@@ -137,28 +138,29 @@ class OpeningEchoGateTests(unittest.TestCase):
 class HostEchoNeverBecomesGuestTurnTests(unittest.TestCase):
     """オーナー再現：ゲスト無言なのにホストが自分の質問断片で会話を進める問題。"""
 
-    def test_partial_host_phrases_rejected_server_side(self):
+    def test_near_full_host_leak_rejected_short_kept(self):
         h = ConversationHarness(SONG_TOPIC, lang="ja", llm="mock", lottery=False)
         h.start()
         h.guest("みどり")
         before = [t for t in h.session.turns if t.get("role") == "listener"]
-        # ホストが聞いた選択肢・語幹をそのまま返す → エコー拒否、listener 増えない
-        for fake in ("違う感じ", "変わった", "重なるところ"):
-            # 直近ホスト文にそれらが含まれるよう、明示的にホスト文を積む
+        # C3: 短い部分フレーズは通す（ハードゲートが主防衛）
+        for keep in ("違う感じ", "変わった", "重なるところ", "あります"):
             h.session.turns.append({
                 "role": "host",
                 "text": "いま聴き直すと、昔と同じ気持ちになりますか？それとも違う感じですか？"
                         "受け取り方はどう変わりましたか？重なるところは何かありますか？",
                 "phase": "invite",
             })
-            pack = h.session.next_chunk(listener=fake)
-            self.assertTrue(pack.get("echo_ignored") or pack.get("keep_waiting"), fake)
-            self.assertTrue(pack.get("awaiting_listener"), fake)
+            pack = h.session.next_chunk(listener=keep)
+            self.assertFalse(pack.get("echo_ignored"), keep)
+        # ほぼ全文一致の漏れは捨てる
+        leak = "いま聴き直すと、昔と同じ気持ちになりますか？それとも違う感じですか？"
+        h.session.turns.append({"role": "host", "text": leak, "phase": "invite"})
+        pack = h.session.next_chunk(listener=leak)
+        self.assertTrue(pack.get("echo_ignored"), leak)
         after = [t for t in h.session.turns if t.get("role") == "listener"]
-        self.assertEqual(len(after), len(before))
-        host_blob = "\n".join(t.get("text") or "" for t in h.session.turns if t.get("role") == "host")
-        self.assertNotIn("違う感じ、ですか", host_blob)
-        self.assertNotIn("重なるところ、ですね", host_blob)
+        # 短い答え4つは listener に載る。leak は載らない。
+        self.assertEqual(len(after), len(before) + 4)
 
     def test_silence_does_not_invent_guest_answer(self):
         h = ConversationHarness(SONG_TOPIC, lang="ja", llm="mock", lottery=False)
@@ -169,9 +171,10 @@ class HostEchoNeverBecomesGuestTurnTests(unittest.TestCase):
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in (nudge.get("text") or ""))
         again = h.silence()
         self.assertTrue(again.get("keep_waiting") or (again.get("hum") or {}).get("played"))
-        self.assertTrue(again.get("awaiting_listener"))
+        self.assertTrue(again.get("awaiting_guest") or again.get("awaiting_listener"))
         # 沈黙で listener ターンが増えない・ホストが受け取り台詞を作らない
         listeners = [t for t in h.session.turns if t.get("role") == "listener"]
+        # 名乗り「みどり」のみ（確認往復なし）
         self.assertEqual([t["text"] for t in listeners], ["みどり"])
         self.assertEqual(listeners_before, ["みどり"])
         for t in h.session.turns:

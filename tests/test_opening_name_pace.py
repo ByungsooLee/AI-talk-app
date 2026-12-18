@@ -44,8 +44,9 @@ class NameCaptureTests(unittest.TestCase):
         # 再確認後も名前なし → 中立既定呼びで話題へ（捏造しない）
         q = s.next_chunk(listener="いいよ")
         self.assertEqual(s.opening_stage, "done")
-        self.assertEqual(s.guest_name, "あなた")
+        self.assertIn(s.guest_name, (None, ""))
         self.assertIn(snap["title"], q["text"])
+        self.assertNotIn("あなた、ですね", q["text"])
         self.assertNotIn("分かったさん", q["text"])
         self.assertNotIn("いいよさん", q["text"])
 
@@ -79,7 +80,8 @@ class OpeningSplitAndTopicTests(unittest.TestCase):
         )
         s = FreeTalkSession(songish, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.start()
-        q = s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        q = give_name(s, "みどり")
         self.assertIn(songish["title"], q["text"])
         self.assertTrue("今日の話題" in q["text"] or "きょうの話" in q["text"] or "きょうの話題" in q["text"])
         self.assertNotIn("どんな音", q["text"])
@@ -95,7 +97,8 @@ class OpeningSplitAndTopicTests(unittest.TestCase):
         }
         s = FreeTalkSession(warmup, lang="ja", llm="mock", lottery=True)
         s.start()
-        q = s.next_chunk(listener="たろう")
+        from tests.freetalk_helpers import give_name
+        q = give_name(s, "たろう")
         self.assertIn("どんな音", q["text"])
 
 
@@ -133,7 +136,8 @@ class SampleOpeningTranscriptTests(unittest.TestCase):
         speeches = [e["text"] for e in open_pack["events"] if e.get("kind") == "speech"]
         # Guest says 分かった → clarify
         nudge = s.next_chunk(listener="分かった")
-        named = s.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        named = give_name(s, "みどり")
         sample = {
             "host_opening": speeches,
             "guest_1": "分かった",

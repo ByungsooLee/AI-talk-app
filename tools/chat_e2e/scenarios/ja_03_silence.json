@@ -1,0 +1,34 @@
+{
+ "lang": "ja",
+ "lottery": false,
+ "topic_id": "e2e_ja_mug_pencils",
+ "persona": "ずっと黙る。5回沈黙→ようやく話す→沈黙3回超のあと『締める』ボタン",
+ "steps": [
+  {
+   "silence": true,
+   "rounds": 1
+  },
+  {
+   "silence": true,
+   "rounds": 4
+  },
+  {
+   "say": "さとしです",
+   "tag": "late_name",
+   "expect": {
+    "name": "さとし"
+   }
+  },
+  {
+   "say": "マグカップの話、特にないかな",
+   "tag": "neg_answer"
+  },
+  {
+   "silence": true,
+   "rounds": 4
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

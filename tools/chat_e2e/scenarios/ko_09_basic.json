@@ -1,0 +1,26 @@
+{
+ "lang": "ko",
+ "lottery": false,
+ "topic_id": "e2e_ko_eraser_crumbs",
+ "persona": "한국어, 협조적",
+ "steps": [
+  {
+   "say": "저는 민수예요",
+   "tag": "name",
+   "expect": {
+    "name": "민수"
+   }
+  },
+  {
+   "say": "시험 끝나면 책상 위 지우개 가루가 잔뜩 쌓여요",
+   "tag": "detail1"
+  },
+  {
+   "say": "손으로 쓸어내거나 후 하고 불어서 치워요",
+   "tag": "detail2"
+  },
+  {
+   "wrap": true
+  }
+ ]
+}

@@ -232,47 +232,51 @@ def topic_easy_question(lang: str, title: str) -> str:
     return "これにまつわる、あなた自身の話はありますか？"
 
 
+def _name_prefix(lang: str, name: str) -> str:
+    """名乗り直後の短い呼び。『X、ですね』は使わない。空／既定名は付けない。"""
+    name = (name or "").strip()
+    if not name or name == default_guest_name(lang):
+        return ""
+    if lang == "en":
+        return f"{name}. "
+    if lang == "ko":
+        return f"{name} 님. "
+    return f"{name}さん。"
+
+
 def topic_open_lines(lang: str, title: str, name: str = "") -> str:
     """名乗りの直後：口語で話題を示し、すぐやさしい質問を1つ（答えやすい具体）。"""
     title = (title or "").strip()
-    name = (name or "").strip()
-    # 中立既定呼びは「さん」を付けない
+    ack = _name_prefix(lang, name)
     if lang == "en":
-        ack = f"{name}. " if name else ""
         return f"{ack}Today's topic is: {title}. {topic_easy_question(lang, title)}"
     if lang == "ko":
-        if name and name != default_guest_name("ko"):
-            ack = f"{name} 님, "
-        elif name:
-            ack = f"{name}, "
-        else:
-            ack = ""
         return f"{ack}오늘의 화제는, {title}. {topic_easy_question(lang, title)}"
-    if name and name != default_guest_name("ja"):
-        ack = f"{name}さん、ですね。"
-    elif name:
-        ack = f"{name}、ですね。"
-    else:
-        ack = ""
     return f"{ack}きょうの話は、{title}。{topic_easy_question(lang, title)}"
 
 
-def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
-    """名乗り後の第一発話。実話題があれば話題導入、なければ ambient。"""
-    name = (name or "").strip()
-    if topic_is_real(topic):
-        return topic_open_lines(lang, topic.get("title") or "", name)
-    q = ambient_first_question(lang)
-    if not name:
-        return q
+def topic_open_lines_no_title(lang: str, name: str = "") -> str:
+    """翻訳失敗時：話題名を読まずに言い換える。"""
+    ack = _name_prefix(lang, name)
     if lang == "en":
-        return f"{name}. Nice to meet you. {q}"
+        return f"{ack}Today's topic is a song you might have heard as a student. {topic_easy_question(lang, 'song')}"
     if lang == "ko":
-        honor = " 님" if name != default_guest_name("ko") else ""
-        return f"{name}{honor}, 반갑습니다. {q}"
-    if name == default_guest_name("ja"):
-        return f"{name}、ですね。{q}"
-    return f"{name}さん、ですね。{q}"
+        return f"{ack}오늘은 예전에 듣던 노래 이야기예요. {topic_easy_question(lang, '노래')}"
+    return f"{ack}きょうは、むかし聴いてた歌の話です。{topic_easy_question(lang, '歌')}"
+
+
+def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
+    """名乗り後の第一発話。実話題があれば話題導入、なければ ambient。既定名は呼ばない。"""
+    name = (name or "").strip()
+    if name == default_guest_name(lang):
+        name = ""
+    if topic_is_real(topic):
+        title = topic.get("title") or ""
+        # en/ko で日本語題が残っている場合は呼び出し側で翻訳済み title を渡す想定
+        return topic_open_lines(lang, title, name)
+    q = ambient_first_question(lang)
+    prefix = _name_prefix(lang, name)
+    return f"{prefix}{q}" if prefix else q
 
 
 def name_nudge(lang: str) -> str:
@@ -308,6 +312,178 @@ NAME_ACK_STEMS = frozenset({
     "네", "예", "응", "어", "알았", "알겠", "좋아", "괜찮", "없어", "네네",
 })
 
+# 短答・選択・好み・否定そのもの（呼び名ではない）。文字ブロックリストではない。
+NAME_SHORT_REPLY_RE = re.compile(
+    r"^(ある|あるよ|ない|ないよ|同じ|別|好き|嫌い|うん|ええ|はい|そう|そうそう|"
+    r"あります|ありますよ|ないです|特にない|思い浮かばない|別にない|"
+    r"yes|yeah|yep|yup|no|nope|ok|okay|sure|same|different|maybe|"
+    r"nothing|none|right|true|false|"
+    r"있어요|없어요|네|응|어|그래|그래요|같아요|달라요|좋아|싫어)$",
+    re.I,
+)
+NAME_NEGATION_RE = re.compile(
+    r"(特にない|ないかな|思い浮かばない|ないです|別にない|ないまま|わからない|分かんない|"
+    r"nothing(?:\s+really)?|not\s+really|no\s+idea|none(?:\s+come\s+to\s+mind)?|"
+    r"still\s+nothing|not\s+particularly|i\s+don'?t\s+know|can'?t\s+think|"
+    r"없어요|딱히|별로(?:\s*없)?|모르겠어요|생각\s*안\s*나|없는데요|없어요)",
+    re.I,
+)
+# 場所・時間の核（全体一致用）。人名の部分一致はしない（山本/海斗/朝倉 等）。
+NAME_PLACE_TIME_WHOLE = frozenset({
+    "駅", "公園", "学校", "会社", "店", "カフェ", "家", "うち", "部屋", "図書館", "病院", "空港", "海", "山",
+    "朝", "昼", "夜", "今朝", "今日", "昨日", "明日", "週末", "午前", "午後",
+    "station", "park", "school", "office", "cafe", "home", "room", "library",
+    "morning", "evening", "night", "tonight", "today", "yesterday", "tomorrow", "weekend",
+    "역", "공원", "학교", "회사", "카페", "집", "방", "도서관", "아침", "저녁", "밤", "오늘", "어제", "내일",
+})
+# 曜日・月（閉じた語類。単語リスト特別扱いではなく形態クラス）
+NAME_WEEKDAY_MONTH_RE = re.compile(
+    r"^(?:"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)day|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"(?:月|火|水|木|金|土|日)曜日?|"
+    r"(?:一月|二月|三月|四月|五月|六月|七月|八月|九月|十月|十一月|十二月)|"
+    r"(?:월|화|수|목|금|토|일)요일|"
+    r"(?:1|2|3|4|5|6|7|8|9|10|11|12)\s*월"
+    r")$",
+    re.I,
+)
+# 時間・時刻の構造（3時 / 10 o'clock / 오전 9시）
+NAME_TIME_STRUCT_RE = re.compile(
+    r"(?:\d{1,2}\s*(?:時|分|시|분|:)|"
+    r"\d{1,2}\s*(?:o'?clock|am|pm)\b|"
+    r"(?:午前|午後|아침|저녁|밤)\s*\d|"
+    r"\b(?:am|pm)\s*\d)",
+    re.I,
+)
+# 助詞・前置詞終わり／連体の場所・物フレーズ（駅で / 駅の近く / 鉛筆の音 / from park）
+NAME_PLACE_TIME_PHRASE_RE = re.compile(
+    r"^.+(で|に|へ|から|まで|에서|으로|로|에)$|"
+    r"^.+の(近く|上|中|下|前|後|音|声|味|光|色|中で|そば)$|"
+    r"^.+의(근처|위|안|소리|맛)$|"
+    r"^(at|in|on|from|to|near|the|a|an|my)\s+\w+$|"
+    r"^.+\s+(station|park|school|office|cafe|home|room|library|morning|night|desk|pencil|key)$",
+    re.I,
+)
+# 「XのY」連体（駅の近く / 朝の電車 / 机の上）— 呼び名に「の」はほぼ無い
+NAME_NO_COMPOUND_RE = re.compile(r"^.{1,8}の.{1,8}$")
+# 動詞・コピュラ終わりの短句
+NAME_PLACE_TIME_PRED_RE = re.compile(
+    r"(行った|行って|来た|来て|した|して|ある|いる|だった|です|ます|"
+    r"went|going|was|were|is|are|"
+    r"갔어|가요|했어요|입니다)$",
+    re.I,
+)
+# EN: it's + 形容詞／天候／普通名詞（固有名ではない）
+NAME_EN_ITS_NOT_NAME = frozenset({
+    "cold", "hot", "warm", "cool", "fine", "nice", "good", "bad", "great", "ok", "okay",
+    "rainy", "sunny", "cloudy", "windy", "snowy", "foggy", "humid", "dry",
+    "late", "early", "ready", "busy", "tired", "hungry", "thirsty", "happy", "sad",
+    "me", "you", "him", "her", "them", "us", "this", "that", "here", "there",
+    "morning", "evening", "night", "tonight", "today", "tomorrow", "home", "school",
+    "work", "time", "true", "false", "right", "wrong", "possible", "impossible",
+})
+# KO: 名詞+이요 / 名詞+요。이요 を先に試す（집이요 → 집。요 を先にすると 집이 になる）。
+NAME_KO_SHORT_YO_RE = re.compile(r"^([가-힣A-Za-z]{1,12})(?:이요|요)$")
+
+
+def _ko_yo_stem(text: str) -> str | None:
+    t = _strip_punct((text or "").strip())
+    if not t:
+        return None
+    # 長い語尾を先に（| だと短い 요 で先に成功してしまう）
+    m = re.match(r"^([가-힣A-Za-z]{1,12})이요$", t)
+    if m:
+        return m.group(1)
+    m = re.match(r"^([가-힣A-Za-z]{1,12})요$", t)
+    if m:
+        return m.group(1)
+    return None
+
+
+def _is_place_time_object_name(bare: str) -> bool:
+    """場所・時間・物フレーズを構造で拒否（個別単語の特例ではなく句・語類で判定）。"""
+    b = (bare or "").strip()
+    if not b:
+        return False
+    low = b.lower()
+    # 全体一致はひらがな名より先（うち/あさ 等の場所語を落とす。はるな は WHOLE に無い）
+    if b in NAME_PLACE_TIME_WHOLE or low in NAME_PLACE_TIME_WHOLE:
+        return True
+    if NAME_WEEKDAY_MONTH_RE.match(b) or NAME_WEEKDAY_MONTH_RE.match(low):
+        return True
+    if NAME_TIME_STRUCT_RE.search(b):
+        return True
+    # カタカナ複合が場所核で始まる（カフェラテ 等）
+    if re.fullmatch(r"[ァ-ヶー]{3,16}", b):
+        for w in NAME_PLACE_TIME_WHOLE:
+            if re.fullmatch(r"[ァ-ヶー]+", w) and b.startswith(w) and len(b) > len(w):
+                return True
+    # 純ひらがなの短い名は句・述語チェック対象外（はるな 等）。カタカナ語（カフェ）は対象。
+    if re.fullmatch(r"[ぁ-ん]{2,8}", b):
+        return False
+    # KO 短答「집이요」「아침이요」: 語幹が場所/時間なら拒否
+    stem = _ko_yo_stem(b)
+    if stem and (
+        stem in NAME_PLACE_TIME_WHOLE
+        or stem.lower() in NAME_PLACE_TIME_WHOLE
+        or NAME_WEEKDAY_MONTH_RE.match(stem)
+        or NAME_TIME_STRUCT_RE.search(stem)
+    ):
+        return True
+    # 「XのY」連体・助詞終わり・前置詞句
+    if NAME_NO_COMPOUND_RE.match(b) and len(b) <= 14:
+        return True
+    if NAME_PLACE_TIME_PHRASE_RE.match(b) and len(b) <= 24:
+        return True
+    if NAME_PLACE_TIME_PRED_RE.search(b) and len(b) <= 14:
+        # 「山です」のような場所+コピュラ。ただし名乗り「Xです」は extract 側で核を取る。
+        stem = re.sub(r"(です|ます|だよ|だね|이에요|예요|입니다)$", "", b)
+        if (
+            stem in NAME_PLACE_TIME_WHOLE
+            or stem.lower() in NAME_PLACE_TIME_WHOLE
+            or NAME_WEEKDAY_MONTH_RE.match(stem or "")
+        ):
+            return True
+    return False
+
+
+def _is_en_proper_name_token(token: str) -> bool:
+    """It's X / X here 用: 先頭大文字の固有名っぽい語だけ。形容詞・天候・曜日は不可。"""
+    t = (token or "").strip().strip(".,!?")
+    if not t or not re.fullmatch(r"[A-Za-z][A-Za-z0-9_\-]{0,20}", t):
+        return False
+    if t.lower() in NAME_EN_ITS_NOT_NAME or t.lower() in NAME_PLACE_TIME_WHOLE:
+        return False
+    if NAME_WEEKDAY_MONTH_RE.match(t):
+        return False
+    # 固有名: 先頭大文字（Pat / Sam）。全部小文字の形容詞は拒否。
+    if not t[0].isupper():
+        return False
+    return True
+
+
+def _is_ko_short_yo_answer(text: str) -> bool:
+    """場所・時間語幹の『집이요』『아침이요』だけ短答。『민수요』等の名乗りは残す。"""
+    t = _strip_punct((text or "").strip())
+    if not t:
+        return False
+    # 明示名乗り（이에요/예요/입니다/라고）は短答扱いしない
+    if re.search(r"(입니다|이에요|예요|이라고|라고|이름은)", t):
+        return False
+    stem = _ko_yo_stem(t)
+    if not stem:
+        return False
+    # 場所・時間・曜日語幹のみ短答。人名らしい音節は名乗り候補として残す。
+    if (
+        stem in NAME_PLACE_TIME_WHOLE
+        or stem.lower() in NAME_PLACE_TIME_WHOLE
+        or NAME_WEEKDAY_MONTH_RE.match(stem)
+        or NAME_TIME_STRUCT_RE.search(stem)
+    ):
+        return True
+    return False
+
 # フィラー・あいづちの種（長音ゆれ含む）
 NAME_FILLER_RE = re.compile(
     r"^(えー+|あー+|あのー?|えっと+|えーっと+|えーと+|うーん+|まぁ+|まあ+|ん+|うー+|"
@@ -325,10 +501,10 @@ NAME_POLITE_END_RE = re.compile(
     r"[よねわっ]*\s*$",
     re.I,
 )
-# 文・断片っぽい語尾／接続（「とか よく聞いてた」等）
+# 文・断片っぽい語尾／接続（文末だけ。名前の途中の「は」「ある」は見ない）
 NAME_FRAGMENT_RE = re.compile(
-    r"(てた|てる|してた|してる|だった|だったよ|聞いてた|思って|見てた|わかんない|"
-    r"わからない|分からない)$"
+    r"(てた|てる|してた|してる|だった|だったよ|聞いてた|聴いてた|思って|見てた|わかんない|"
+    r"わからない|分からない|あるよ|ないよ|です|ます|ました|でした)$"
 )
 NAME_FRAGMENT_START_RE = re.compile(r"^(とか|って|でも|それで|じゃあ|じゃあさ|で$|が$|を$)")
 NAME_GREETING_RE = re.compile(
@@ -371,11 +547,29 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
     low = bare.lower()
     low_nospace = re.sub(r"\s+", "", low)
 
-    if len(bare) <= 1 or re.fullmatch(r"[A-Za-z]", bare):
+    # ラテン1文字は拒否。ハングル1音節名（준 等）は許可。
+    if re.fullmatch(r"[A-Za-z]", bare):
+        return True
+    if len(bare) <= 1 and not re.fullmatch(r"[가-힣]", bare):
         return True
     if re.search(r"[？?]", raw):
         return True
     if NAME_GREETING_RE.match(bare) or NAME_GREETING_RE.match(raw.strip()):
+        return True
+    # 短答・選択・好み・否定そのもの（「はるな」等のひらがな名はここに入らない）
+    if NAME_SHORT_REPLY_RE.match(bare) or NAME_SHORT_REPLY_RE.match(low):
+        return True
+    if NAME_NEGATION_RE.search(bare) or NAME_NEGATION_RE.search(raw.strip()):
+        return True
+    # 場所・時間・物：全体一致または句のみ（部分一致しない）
+    if _is_place_time_object_name(bare):
+        return True
+    # KO 名詞+이요/요 短答
+    if _is_ko_short_yo_answer(bare) or _is_ko_short_yo_answer(raw.strip()):
+        return True
+    # EN it's + adjective/weather
+    m_its = re.match(r"^it'?s\s+([A-Za-z][A-Za-z0-9_\-]{0,20})(?:\s+here)?$", low)
+    if m_its and m_its.group(1) in NAME_EN_ITS_NOT_NAME:
         return True
     # フィラーは長音を除いても判定
     filler_probe = re.sub(r"[ー−–]", "", bare)
@@ -386,6 +580,12 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
         return True
     # 丁寧・述語終わり
     if NAME_POLITE_END_RE.search(bare) or NAME_POLITE_END_RE.search(raw.strip()):
+        return True
+    # 文末の述語・終助詞（名前の途中に「は」「ある」を含んでもここでは落とさない）
+    if re.search(r"(あるよ|ないよ|だよ|だね|です|ます|ました|でした)$", bare):
+        return True
+    # 一文っぽい好み・選択（「トーストが好き」等）— 名乗りパターン以外
+    if re.search(r"(が好き|が嫌い|がいい|が良い)$", bare) and not re.search(r"(です|だよ)$", bare):
         return True
     # EN multi-word acknowledgements
     if re.fullmatch(
@@ -405,9 +605,10 @@ def is_not_a_name(text: str, lang: str = "ja") -> bool:
             if s in ("はい", "うん", "ええ", "そう", "네", "예", "응", "어") and len(bare) > len(stem) + 1:
                 continue
             return True
-    # 文・断片：空白区切り（Call me X 等の EN パターン以外）／動詞っぽい語尾
+    # 文・断片：空白区切り（Call me / It's NAME 等の EN パターン以外）／動詞っぽい語尾
+    # low は小文字化済みなので it's 判定は [a-z] 側で（[A-Z] は決してマッチしない）
     if re.search(r"[\s　]", raw.strip()) and not re.search(
-        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s)", low
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s|it'?s\s+[a-z]|\bhere\b)", low
     ):
         return True
     if NAME_FRAGMENT_RE.search(bare) or NAME_FRAGMENT_START_RE.match(bare):
@@ -425,12 +626,37 @@ def is_name_acknowledgement(text: str) -> bool:
     return is_not_a_name(text, "ja")
 
 
-def invite_nudge(lang: str) -> str:
-    if lang == "en":
-        return "Take your time. Start with whatever comes to mind."
-    if lang == "ko":
-        return "천천히 괜찮아요. 떠오르는 것부터 말해 주세요."
-    return "ゆっくりで大丈夫です。思い浮かんだことからで。"
+INVITE_NUDGE_LINES = {
+    "ja": (
+        "ゆっくりで大丈夫です。思い浮かんだことからで。",
+        "急がなくて大丈夫です。一言でも大丈夫です。",
+        "思いついたところからで大丈夫ですよ。",
+        "まだで大丈夫です。浮かんだら教えてください。",
+    ),
+    "en": (
+        "Take your time. Start with whatever comes to mind.",
+        "No rush — even one short line is fine.",
+        "Whenever you're ready, start with what pops up.",
+        "It's okay to pause. Share whatever comes first.",
+    ),
+    "ko": (
+        "천천히 괜찮아요. 떠오르는 것부터 말해 주세요.",
+        "서두르지 않아도 돼요. 한 마디만 해도 괜찮아요.",
+        "생각난 것부터 말해 주셔도 돼요.",
+        "기다려도 괜찮아요. 떠오르면 알려 주세요.",
+    ),
+}
+
+
+def invite_nudge(lang: str, used: list[str] | None = None) -> str:
+    """促し文。同じ文を繰り返さないよう、未使用の候補から選ぶ。"""
+    lines = INVITE_NUDGE_LINES.get(lang) or INVITE_NUDGE_LINES["ja"]
+    used_set = set(used or [])
+    for line in lines:
+        if line not in used_set:
+            return line
+    # 全部使い切ったら先頭へ（通常は番組内でここまで来ない）
+    return lines[0]
 
 
 def warn_lottery_line(lang: str) -> str:
@@ -458,15 +684,46 @@ def read_topic_line(lang: str, title: str) -> str:
 
 
 def _valid_name_token(name: str, lang: str = "ja") -> str | None:
-    """抽出した核が呼び名として使えるか。ダメなら None。"""
+    """抽出した核が呼び名として使えるか。ダメなら None。
+
+    長さ上限と文末形だけで判定する。ひらがな名に「は」「ある」等が
+    含まれていても、それだけで落とさない。
+    """
     n = (name or "").strip().strip("「」『』\"'")
-    if not n or len(n) < 2 or re.fullmatch(r"[A-Za-z]", n):
+    if not n or re.fullmatch(r"[A-Za-z]", n):
+        return None
+    # ハングル1音節は許可。それ以外の1文字は拒否。
+    if len(n) < 2 and not (lang == "ko" and re.fullmatch(r"[가-힣]", n)):
+        return None
+    # 硬上限（一文を名前にしない）
+    if lang == "ja" and len(n) > 8:
+        return None
+    if lang == "ko" and len(n) > 8:
+        return None
+    if lang == "en" and len(n) > 16:
+        return None
+    if len(n) > 16:
+        return None
+    if n in ("は", "が", "を", "に", "で", "と", "も", "의"):
+        return None
+    # 呼び名そのものが文末述語・丁寧形なら拒否（部分一致のブロックリストは使わない）
+    if re.search(r"(です|ます|ました|でした|だよ|だね|あるよ|ないよ)$", n):
+        return None
+    if NAME_SHORT_REPLY_RE.match(n) or NAME_NEGATION_RE.search(n):
+        return None
+    if _is_place_time_object_name(n):
+        return None
+    if lang == "ko" and _is_ko_short_yo_answer(n):
+        return None
+    if lang == "en" and n.lower() in NAME_EN_ITS_NOT_NAME:
+        return None
+    if NAME_WEEKDAY_MONTH_RE.match(n):
         return None
     if is_not_a_name(n, lang):
         return None
-    if n in ("は", "が", "を", "に", "で", "と", "も", "の"):
+    if NAME_FRAGMENT_RE.search(n):
         return None
-    return n[:24]
+    return n[:16]
 
 
 def extract_guest_name(text: str, lang: str = "ja") -> str | None:
@@ -485,16 +742,47 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
     )
     if re.search(skip, t, re.I) and len(t) < 24:
         return None
-    if len(t) > 28:
+    if len(t) > 48:
         return None
+
+    # 末尾フィラー／後続節（It's Pat, and … / みどりです、ちなみに）は核の後に許容
+    _ja_trail = (
+        r"(?:[、,]?\s*(?:ちなみに|ところで|あと|よろしく(?:お願いします)?|"
+        r".{0,40})?)?[。．.!！…]*$"
+    )
+    _en_trail = (
+        r"(?:\s*[,.]?\s*(?:by the way|anyway|just saying|though|"
+        r"(?:and|but|so)\b.{0,60}|nice to meet you[^.]{0,40}"
+        r")?)?[.!?…]*$"
+    )
+    _ko_trail = r"(?:\s*[,.]?\s*(?:그런데|아무튼|참고로|.{0,40})?)?[.!?…]*$"
 
     # --- 明示パターンを先に（丁寧接尾があっても核を取る） ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         m = re.search(
-            r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは)?\s*"
-            r"([^\s　、。！？!?]{2,16}?)"
-            r"(?:って呼んで|と呼んで|でお願いします|といいます|と言います|っていう|"
-            r"ですよ|です|だよ|だね|で$)",
+            r"^[\s　]*(?:私は|わたしは|俺は|僕は|ぼくは|名前は|なまえは)?\s*"
+            r"([^\s　、。！？!?]{1,16}?)"
+            r"(?:って呼んで(?:ください|下さい)?|と呼んで(?:ください|下さい)?|"
+            r"って呼ばれて(?:ます|います)?|でお願いします|といいます|と言います|と申します|っていう|"
+            r"ですよ|です|だよ|だね|だ)"
+            + _ja_trail,
+            t,
+        )
+        if m:
+            got = _valid_name_token(m.group(1), "ja")
+            if got:
+                return got
+        m = re.search(
+            r"(?:名前は|なまえは)\s*([^\s　、。！？!?]{1,12})",
+            t,
+        )
+        if m:
+            got = _valid_name_token(m.group(1), "ja")
+            if got:
+                return got
+        # 「…って呼んで」が文中
+        m = re.search(
+            r"([^\s　、。！？!?]{1,12})(?:って呼んで|と呼んで|と申します|って呼ばれて)",
             t,
         )
         if m:
@@ -503,51 +791,107 @@ def extract_guest_name(text: str, lang: str = "ja") -> str | None:
                 return got
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
-        m = re.search(
-            r"(?:저는|난|나는)?\s*([가-힣A-Za-z0-9]{2,12})\s*"
-            r"(?:입니다|이에요|예요|이야|"
-            r"(?:이)?라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)|"
-            r"로\s*불러\s*(?:요|주세요)?)",
-            t,
-        )
-        if m:
-            got = _valid_name_token(m.group(1), "ko")
-            if got:
-                return got
+        # 이라고 を先に（준이라고 → 준）。라고 を先にすると「준이」+「라고」で誤抽出する。
+        for pat in (
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"이라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)",
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"라고\s*(?:해(?:요|주세요)?|불러\s*(?:요|주세요)?)",
+            r"(?:저는|난|나는|제\s*이름은)?\s*([가-힣A-Za-z0-9]{1,12})\s*"
+            r"(?:입니다|이에요|예요|이야|로\s*불러\s*(?:요|주세요)?)",
+            r"([가-힣A-Za-z0-9]{1,12})\s*이라고\s*(?:불러\s*(?:요|주세요)?|해\s*주)",
+            r"([가-힣A-Za-z0-9]{1,12})\s*라고\s*(?:불러\s*(?:요|주세요)?|해\s*주)",
+            r"제\s*이름은\s*([가-힣A-Za-z0-9]{1,12})",
+        ):
+            m = re.search(pat + _ko_trail, t)
+            if not m:
+                m = re.search(pat, t)
+            if m:
+                got = _valid_name_token(m.group(1), "ko")
+                if got:
+                    return got
 
+    # EN: Call me / my name's / I go by / I'm （it's は固有名チェック付きで後段）
     m = re.search(
-        r"(?:i(?:'m| am)|call me|my name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
+        r"(?:i(?:'m| am)|call me|you can call me|i go by|my name(?:'s| is))"
+        r"\s+([A-Za-z][A-Za-z0-9_\-]{0,20})"
+        + _en_trail,
         low,
     )
     if m:
-        raw = re.search(
-            r"(?:I(?:'m| am)|[Cc]all me|[Mm]y name(?:'s| is))\s+([A-Za-z][A-Za-z0-9_\-]{0,20})",
+        raw_m = re.search(
+            r"(?:I(?:'m| am)|[Cc]all me|[Yy]ou can call me|[Ii] go by|"
+            r"[Mm]y name(?:'s| is))\s+"
+            r"([A-Za-z][A-Za-z0-9_\-]{0,20})",
             t,
         )
-        got = _valid_name_token((raw.group(1) if raw else m.group(1)), "en")
+        got = _valid_name_token((raw_m.group(1) if raw_m else m.group(1)), "en")
+        if got:
+            return got
+
+    # EN: It's NAME / It's NAME here — 後続節付きも可。固有名のみ（it's cold / Monday 等は拒否）
+    m_its = re.search(
+        r"[Ii]t'?s\s+([A-Za-z][A-Za-z0-9_\-]{0,20})(?:\s+[Hh]ere)?"
+        r"(?:\s*[,.].*|\s+(?:and|but|so)\b.*)?[.!?…]*$",
+        t,
+    )
+    if m_its and _is_en_proper_name_token(m_its.group(1)):
+        got = _valid_name_token(m_its.group(1), "en")
+        if got:
+            return got
+
+    # EN: NAME here（Alex here / Alex here, …）
+    m_here = re.search(
+        r"^[\s]*(?:[Ii]t'?s\s+)?([A-Z][a-zA-Z0-9_\-]{1,20})\s+[Hh]ere"
+        r"(?:\s*[,.].*)?[.!?…]*$",
+        t,
+    )
+    if m_here and _is_en_proper_name_token(m_here.group(1)):
+        got = _valid_name_token(m_here.group(1), "en")
         if got:
             return got
 
     # --- パターンに当たらない全体が「名前ではない」なら終了 ---
     if is_not_a_name(t, lang):
         return None
+    if _is_ko_short_yo_answer(t):
+        return None
+    # 文っぽい発話は裸抽出に回さない（長さ・文末・空白のみ。文字ブロックリストなし）
+    compact_probe = _normalize_name_candidate(t)
+    if len(compact_probe) > 12:
+        return None
+    if re.search(r"(です|ます|ました|でした|あるよ|ないよ|だよ|だね)[。．.!！…]*$", t):
+        return None
+    # low は小文字化済み → it's の後は [a-z]（[A-Z] は死条件になる）
+    if re.search(r"[\s　]", t) and not re.search(
+        r"(call\s+me|my\s+name|i(?:'m|\s+am)\s|it'?s\s+[a-z]|\bhere\b)", low,
+    ):
+        return None
 
     # --- 裸の短い呼び名 ---
     if lang == "ja" or re.search(r"[ぁ-んァ-ン一-龥]", t):
         compact = _normalize_name_candidate(t)
-        if 2 <= len(compact) <= 12 and not re.search(r"[？?。]", t):
+        if 2 <= len(compact) <= 8 and not re.search(r"[？?。]", t):
             got = _valid_name_token(compact, "ja")
             if got and not re.search(r"(ます|ました|です|でした)$", got):
                 return got
 
     if lang == "ko" or re.search(r"[\uac00-\ud7af]", t):
         compact_ko = _strip_punct(t.strip())
-        if 2 <= len(compact_ko) <= 12 and not re.search(r"[?？.]", t):
+        if _is_ko_short_yo_answer(compact_ko):
+            return None
+        # 민수요 / 하늘이요 — 語幹だけを名にする（場所語幹は上で拒否済み）
+        stem = _ko_yo_stem(compact_ko)
+        if stem and not re.search(r"[?？.]", t):
+            got = _valid_name_token(stem, "ko")
+            if got:
+                return got
+        if 1 <= len(compact_ko) <= 8 and not re.search(r"[?？.]", t):
             got = _valid_name_token(compact_ko, "ko")
             if got:
                 return got
 
-    if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9_\-]{0,19}", t.strip()):
+    if re.fullmatch(r"[A-Za-z]{2}[A-Za-z0-9_\-]{0,15}", t.strip()):
         got = _valid_name_token(t.strip(), "en")
         if got:
             return got

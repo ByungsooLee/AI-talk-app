@@ -339,7 +339,9 @@ class Voice(unittest.TestCase):
         old = voice.CACHE_DIR
         voice.CACHE_DIR = Path(tempfile.mkdtemp())
         try:
-            f = voice.CACHE_DIR / "aivis_fumifumi" / (voice.key("こんにちは。") + ".wav")
+            # cache key includes speaking rate suffix (see voice.synth)
+            rate = voice.clamp_speaking_rate(voice.DEFAULT_SPEAKING_RATE)
+            f = voice.CACHE_DIR / "aivis_fumifumi" / (voice.key(f"こんにちは。|r{rate}") + ".wav")
             f.parent.mkdir(parents=True)
             f.write_bytes(b"RIFFxxxx")
             orig = voice._post
@@ -452,17 +454,20 @@ class Frontend(unittest.TestCase):
         self.assertNotIn('class="vol"', html)
         self.assertNotIn("<\\/script>", html)
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
-        for k in ("echoCancellation: true", "/api/freetalk/chunk", "/api/freetalk/prefetch",
+        for k in ("echoCancellation: true", "/api/freetalk/chunk",
                   "webkitSpeechRecognition", "Voice.stop()", "Voice.unlock", "onstart",
                   "aiSpeakingGate", "voicebarge", "isEcho", "ignored_during_ai", "ignored_echo",
+                  "rebuildRecAfterGate", "awaitingGuest",
                   "cut_timeout_resume", "lang_sync", "userTurnBgm", "beginUserTurn", "talkbgm",
                   "speakAida", "voice_src", "chunk_index", "setupTopic"):
             self.assertIn(k, js)
+        # C2: クライアントは同期プリフェッチを呼ばない（サーバ互換エンドポイントは残る）
+        self.assertNotIn("/api/freetalk/prefetch", js)
         mx = (ROOT / "static" / "mixer.js").read_text(encoding="utf-8")
         for k in ("LISTEN_DUCK_BGM", "beginUserTurn", "endUserTurn", "userTurnMode", 'key === "voice"'):
             self.assertIn(k, mx)
         self.assertIn('profile: "dandy"', js)
-        self.assertIn('voicebarge: "1"', js)          # 声で割り込みは既定オン（VAD+エコーキャンセル）
+        self.assertIn('voicebarge: "0"', js)          # C3: スピーカー既定は割り込みオフ（イヤホンONで許可）
         self.assertIn("BARGE_VAD_MS", js)
         self.assertIn("BARGE_FADE_MS", js)
         self.assertIn("うん、聞いてます", js)

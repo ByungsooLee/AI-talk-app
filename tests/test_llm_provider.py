@@ -104,7 +104,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(lp.GeminiClient(http=http, key_getter=lambda: "k").generate("s", "u")["text"], "なるほど。")
 
     def test_status_mapping(self):
-        for status, reason in ((429, "rate_limit"), (500, "server"), (503, "server"), (401, "auth"), (403, "auth"), (400, "bad_request")):
+        for status, reason in ((429, "rate_limit"), (402, "resource_exhausted"), (500, "server"), (503, "server"), (401, "auth"), (403, "auth"), (400, "bad_request")):
             with self.assertRaises(lp.LLMUnavailable) as cm:
                 lp.GeminiClient(http=FakeHTTP(err(status)), key_getter=lambda: "k").generate("s", "u")
             self.assertEqual(cm.exception.reason, reason, status)
@@ -394,7 +394,10 @@ class AppTests(unittest.TestCase):
         self.assertEqual(res["ai"]["label"], "AI: 台本のみ（未許可）")
 
     def test_default_llm_is_never_xai(self):
-        self.assertEqual(app.AppState().llm, "mock")
+        # キー有無で mock/gemini は変わるが、既定が xAI になることはない
+        default_llm = app.AppState().llm
+        self.assertNotEqual(default_llm, "xai")
+        self.assertIn(default_llm, ("mock", "gemini"))
         self.assertEqual(app.AppState(llm="xai").llm, "xai")      # 明示したときだけ
         self.assertEqual(app.AppState(llm="nonsense").llm, "mock")
 

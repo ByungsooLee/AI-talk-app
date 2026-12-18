@@ -75,11 +75,17 @@ def normalize_topic(raw: dict) -> dict:
     return out
 
 
+def snapshot_path() -> Path:
+    """TEATENDER_TOPICS_SNAPSHOT を都度読む（E2E フィクスチャ差し替え用）。"""
+    return Path(os.environ.get("TEATENDER_TOPICS_SNAPSHOT") or (ROOT / "data" / "topics_snapshot.json"))
+
+
 def load_snapshot(path: Path | None = None) -> dict:
-    p = Path(path) if path else SNAPSHOT_PATH
+    p = Path(path) if path else snapshot_path()
     data = json.loads(p.read_text(encoding="utf-8"))
     topics = [normalize_topic(t) for t in (data.get("topics") or [])]
-    topics = [t for t in topics if t.get("status") in ("", APPROVED, "使用OK") or t.get("status") == APPROVED]
+    ok_status = ("", APPROVED, "使用OK", "합격", "ok", "OK")
+    topics = [t for t in topics if t.get("status") in ok_status]
     if not topics:
         topics = [normalize_topic(t) for t in (data.get("topics") or [])]
     return {
@@ -176,7 +182,28 @@ def list_topics(force_refresh=False, http=None):
     return {"topics": topics, "source": source, "error": err}
 
 
-def get_topic(topic_id: str | None, *, randomize=False):
+def get_topic(topic_id: str | None, *, randomize=False, prefer_snapshot: bool = False):
+    """話題を返す。特定 ID は Notion 有無に関わらず同梱スナップショットからも解決する。
+
+    prefer_snapshot=True（E2E 公開シナリオ用）のときはスナップショットを優先する。
+    """
+    force_snap = prefer_snapshot or os.environ.get("TEATENDER_TOPICS_FORCE_SNAPSHOT", "").strip() in (
+        "1", "true", "yes", "on",
+    )
+    snap = None
+    if force_snap:
+        snap = load_snapshot()
+        topics = snap["topics"]
+        source = snap["source"] + " (forced)"
+        if not topics:
+            raise LookupError("話題がありません")
+        if randomize or topic_id in (None, "", "random", "おまかせ"):
+            return random.choice(topics), source
+        for t in topics:
+            if t["id"] == topic_id or t["title"] == topic_id:
+                return t, source
+        raise LookupError("話題が見つかりません")
+
     info = list_topics()
     topics = info["topics"]
     if not topics:
@@ -186,6 +213,11 @@ def get_topic(topic_id: str | None, *, randomize=False):
     for t in topics:
         if t["id"] == topic_id or t["title"] == topic_id:
             return t, info["source"]
+    # Notion だけだと同梱 ID（ft_* 等）が欠けるのでスナップショットへフォールバック
+    snap = snap or load_snapshot()
+    for t in snap["topics"]:
+        if t["id"] == topic_id or t["title"] == topic_id:
+            return t, (snap.get("source") or "snapshot") + " (bundled)"
     raise LookupError("話題が見つかりません")
 
 
