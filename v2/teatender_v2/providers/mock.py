@@ -73,12 +73,18 @@ class MockRealtimeProvider(RealtimeVoiceProvider):
             )
         ]
 
+    def disable_vision(self) -> None:
+        self._vision_on = False
+        if self._active is not None:
+            self._active.vision_enabled = False
+
     def stop(self, reason: str = "user") -> list[ProviderEvent]:
         elapsed = 0.0
         if self._started_at is not None:
             elapsed = time.monotonic() - self._started_at
         self._active = None
         self._started_at = None
+        self._vision_on = False
         return [ProviderEvent("status", {"state": "ended", "reason": reason, "elapsed_s": elapsed})]
 
     def health(self) -> dict[str, Any]:

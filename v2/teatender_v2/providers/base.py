@@ -70,5 +70,9 @@ class RealtimeVoiceProvider(ABC):
     def stop(self, reason: str = "user") -> list[ProviderEvent]:
         ...
 
+    def disable_vision(self) -> None:
+        """Turn off vision mid-session (degradation). Default no-op for audio-only providers."""
+        return None
+
     def health(self) -> dict[str, Any]:
         return {"provider": self.name, "billed": self.is_billed, "ready": True}

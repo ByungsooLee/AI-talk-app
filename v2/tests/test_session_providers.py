@@ -58,6 +58,19 @@ class SessionProviderTests(unittest.TestCase):
         )
         self.assertEqual(row["status"], "ended")
 
+    def test_degrade_disables_provider_vision(self) -> None:
+        rt = self.orch.create_session(provider_name="mock", vision_enabled=True)
+        before = rt.provider.send_vision_frame(b"frame")
+        self.assertTrue(any(e.kind == "vision_note" for e in before))
+        rt = self.orch.degrade(rt, cause="vision_timeout")
+        self.assertEqual(rt.status, "degraded_audio")
+        after = rt.provider.send_vision_frame(b"frame-again")
+        self.assertTrue(any(e.kind == "status" and e.payload.get("vision") == "disabled" for e in after))
+        self.assertFalse(any(e.kind == "vision_note" for e in after))
+        # Audio still works after vision stop
+        audio = rt.provider.send_audio(b"ok")
+        self.assertTrue(any(e.kind == "audio_out" for e in audio))
+
     def test_compare_harness_offline(self) -> None:
         report = run_comparison(self.repo)
         self.assertEqual(report["canonical_spec"], "v2.0")
@@ -65,6 +78,34 @@ class SessionProviderTests(unittest.TestCase):
         self.assertIn("GEMINI_API_KEY", report["billed_envs_blocked"])
         self.assertIn("OPENAI_API_KEY", report["billed_envs_blocked"])
         self.assertTrue(any(r["ok"] for r in report["results"]))
+
+    def test_compare_harness_json_serializable(self) -> None:
+        import json
+
+        from teatender_v2.providers.compare_harness import json_safe, main, run_comparison
+
+        raw = {"bytes": b"secret-audio", "nested": {"x": b""}, "ok": True}
+        safe = json_safe(raw)
+        encoded = json.dumps(safe)
+        self.assertIsInstance(encoded, str)
+        self.assertNotIn("secret-audio", encoded)
+        self.assertEqual(safe["bytes"]["length"], len(b"secret-audio"))
+
+        report = run_comparison(self.repo)
+        # CLI path: must not raise TypeError on bytes
+        json.dumps(report, ensure_ascii=False, indent=2)
+        # main() prints the same structure
+        import io
+        from contextlib import redirect_stdout
+
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            # main builds its own in-memory repo
+            main()
+        printed = buf.getvalue()
+        parsed = json.loads(printed)
+        self.assertEqual(parsed["canonical_spec"], "v2.0")
+        self.assertIn("results", parsed)
 
 
 if __name__ == "__main__":

@@ -49,6 +49,9 @@ class BilledProviderStub(RealtimeVoiceProvider):
     def stop(self, reason: str = "user") -> list[ProviderEvent]:
         return [ProviderEvent("status", {"state": "rejected", "reason": reason})]
 
+    def disable_vision(self) -> None:
+        return None
+
     def health(self) -> dict[str, Any]:
         return {
             "provider": self.name,

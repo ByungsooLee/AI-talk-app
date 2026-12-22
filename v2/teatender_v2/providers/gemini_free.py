@@ -69,6 +69,9 @@ class GeminiFreeRealtimeProvider(RealtimeVoiceProvider):
     def send_vision_frame(self, frame: bytes) -> list[ProviderEvent]:
         return self._fallback.send_vision_frame(frame)
 
+    def disable_vision(self) -> None:
+        self._fallback.disable_vision()
+
     def stop(self, reason: str = "user") -> list[ProviderEvent]:
         return self._fallback.stop(reason)
 

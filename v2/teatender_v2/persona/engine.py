@@ -271,25 +271,45 @@ class PersonaEngine:
                     src["id"],
                 ),
             )
-            # Re-link only non-deleted, non-quarantined memories from source version
+            # Re-link only non-deleted, non-quarantined memories from source version.
+            # Copy data_lineage so consent-withdrawal deletion reaches restored copies.
             mems = r.fetchall(
                 "SELECT * FROM memory_entries WHERE persona_version_id = ? "
                 "AND deleted_at IS NULL AND quarantined_at IS NULL",
                 (src["id"],),
             )
             for m in mems:
+                new_mid = str(uuid.uuid4())
                 r.execute(
                     "INSERT INTO memory_entries "
                     "(id, persona_version_id, proposal_id, content, created_at, quarantined_at, deleted_at) "
                     "VALUES (?, ?, ?, ?, ?, NULL, NULL)",
                     (
-                        str(uuid.uuid4()),
+                        new_mid,
                         vid,
                         m["proposal_id"],
                         m["content"],
                         utc_now_iso(),
                     ),
                 )
+                lineage_rows = r.fetchall(
+                    "SELECT session_id FROM data_lineage "
+                    "WHERE entity_type = 'memory_entries' AND entity_id = ? "
+                    "AND unlinked_at IS NULL",
+                    (m["id"],),
+                )
+                for link in lineage_rows:
+                    r.execute(
+                        "INSERT OR IGNORE INTO data_lineage "
+                        "(id, session_id, entity_type, entity_id, created_at, unlinked_at) "
+                        "VALUES (?, ?, 'memory_entries', ?, ?, NULL)",
+                        (
+                            str(uuid.uuid4()),
+                            link["session_id"],
+                            new_mid,
+                            utc_now_iso(),
+                        ),
+                    )
             r.execute(
                 "INSERT INTO persona_change_events "
                 "(id, from_version_id, to_version_id, proposal_id, before_json, after_json, reason, created_at) "

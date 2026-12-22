@@ -53,6 +53,19 @@ def _live_requested() -> bool:
     return (os.environ.get("TEATENDER_V2_COMPARE_LIVE") or "0").strip() == "1"
 
 
+def json_safe(value: Any) -> Any:
+    """Make event payloads JSON-serializable (bytes → length metadata)."""
+    if isinstance(value, bytes):
+        return {"encoding": "bytes", "length": len(value)}
+    if isinstance(value, dict):
+        return {str(k): json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_safe(v) for v in value]
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    return str(value)
+
+
 def run_comparison(repo: SqliteRepository | None = None) -> dict[str, Any]:
     settings = load_settings()
     own_repo = repo is None
@@ -100,15 +113,15 @@ def run_comparison(repo: SqliteRepository | None = None) -> dict[str, Any]:
                 budget_scope="development",
             )
             start = provider.start(cfg)
-            events = [{"kind": e.kind, **e.payload} for e in start.events]
+            events = [json_safe({"kind": e.kind, **e.payload}) for e in start.events]
             if sc["id"] == "S4":
                 events += [
-                    {"kind": e.kind, **e.payload}
+                    json_safe({"kind": e.kind, **e.payload})
                     for e in provider.send_vision_frame(b"fake")
                 ]
             else:
                 events += [
-                    {"kind": e.kind, **e.payload}
+                    json_safe({"kind": e.kind, **e.payload})
                     for e in provider.send_audio(b"fake-audio")
                 ]
             provider.stop("compare_done")
@@ -124,21 +137,23 @@ def run_comparison(repo: SqliteRepository | None = None) -> dict[str, Any]:
                 )
             )
 
-    report = {
-        "mode": mode,
-        "canonical_spec": "v2.0",
-        "budget_policy": "C",
-        "free_key_env": settings.gemini_free_env,
-        "billed_envs_blocked": list(billed_keys_forbidden()),
-        "how_to_run_free_tier_later": [
-            "export GEMINI_FREE_API_KEY=...",
-            "export TEATENDER_V2_ALLOW_NETWORK=1",
-            "export TEATENDER_V2_COMPARE_LIVE=1",
-            "cd v2 && PYTHONPATH=. python3 -m teatender_v2.providers.compare_harness",
-            "Owner scores S1–S6 vs ChatGPT; stop if any billed path is selected.",
-        ],
-        "results": [asdict(r) for r in results],
-    }
+    report = json_safe(
+        {
+            "mode": mode,
+            "canonical_spec": "v2.0",
+            "budget_policy": "C",
+            "free_key_env": settings.gemini_free_env,
+            "billed_envs_blocked": list(billed_keys_forbidden()),
+            "how_to_run_free_tier_later": [
+                "export GEMINI_FREE_API_KEY=...",
+                "export TEATENDER_V2_ALLOW_NETWORK=1",
+                "export TEATENDER_V2_COMPARE_LIVE=1",
+                "cd v2 && PYTHONPATH=. python3 -m teatender_v2.providers.compare_harness",
+                "Owner scores S1–S6 vs ChatGPT; stop if any billed path is selected.",
+            ],
+            "results": [asdict(r) for r in results],
+        }
+    )
     if own_repo:
         repo.close()
     return report

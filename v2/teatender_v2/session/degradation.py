@@ -42,12 +42,21 @@ class SessionOrchestrator:
         max_seconds: int = 900,
         budget_scope: str = "production",
     ) -> SessionRuntime:
-        # Consent is a processing condition when participant is set
-        if participant_id and consent_id:
+        # Consent is a processing condition when participant is set:
+        # require consent_id, belonging to this participant, status=granted.
+        # Checked before budget reservation or provider start.
+        if participant_id:
+            if not consent_id:
+                raise PermissionError("consent_required")
             consent = self.repo.fetchone(
-                "SELECT status FROM consents WHERE id = ?", (consent_id,)
+                "SELECT status, participant_id FROM consents WHERE id = ?",
+                (consent_id,),
             )
-            if not consent or consent["status"] != "granted":
+            if (
+                not consent
+                or consent["participant_id"] != participant_id
+                or consent["status"] != "granted"
+            ):
                 raise PermissionError("consent_required")
 
         # Never silently pick a billed provider
@@ -130,6 +139,10 @@ class SessionOrchestrator:
         """Ordered degradation: vision off → audio only → safe end."""
         if rt.vision_enabled and rt.status == "active":
             rt.vision_enabled = False
+            # Disable at provider level so send_vision_frame rejects frames.
+            disable = getattr(rt.provider, "disable_vision", None)
+            if callable(disable):
+                disable()
             rt.status = "degraded_audio"
             self.repo.execute(
                 "UPDATE conversation_sessions SET status = 'degraded_audio', vision_enabled = 0 WHERE id = ?",
