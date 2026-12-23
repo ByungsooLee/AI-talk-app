@@ -1738,6 +1738,11 @@
       pausedForTts = false;
       bumpRecogGen(reason || "tts_end");
       markAiSpeakEnd();
+      // 一時停止中に作られた／古い世代の認識が残っていたら捨てて作り直す
+      if (rec) {
+        try { rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
+        rec = null;
+      }
       if (wantRec && S.running && !S.ended && !useLiveEngine()) {
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
         restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
@@ -2113,9 +2118,12 @@
       // Gemini Live 優先時は端末認識を起動しない（フォールバック時のみ）
       if (useLiveEngine()) return;
       if (!SR || !wantRec) return;
+      // TTS 停止中に起動すると世代がずれ、resume 後も stale のまま聞き取れなくなる
+      if (pausedForTts) return;
       if (rec) return;
       const gen = S.recGen || 0;
       rec = new SR();
+      const thisRec = rec;
       rec.lang = sessionSttLang();
       rec.continuous = true;
       rec.interimResults = true;
@@ -2150,7 +2158,7 @@
               sc: +scoreSttAlt(a.transcript, a.confidence, hostHint).toFixed(3),
             }));
             micLog("alts", {
-              lang: rec.lang,
+              lang: (thisRec && thisRec.lang) || "",
               engine: "device",
               picked: picked.slice(0, 80),
               alts: altView,
@@ -2215,10 +2223,11 @@
       };
       rec.onend = () => {
         const endedGen = myGen;
+        // 古い世代・TTS 停止中・すでに別インスタンスへ交代済みなら共有状態を触らない
+        if (endedGen !== recogGen || pausedForTts) return;
+        if (rec !== thisRec) return;
         rec = null;
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
-        // 古い世代や TTS 停止中の end では再起動しない
-        if (endedGen !== recogGen || pausedForTts) return;
         if (wantRec && S.running && !S.ended && !useLiveEngine()) {
           restartTimer = setTimeout(() => {
             restartTimer = 0;

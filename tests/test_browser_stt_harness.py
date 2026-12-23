@@ -63,7 +63,14 @@ FAKE_SR = r"""
       if (active === this) { active = null; window.__fakeSRActive = null; }
       if (typeof this.onend === "function") this.onend();
     };
-    this.abort = function () { this.stop(); };
+    // 実ブラウザ同様、abort 後の onend は非同期で届くことがある
+    this.abort = function () {
+      const self = this;
+      if (active === self) { active = null; window.__fakeSRActive = null; }
+      setTimeout(() => {
+        if (typeof self.onend === "function") self.onend();
+      }, 0);
+    };
   };
   window.SpeechRecognition = window.__FakeSR;
   window.webkitSpeechRecognition = window.__FakeSR;
@@ -151,6 +158,8 @@ class BrowserSttHarnessTests(unittest.TestCase):
             "utterance_id", "listeningIndicator", "timeline(", "SHORT_ACK_WORDS",
             "AI_SPEAK_GATE_END_MS = 900", "AI_SPEAK_GATE_END_OPENING_MS = 1200",
             "加点も減点もしない", "freshSpeechAfterTts", "voiceGateBlocksFreshSpeech",
+            "if (pausedForTts) return;",
+            "if (rec !== thisRec) return;",
         ):
             self.assertIn(needle, js)
         self.assertNotIn("conf - Math.min(0.36, penalty)", js)
@@ -454,6 +463,115 @@ class BrowserSttHarnessTests(unittest.TestCase):
                     }"""
                 )
                 self.assertTrue(visible)
+            finally:
+                page.context.close()
+
+    def test_start_during_tts_pause_does_not_block_resume(self):
+        """P1: TTS 中の Mic.start / pushStart が stale recognizer を残して resume を潰さない。"""
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """async () => {
+                      window.__tt.S.pending = [];
+                      window.__tt.S.utteranceBuf = '';
+                      window.__tt.S.lastSentUtterance = '';
+                      window.__tt.S.state = 'speaking';
+                      window.__tt.Mic.pauseForTts('opening');
+                      const genPaused = window.__tt.Mic.recogGen;
+                      // 開口再生中にマイク初期化が終わる／押し話し開始されるレース
+                      await window.__tt.Mic.start();
+                      window.__tt.Mic.pushStart();
+                      await new Promise(r => setTimeout(r, 80));
+                      const during = {
+                        paused: window.__tt.Mic.pausedForTts,
+                        active: !!window.__fakeSRActive,
+                        gen: window.__tt.Mic.recogGen,
+                      };
+                      window.__tt.S.state = 'talking';
+                      window.__tt.Mic.resumeAfterTts('opening_end');
+                      const afterResume = await window.__waitRec(800);
+                      const genAfter = window.__tt.Mic.recogGen;
+                      const activeAfter = !!window.__fakeSRActive;
+                      await new Promise(r => setTimeout(r, 30));
+                      window.__tt.S.state = 'talking';
+                      window.__tt.S.aiSpeakUntil = 0;
+                      const em = window.__emitSR('聞こえてるよ', {
+                        final: true, speechstart: true, confidence: 0.92,
+                      });
+                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                      window.__tt.flushVoiceUtterance();
+                      return {
+                        genPaused, during, afterResume, genAfter, activeAfter, em,
+                        pending: window.__pendingTexts(),
+                        staleDiscard: (window.__tt.timelineLog() || []).filter(
+                          e => e.reason === 'stale_recog_gen'
+                        ).length,
+                      };
+                    }"""
+                )
+                self.assertTrue(out["during"]["paused"], out)
+                self.assertFalse(out["during"]["active"], out)
+                self.assertTrue(out["afterResume"], out)
+                self.assertTrue(out["activeAfter"], out)
+                self.assertGreater(out["genAfter"], out["genPaused"], out)
+                self.assertTrue(out["em"].get("ok"), out)
+                self.assertTrue(any("聞こえてるよ" in t for t in (out["pending"] or [])), out)
+            finally:
+                page.context.close()
+
+    def test_stale_abort_onend_does_not_clear_resumed_rec(self):
+        """P2: abort の遅延 onend が resume 後の recognizer / restartTimer を消さない。"""
+        with sync_playwright() as p:
+            page = p.chromium.launch(headless=True).new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """async () => {
+                      window.__tt.S.pending = [];
+                      window.__tt.S.utteranceBuf = '';
+                      window.__tt.S.lastSentUtterance = '';
+                      window.__tt.S.state = 'speaking';
+                      const before = window.__fakeSRActive;
+                      window.__tt.Mic.pauseForTts('tts');
+                      // abort は FakeSR で onend を setTimeout(0) 遅延
+                      window.__tt.S.state = 'talking';
+                      window.__tt.Mic.resumeAfterTts('tts_end');
+                      const got = await window.__waitRec(800);
+                      const resumed = window.__fakeSRActive;
+                      // 遅延 onend が届くのを待つ
+                      await new Promise(r => setTimeout(r, 50));
+                      const stillSame = window.__fakeSRActive === resumed;
+                      const stillActive = !!window.__fakeSRActive;
+                      window.__tt.S.state = 'talking';
+                      window.__tt.S.aiSpeakUntil = 0;
+                      let threw = null;
+                      let em = { ok: false };
+                      try {
+                        em = window.__emitSR('遅延onendのあと', {
+                          final: true, speechstart: true, confidence: 0.91,
+                        });
+                        if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                        window.__tt.flushVoiceUtterance();
+                      } catch (e) {
+                        threw = String(e && e.message || e);
+                      }
+                      return {
+                        got, stillSame, stillActive, threw, em,
+                        hadBefore: !!before,
+                        pending: window.__pendingTexts(),
+                        paused: window.__tt.Mic.pausedForTts,
+                      };
+                    }"""
+                )
+                self.assertTrue(out["got"], out)
+                self.assertTrue(out["stillActive"], out)
+                self.assertTrue(out["stillSame"], out)
+                self.assertIsNone(out.get("threw"), out)
+                self.assertTrue(out["em"].get("ok"), out)
+                self.assertTrue(any("遅延onendのあと" in t for t in (out["pending"] or [])), out)
+                self.assertFalse(out["paused"], out)
             finally:
                 page.context.close()
 
