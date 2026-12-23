@@ -228,7 +228,7 @@
             <option value="gemini_live">Gemini Live認識（無料枠・音声がGoogleの改善に使われます）</option>
           </select>
         </label>
-        <p class="hint">Gemini Liveは無料枠の音声がGoogleの製品改善に使われる場合があります。失敗時は端末の認識に戻します。</p>
+        <p class="hint">iPhoneではアプリがマイクを取得（getUserMedia）し、無料枠の Gemini Live で文字にします（端末の Web Speech は入り口にしません）。デスクトップの既定は端末認識です。Live失敗時は端末認識へ黙って切り替えずエラーを出します。無料枠の音声はGoogleの製品改善に使われる場合があります（有料キーへは上げません）。</p>
         <label class="chk"><input type="checkbox" id="setWebAudioVoice"> AIの声をWeb Audioで再生（iPhone向け・既定オン）</label>
         <p class="hint">HTMLAudioの代わりに同じAudioContextで再生し、割り込み時にGainで素早く止めます</p>
         <label class="chk"><input type="checkbox" id="setVoiceBarge"> イヤホン使用中（声で割り込み・既定オフ）</label>

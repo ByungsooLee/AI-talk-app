@@ -168,11 +168,26 @@
     if (v === "1") return true;
     return isIOSLike(); // 未設定時 iOS は既定オン
   }
+  /**
+   * 聞き取りの入り口:
+   * - iPhone/iPad: 必ずアプリが getUserMedia で取る（Web Speech は入り口にしない）
+   * - それ以外: 設定の stt_engine（既定 device）。gemini_live なら同様にアプリ取得
+   * 転写は既存の無料 Gemini Transcribe Live（有料キーへは上げない）。
+   */
+  function defaultSttEngine() {
+    return isIOSLike() ? "gemini_live" : "device";
+  }
   function sttEngineChoice() {
+    // iPhone は設定 UI より前でも Live 固定（Web Speech を入り口にしない）
+    if (isIOSLike()) return "gemini_live";
     try {
       if ($("setSttEngine") && $("setSttEngine").value) return $("setSttEngine").value;
     } catch (_) {}
     return cfg("stt_engine") || "device";
+  }
+  /** アプリがマイクを取り、PCM を転写エンジンへ送る経路か（iPhone は常に true）。 */
+  function listeningUsesAppCapture() {
+    return isIOSLike() || sttEngineChoice() === "gemini_live";
   }
   function speechDbgLog(tag, data) {
     try { if (typeof Voice !== "undefined" && Voice.speechLog) Voice.speechLog(tag, data); } catch (_) {}
@@ -187,6 +202,15 @@
     } catch (_) {}
     speechDbgLog("audio_session", { type: "unavailable" });
     return null;
+  }
+  /**
+   * 端末 Web Speech がマイクを専有する経路か。
+   * アプリ取得経路（iPhone / Live）では false。デスクトップ端末認識かつ barge オフのとき true
+   * （並行 getUserMedia で認識が無音になるのを防ぐ）。
+   */
+  function deviceSttOwnsMic() {
+    if (listeningUsesAppCapture()) return false;
+    return !voiceBargeOn();
   }
   function metricBump(key, extra) {
     try {
@@ -1721,7 +1745,7 @@
     let ringChunks = [];
     let ringProc = null, ringSilent = null, micSrcNode = null;
     let lastResultAt = 0, highRmsSince = 0, stallBackoffMs = 300, stallTimer = 0;
-    let live = null, liveSpeechOpen = false, liveFallback = false, speechOpenAt = 0;
+    let live = null, liveSpeechOpen = false, liveFailed = false, speechOpenAt = 0;
     let recogGen = 0;
     let pausedForTts = false;
     let ttsCaptureGen = 0;
@@ -1754,6 +1778,10 @@
       pausedForTts = false;
       bumpRecogGen(reason || "tts_end");
       markAiSpeakEnd();
+      // TTS 終了後も S.state が speaking のままだと、実発話がゲートで落ちることがある
+      try {
+        if (S.state === "speaking" && S.running && !S.ended) setState("talking");
+      } catch (_) {}
       // TTS 中に開いた区間メタを残すと、speechstart が来ない端末で
       // 以降の発話がすべて captured_during_tts になる。再開時に必ずクリアする。
       // 遅延エコーは abort 後の stale myGen / ポストTTSゲート / isEcho で落とす。
@@ -1763,7 +1791,8 @@
         try { rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
         rec = null;
       }
-      if (wantRec && S.running && !S.ended && !useLiveEngine()) {
+      ensureAudioSession();
+      if (wantRec && S.running && !S.ended && !wantsLiveEngine()) {
         if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
         restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
       }
@@ -1922,8 +1951,29 @@
         micLog("stt_latency", { ms: lat, kind, engine: S.sttEngineUsed });
       }
     }
+    function wantsLiveEngine() {
+      // iPhone もアプリ取得→Live 転写（Web Speech 入り口禁止）
+      return listeningUsesAppCapture();
+    }
     function useLiveEngine() {
-      return sttEngineChoice() === "gemini_live" && !liveFallback && window.TTLiveStt;
+      // Live 失敗後も wantsLive のまま → 端末認識へ黙って切り替えない
+      return wantsLiveEngine() && !liveFailed && !!window.TTLiveStt;
+    }
+    function failLiveListening(reason, detail) {
+      liveFailed = true;
+      S.sttEngineUsed = "gemini_live";
+      const msg = reason || "聞き取り（アプリ取得→Live転写）を開始できませんでした";
+      try {
+        if ($("micNote")) $("micNote").textContent = msg;
+      } catch (_) {}
+      const d = String(detail || "").slice(0, 120);
+      micLog("live_fail", { reason: msg, detail: d, ios: isIOSLike() });
+      log("stt_live_fail", { reason: msg, detail: d.slice(0, 80), ios: isIOSLike() });
+      timeline("live_fail", { reason: msg, detail: d.slice(0, 80), ios: isIOSLike() });
+      // 端末 Web Speech へはフォールバックしない（失敗を隠さない）
+    }
+    function liveCaptureReady() {
+      return !!(stream && ringProc);
     }
     function beginLiveSpeechSegment() {
       if (!live || !live.active || liveSpeechOpen) return;
@@ -1947,14 +1997,15 @@
         if (isFinal) timeline("discarded", { reason: "captured_during_tts", heard: t.slice(0, 80), engine: "gemini_live" });
         return;
       }
-      const gate = aiSpeakingGate();
-      if (gate && !voiceBargeOn() && !manual) {
+      // 端末パスと同じ: ポストTTSの fresh 発話は S.state===speaking だけでは落とさない
+      if (voiceGateBlocksFreshSpeech() && !voiceBargeOn() && !manual) {
         noteGateSttDrop();
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live", why: "gate" });
         micLog("ignored_during_ai", { heard: t.slice(0, 40), engine: "gemini_live" });
         timeline("discarded", { reason: "during_ai", heard: t.slice(0, 80), engine: "gemini_live" });
         return;
       }
+      const gate = aiSpeakingGate();
       if (isEcho(t)) {
         metricBump("echo_drops", { heard: t.slice(0, 80), engine: "gemini_live" });
         micLog("ignored_echo", { heard: t.slice(0, 80), engine: "gemini_live" });
@@ -1971,8 +2022,17 @@
       if (isFinal) onUserText(t, "voice");
     }
     async function ensureLive() {
-      if (!useLiveEngine()) return false;
+      if (!wantsLiveEngine()) return false;
+      if (liveFailed) return false;
+      if (!window.TTLiveStt) {
+        failLiveListening("Gemini Live認識モジュールが読み込まれていません");
+        return false;
+      }
       if (live && live.active) return true;
+      if (!liveCaptureReady()) {
+        failLiveListening("マイク音声を取得できませんでした（getUserMedia）");
+        return false;
+      }
       live = window.TTLiveStt.LiveStt({
         sessionId: S.sid,
         log: (m, d) => {
@@ -2002,30 +2062,59 @@
         },
         onError: (err) => {
           micLog("live_error", { err: String(err).slice(0, 120) });
-          liveFallback = true;
-          S.sttEngineUsed = "device";
-          log("stt_fallback", { from: "gemini_live", reason: String(err).slice(0, 80) });
-          if (wantRec) startRec();
+          failLiveListening("Gemini Live認識が切断されました", err);
+          // 端末認識へは切り替えない（無音の Web Speech で問題を隠さない）
         },
       });
       const ok = await live.start({ lang: S.lang || "ja", vocabulary: vocabFromContext() });
       if (!ok) {
-        liveFallback = true;
-        S.sttEngineUsed = "device";
+        failLiveListening("Gemini Live認識を開始できませんでした");
         return false;
       }
       S.sttEngineUsed = "gemini_live";
       S.liveStt = live;
       return true;
     }
+    function tearDownMicStream(why) {
+      cancelAnimationFrame(vadTimer); vadTimer = 0;
+      try { if (ringProc) { ringProc.onaudioprocess = null; ringProc.disconnect(); } } catch (_) {}
+      try { if (ringSilent) ringSilent.disconnect(); } catch (_) {}
+      try { if (micSrcNode) micSrcNode.disconnect(); } catch (_) {}
+      ringProc = null; ringSilent = null; micSrcNode = null; ringChunks = [];
+      analyser = null;
+      if (stream) {
+        try { stream.getTracks().forEach((t) => t.stop()); } catch (_) {}
+      }
+      stream = null;
+      if (why) micLog("mic_stream_release", { why });
+    }
+    /** 端末 Web Speech がマイクを専有できるように、並行 getUserMedia を手放す。 */
+    function releaseMicStreamForDeviceStt() {
+      if (!deviceSttOwnsMic()) return false;
+      if (!stream) return false;
+      tearDownMicStream("device_stt_owns_mic");
+      try {
+        if ($("meterFill")) $("meterFill").style.width = "0%";
+      } catch (_) {}
+      return true;
+    }
     async function startVad() {
       if (stream) return;
+      // 端末認識が既定のときはメーター用ストリームを開かない（二重キャプチャで認識が無音になるのを防ぐ）。
+      // Live PCM または声割り込み VAD が必要なときだけ getUserMedia する。
+      if (deviceSttOwnsMic()) {
+        micLog("vad_skip", { why: "device_stt_owns_mic" });
+        return;
+      }
       try {
-        // VAD + ~1s リングバッファ。エコーキャンセル等でスピーカー側ホスト声の誤トリガを抑える
+        // getUserMedia より先に play-and-record（対応ブラウザ）
+        ensureAudioSession();
+        const ctx = Mixer.ensure();
+        try { if (ctx.state === "suspended") await ctx.resume(); } catch (_) {}
+        // Live / barge 用。端末 Web Speech と同時には握らない。
         stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
         });
-        const ctx = Mixer.ensure();
         micSrcNode = ctx.createMediaStreamSource(stream);
         analyser = ctx.createAnalyser(); analyser.fftSize = 512;
         micSrcNode.connect(analyser);
@@ -2105,7 +2194,19 @@
               stallTimer = setTimeout(() => {
                 stallTimer = 0;
                 highRmsSince = 0;
+                const stuck = rec;
                 try { if (rec) rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
+                // onend が来ないと rec が残り、以降 startRec が rec_already で永久停止する
+                setTimeout(() => {
+                  if (stuck && rec === stuck) {
+                    timeline("rec_stall_force_clear", { gen: recogGen });
+                    micLog("stall_force_clear", { gen: recogGen });
+                    rec = null;
+                    if (wantRec && S.running && !S.ended && !pausedForTts && !wantsLiveEngine()) {
+                      startRec();
+                    }
+                  }
+                }, 500);
               }, wait);
             }
           } else {
@@ -2128,23 +2229,60 @@
         };
         vadTimer = requestAnimationFrame(tick);
       } catch (e) {
-        $("micNote").textContent = "マイク不可";
+        try { $("micNote").textContent = "マイク不可"; } catch (_) {}
         log("mic_error", { e: String(e) });
+        if (wantsLiveEngine()) failLiveListening("マイクを取得できませんでした（getUserMedia）", e);
       }
     }
-    /** iOS Safari など：最初のタップでマイクを温める（先頭欠落防止）。
-     *  使い捨ての SpeechRecognition は起動しない。start→即 abort は本認識と競合し、
-     *  start() 失敗＋ rec 残留で以降の発話が永久に届かなくなるため。 */
+    /** 開始タップ（ユーザージェスチャ）内で呼ぶ。
+     *  iPhone / Live: getUserMedia をジェスチャ内で取得（聞き取りの入り口）。
+     *  デスクトップ端末認識: getUserMedia は開かず SpeechRecognition をジェスチャ内で start。
+     *  使い捨ての SpeechRecognition warm はしない（PR#34）。 */
+    function primeFromGesture() {
+      ensureAudioSession();
+      if (listeningUsesAppCapture()) {
+        // iPhone 入り口: アプリがマイクを取る。Web Speech は起動しない。
+        warmUp();
+        micLog("prime_gesture", { engine: "gemini_live", gum: true, ios: isIOSLike() });
+        timeline("rec_prime_gesture", { engine: "gemini_live", gum: true, ios: isIOSLike() });
+        return;
+      }
+      if (deviceSttOwnsMic()) {
+        // 二重キャプチャ禁止。自動聞き取りオン時のみ、ジェスチャ内で本認識を起動。
+        releaseMicStreamForDeviceStt();
+        let primed = false;
+        try {
+          if ($("setAutoMic") && $("setAutoMic").checked && !pushToTalkOn()) {
+            wantRec = true;
+            startRec();
+            primed = !!rec;
+          }
+        } catch (_) {}
+        S.micWarmed = true;
+        micLog("prime_gesture", { engine: "device", gum: false, rec: primed });
+        timeline("rec_prime_gesture", { engine: "device", sr: !!speechRecAPI(), rec: primed });
+        return;
+      }
+      warmUp();
+    }
     async function warmUp() {
       if (S.micWarmed) return warmUpPromise || Promise.resolve();
       if (warmUpPromise) return warmUpPromise;
       warmUpPromise = (async () => {
         try {
-          await startVad();
-          micLog("warm", { vad: !!stream });
-          timeline("rec_warmup_done", {
-            vad: !!stream, pausedForTts: !!pausedForTts, sr: !!speechRecAPI(),
-          });
+          ensureAudioSession();
+          if (deviceSttOwnsMic()) {
+            micLog("warm", { vad: false, why: "device_stt_owns_mic" });
+            timeline("rec_warmup_done", {
+              vad: false, device_owns_mic: true, pausedForTts: !!pausedForTts, sr: !!speechRecAPI(),
+            });
+          } else {
+            await startVad();
+            micLog("warm", { vad: !!stream });
+            timeline("rec_warmup_done", {
+              vad: !!stream, pausedForTts: !!pausedForTts, sr: !!speechRecAPI(),
+            });
+          }
         } catch (e) {
           timeline("rec_warmup_fail", { error: String(e && e.message || e).slice(0, 120) });
         } finally {
@@ -2171,10 +2309,18 @@
       return alts;
     }
     function startRec() {
-      // Gemini Live 優先時は端末認識を起動しない（フォールバック時のみ）
-      if (useLiveEngine()) return;
+      // アプリ取得経路（iPhone 含む）では端末 Web Speech を起動しない。無音フォールバック禁止。
+      if (wantsLiveEngine() || listeningUsesAppCapture()) return;
       const SR = speechRecAPI();
-      if (!SR || !wantRec) return;
+      if (!SR) {
+        if (wantRec) {
+          try { $("micNote").textContent = "このブラウザは音声認識に対応していません"; } catch (_) {}
+          timeline("rec_unavailable", {});
+          micLog("rec_unavailable", {});
+        }
+        return;
+      }
+      if (!wantRec) return;
       // TTS 停止中に起動すると世代がずれ、resume 後も stale のまま聞き取れなくなる
       if (pausedForTts) {
         timeline("rec_start_skip", { why: "pausedForTts", gen: recogGen, tts_gen: ttsCaptureGen });
@@ -2184,6 +2330,9 @@
         timeline("rec_start_skip", { why: "rec_already", gen: recogGen });
         return;
       }
+      // 端末認識中は並行 getUserMedia を手放す（メーターは止まるが認識を優先）
+      releaseMicStreamForDeviceStt();
+      ensureAudioSession();
       const gen = S.recGen || 0;
       rec = new SR();
       const thisRec = rec;
@@ -2192,6 +2341,19 @@
       rec.interimResults = true;
       try { rec.maxAlternatives = STT_MAX_ALTS; } catch (_) {}
       const myGen = recogGen;
+      let gotStart = false;
+      try {
+        rec.onstart = () => {
+          if (myGen !== recogGen) return;
+          gotStart = true;
+          timeline("rec_onstart", { gen: myGen });
+          try {
+            if ($("micNote") && /音声認識|マイク/.test($("micNote").textContent || "")) {
+              $("micNote").textContent = "";
+            }
+          } catch (_) {}
+        };
+      } catch (_) {}
       try {
         rec.onspeechstart = () => {
           if (myGen !== recogGen) return;
@@ -2249,6 +2411,12 @@
         }
         const heard = (fin || interim).trim();
         const kind = fin.trim() ? "final" : "interim";
+        // 結果がアプリに届いていることを画面でも分かるようにする（破棄前）
+        try {
+          if (heard && $("nowText") && (S.state === "listening" || S.state === "talking" || !S.running)) {
+            $("nowText").textContent = heard;
+          }
+        } catch (_) {}
         // speechstart が来ない端末でも、生きている認識世代の結果で区間を開く
         ensureSegmentForResult(kind);
         if (fin.trim()) {
@@ -2293,10 +2461,25 @@
       };
       rec.onerror = (e) => {
         if (myGen !== recogGen) return;
-        micLog("error", { error: e.error });
-        if (e.error === "not-allowed") {
+        const err = (e && e.error) || "unknown";
+        micLog("error", { error: err });
+        timeline("rec_error", { error: err, gen: myGen, got_start: gotStart });
+        if (err === "not-allowed") {
           wantRec = false;
-          $("micNote").textContent = "マイクが許可されていません";
+          try { $("micNote").textContent = "マイクが許可されていません"; } catch (_) {}
+          return;
+        }
+        if (err === "audio-capture" || err === "service-not-allowed") {
+          // 並行 getUserMedia や権限でキャプチャできないとき。握りつぶさず表示し、ストリームを手放して再試行。
+          try {
+            $("micNote").textContent = "音声認識がマイクを取得できません（" + err + "）";
+          } catch (_) {}
+          releaseMicStreamForDeviceStt();
+          return;
+        }
+        if (err === "network") {
+          try { $("micNote").textContent = "音声認識の通信エラー"; } catch (_) {}
+          return;
         }
         // no-speech / aborted は onend で即再起動
       };
@@ -2342,26 +2525,61 @@
         }
       }
     }
+    async function startListeningEngine() {
+      if (wantsLiveEngine()) {
+        if (!stream) {
+          failLiveListening("マイクを取得できませんでした");
+          return false;
+        }
+        if (!ringProc) {
+          failLiveListening("音声キャプチャ（PCM）を開始できませんでした");
+          return false;
+        }
+        return await ensureLive();
+      }
+      releaseMicStreamForDeviceStt();
+      startRec();
+      return true;
+    }
     async function start() {
-      ensureAudioSession();
-      liveFallback = false;
+      liveFailed = false;
       S.sttEngine = sttEngineChoice();
-      S.sttEngineUsed = S.sttEngine === "gemini_live" ? "gemini_live" : "device";
-      await warmUp();
-      await startVad();
-      if ($("setAutoMic").checked && !pushToTalkOn()) {
-        wantRec = true;
-        if (useLiveEngine()) {
-          const ok = await ensureLive();
-          if (!ok) startRec();
-        } else {
-          startRec();
+      S.sttEngineUsed = listeningUsesAppCapture() ? "gemini_live" : "device";
+      ensureAudioSession();
+      if (listeningUsesAppCapture()) {
+        // iPhone / Live: getUserMedia → PCM → Gemini Live。Web Speech は使わない。
+        await warmUp();
+        await startVad();
+        if ($("setAutoMic").checked && !pushToTalkOn()) {
+          wantRec = true;
+          await startListeningEngine();
+        }
+      } else if (deviceSttOwnsMic()) {
+        // デスクトップ端末認識: getUserMedia は開かない。ジェスチャで既に startRec 済みなら維持。
+        if ($("setAutoMic").checked && !pushToTalkOn()) {
+          wantRec = true;
+          if (!rec && !pausedForTts) startRec();
+        }
+      } else {
+        await warmUp();
+        await startVad();
+        if ($("setAutoMic").checked && !pushToTalkOn()) {
+          wantRec = true;
+          await startListeningEngine();
         }
       }
       try {
         const devices = await navigator.mediaDevices.enumerateDevices();
         const labels = devices.filter((d) => d.kind === "audioinput" || d.kind === "audiooutput").map((d) => (d.label || d.kind).slice(0, 40));
-        micLog("devices", { ua: (navigator.userAgent || "").slice(0, 120), labels });
+        micLog("devices", {
+          ua: (navigator.userAgent || "").slice(0, 120),
+          labels,
+          stt: S.sttEngine,
+          app_capture: listeningUsesAppCapture(),
+          device_owns_mic: deviceSttOwnsMic(),
+          gum: !!stream,
+          rec: !!rec,
+        });
       } catch (_) {}
     }
     function setLang(lang) {
@@ -2387,33 +2605,35 @@
       wantRec = false; manual = false;
       endLiveSpeechSegment();
       if (live) { try { live.stop(); } catch (_) {} live = null; }
+      liveFailed = false;
       if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
       if (stallTimer) { clearTimeout(stallTimer); stallTimer = 0; }
       if (S.recRebuildTimer) { clearTimeout(S.recRebuildTimer); S.recRebuildTimer = 0; }
       S.needRecRebuild = false;
-      cancelAnimationFrame(vadTimer); vadTimer = 0;
-      try { if (ringProc) { ringProc.onaudioprocess = null; ringProc.disconnect(); } } catch (_) {}
-      try { if (ringSilent) ringSilent.disconnect(); } catch (_) {}
-      try { if (micSrcNode) micSrcNode.disconnect(); } catch (_) {}
-      ringProc = null; ringSilent = null; micSrcNode = null; ringChunks = [];
       try { if (rec) rec.stop(); } catch (_) {}
       rec = null;
-      if (stream) stream.getTracks().forEach((t) => t.stop());
-      stream = null; analyser = null;
+      tearDownMicStream("shutdown");
+      S.micWarmed = false;
     }
     function pushStart() {
       manual = true;
       setState("listening"); userTurnBgm(true);
       wantRec = true;
-      warmUp().then(() => startVad()).then(async () => {
-        if (useLiveEngine()) {
-          const ok = await ensureLive();
-          beginLiveSpeechSegment();
-          if (!ok) startRec();
-        } else {
-          startRec();
-        }
-      });
+      ensureAudioSession();
+      if (listeningUsesAppCapture()) {
+        warmUp().then(() => startVad()).then(async () => {
+          const ok = await startListeningEngine();
+          if (ok && useLiveEngine()) beginLiveSpeechSegment();
+        });
+      } else if (deviceSttOwnsMic()) {
+        releaseMicStreamForDeviceStt();
+        startRec();
+      } else {
+        warmUp().then(() => startVad()).then(async () => {
+          const ok = await startListeningEngine();
+          if (ok && useLiveEngine()) beginLiveSpeechSegment();
+        });
+      }
       onSpeechStart("button");
     }
     function pushEnd() {
@@ -2427,8 +2647,10 @@
     return {
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
-      beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate, pauseForTts, resumeAfterTts, bumpRecogGen,
+      beginLiveSpeechSegment, ensureLive, startListeningEngine, rebuildRecAfterGate, pauseForTts, resumeAfterTts, bumpRecogGen,
       freshSpeechAfterTts, noteSegmentOpen, ensureSegmentForResult, clearSegmentMeta,
+      failLiveListening, wantsLiveEngine, useLiveEngine, liveCaptureReady,
+      primeFromGesture, releaseMicStreamForDeviceStt,
       get shouldDiscardResult() { return hooks.shouldDiscardResult; },
       set shouldDiscardResult(fn) {
         if (typeof fn === "function") hooks.shouldDiscardResult = fn;
@@ -2439,6 +2661,9 @@
       get pausedForTts() { return pausedForTts; },
       get ttsCaptureGen() { return ttsCaptureGen; },
       get segmentMeta() { return segmentMeta; },
+      get liveFailed() { return liveFailed; },
+      get hasMicStream() { return !!stream; },
+      get hasPcmTap() { return !!ringProc; },
     };
   })();
   function pushToTalkOn() {
@@ -3359,6 +3584,7 @@
           $("setupErr").textContent =
             "有料キーが未設定なので本番ゲストでは始められない。開発・テストは⚙で明示的に選ぶ";
           $("startBtn").disabled = false;
+          try { Mic.shutdown(); } catch (_) {}
           return;
         }
       } catch (_) {}
@@ -3429,11 +3655,14 @@
         : (S.costMode === "free" ? "開発・テスト（無料キー）" : "両キー併用（手動切替）");
       add("sys", "フリートーク開始：" + ((r.topic && r.topic.title) || "") + " / " + S.lang + " / " + modeLabel);
       S.queued = [r];
-      Mic.start();
+      await Mic.start();
       startUsageMidFlush();
       loop();
       $("setupErr").textContent = "";
-    } catch (e) { $("setupErr").textContent = "エラー：" + e.message; }
+    } catch (e) {
+      $("setupErr").textContent = "エラー：" + e.message;
+      try { if (!S.running) Mic.shutdown(); } catch (_) {}
+    }
     $("startBtn").disabled = false;
   }
 
@@ -3635,8 +3864,19 @@
       $("setPostTtsGuardMs").value = (g !== "" && g != null) ? String(g) : "";
     }
     if ($("setSttEngine")) {
-      const eng = cfg("stt_engine") || "device";
+      const eng = isIOSLike() ? "gemini_live" : (cfg("stt_engine") || "device");
       $("setSttEngine").value = (eng === "gemini_live") ? "gemini_live" : "device";
+      // iPhone では端末 Web Speech を入り口にしない（選択不可）
+      try {
+        for (const o of $("setSttEngine").options) {
+          if (o.value === "device") {
+            o.disabled = isIOSLike();
+            o.textContent = isIOSLike()
+              ? "端末の認識（iPhoneでは未使用・アプリがマイク取得）"
+              : "端末の認識（無料）";
+          }
+        }
+      } catch (_) {}
     }
     if ($("setWebAudioVoice")) {
       const wav = cfg("webaudio_voice");
@@ -4572,7 +4812,7 @@
     btn.addEventListener("pointercancel", end);
     btn.addEventListener("pointerleave", (ev) => { if (holding && pushToTalkOn()) end(ev); });
   }
-  $("startBtn").onclick = () => { Voice.unlock(); Mic.warmUp(); start(); };
+  $("startBtn").onclick = () => { Voice.unlock(); Mic.primeFromGesture(); start(); };
   $("newBtn").onclick = reset;
   wireTalkButton();
   syncTalkBtnMode();
@@ -4701,6 +4941,7 @@
     },
     nextUtteranceId, enqueueUtterance, flushVoiceUtterance,
     showListeningCue, setListeningIndicator, aiSpeakingGate, voiceGateBlocksFreshSpeech,
+    isIOSLike, defaultSttEngine, sttEngineChoice, listeningUsesAppCapture, deviceSttOwnsMic,
     TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
     LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS,
     AI_SPEAK_GATE_END_OPENING_MS, ECHO_COMPARE_LIMIT, PARTIAL_ECHO_MAX_LEN,

@@ -49,16 +49,19 @@ class SttAccuracyFrontendContract(unittest.TestCase):
         cls.html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         cls.css = (ROOT / "static" / "play.css").read_text(encoding="utf-8")
 
-    def test_keeps_browser_stt_default_and_optional_live(self):
+    def test_keeps_browser_stt_and_live_engines(self):
         self.assertIn("window.SpeechRecognition || window.webkitSpeechRecognition", self.js)
         self.assertNotIn("whisper", self.js.lower())
-        # Gemini Live は設定で選択可（既定は端末認識）
+        # デスクトップ既定は端末認識。iPhone はアプリ取得→Live（Web Speech 入り口禁止）
         self.assertIn("stt_engine", self.js)
+        self.assertIn('stt_engine: "device"', self.js)
+        self.assertIn("listeningUsesAppCapture", self.js)
         self.assertIn("gemini_live", self.js)
         live_js = (ROOT / "static" / "stt_live.js").read_text(encoding="utf-8")
         self.assertIn("/api/stt/token", live_js)
-        self.assertIn("端末の認識（無料）", self.html)
         self.assertIn("Gemini Live認識", self.html)
+        self.assertIn("getUserMedia", self.html)
+        self.assertNotIn("失敗時は端末の認識に戻します", self.html)
 
     def test_max_alternatives_and_lang(self):
         self.assertIn("STT_MAX_ALTS = 3", self.js)
