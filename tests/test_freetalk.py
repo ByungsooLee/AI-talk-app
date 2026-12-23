@@ -116,9 +116,7 @@ class FreeTalkSessionTests(unittest.TestCase):
 
     def test_cap_uses_safety_closing(self):
         s = self._sess(lang="ja", llm="mock", max_calls=1, target_min=0)
-        s.start()  # ラジオ開口（calls はまだ 0）
-        from tests.freetalk_helpers import give_name
-        give_name(s, "ゆき")
+        s.start()  # ラジオ開口（calls はまだ 0・LLMなし）
         s.next_chunk(listener="好きです")  # 1 回目の LLM（枠消化）
         r = s.next_chunk(listener="また話したい")  # 上限で安全締め
         self.assertTrue(r.get("done"))
@@ -244,12 +242,13 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertNotRegex(text, r"(?i)tea\s*tender")
         self.assertIn("ティーテンダー", text)
         self.assertIn("AIが司会", text)
-        self.assertIn("名乗ってください", text)
+        self.assertNotIn("名乗ってください", text)
         self.assertIn("十分", text)
+        self.assertIn(title, text)  # 第一質問に話題
         kinds = [e["kind"] for e in r["events"]]
         self.assertIn("jingle", kinds)
-        self.assertGreaterEqual(kinds.count("speech"), 3)  # title + greeting + name invite
-        self.assertEqual(r.get("opening_stage"), "await_name")
+        self.assertGreaterEqual(kinds.count("speech"), 3)  # title + greeting + topic Q
+        self.assertEqual(r.get("opening_stage"), "done")
         self.assertEqual(r["ai"]["provider"], "mock")
 
     def test_mock_react_short_reply_and_named_song(self):

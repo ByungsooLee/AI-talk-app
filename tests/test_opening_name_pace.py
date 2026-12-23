@@ -33,61 +33,53 @@ class NameCaptureTests(unittest.TestCase):
             lottery_topics.extract_guest_name("きょうは天気がよくて散歩に行きました", "ja")
         )
 
-    def test_ack_then_clarify_then_topic(self):
+    def test_ack_is_normal_turn_no_name_nudge(self):
         snap = topics.load_snapshot()["topics"][0]
         s = FreeTalkSession(snap, lang="ja", llm="mock", lottery=False, cost_mode="free")
-        s.start()
-        nudge = s.next_chunk(listener="分かった")
-        self.assertEqual(s.opening_stage, "await_name")
-        self.assertIsNone(s.guest_name)
-        self.assertIn("呼び名を一言で", nudge["text"])
-        # 再確認後も名前なし → 中立既定呼びで話題へ（捏造しない）
-        q = s.next_chunk(listener="いいよ")
+        open_pack = s.start()
         self.assertEqual(s.opening_stage, "done")
+        self.assertIn(snap["title"], open_pack["text"])
+        # 「分かった」は名乗りではない → 呼び方の聞き直しに入らない
+        pack = s.next_chunk(listener="分かった")
+        self.assertNotIn("呼び名を一言で", pack["text"])
+        self.assertNotIn("名乗って", pack["text"])
         self.assertIn(s.guest_name, (None, ""))
-        self.assertIn(snap["title"], q["text"])
-        self.assertNotIn("あなた、ですね", q["text"])
-        self.assertNotIn("分かったさん", q["text"])
-        self.assertNotIn("いいよさん", q["text"])
+        self.assertNotIn("分かったさん", pack["text"])
 
 
 class OpeningSplitAndTopicTests(unittest.TestCase):
-    def test_opening_three_speech_beats(self):
+    def test_opening_title_greeting_topic_beats(self):
         s = FreeTalkSession(
             topics.load_snapshot()["topics"][0],
             lang="ja", llm="mock", lottery=False, cost_mode="free",
         )
         pack = s.start()
         speeches = [e["text"] for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertEqual(len(speeches), 3)
+        self.assertGreaterEqual(len(speeches), 3)
         self.assertIn("ティーテンダー", speeches[0])
         self.assertEqual(
             speeches[1],
             "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。",
         )
-        self.assertEqual(
-            speeches[2],
-            "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。",
-        )
+        topic_blob = "".join(speeches[2:])
+        self.assertIn(s.topic["title"], topic_blob)
+        self.assertNotIn("名乗って", topic_blob)
         self.assertNotIn("だいたい十分くらいのラジオ雑談", pack["text"])
 
-    def test_name_then_topic_first_not_ambient_sound(self):
+    def test_opening_includes_topic_not_ambient_when_real(self):
         snap = topics.load_snapshot()["topics"][0]
-        # 歌ネタのタイトルを持つ話題を優先
         songish = next(
             (t for t in topics.load_snapshot()["topics"] if "歌" in (t.get("title") or "")),
             snap,
         )
         s = FreeTalkSession(songish, lang="ja", llm="mock", lottery=False, cost_mode="free")
-        s.start()
-        from tests.freetalk_helpers import give_name
-        q = give_name(s, "みどり")
-        self.assertIn(songish["title"], q["text"])
-        self.assertTrue("今日の話題" in q["text"] or "きょうの話" in q["text"] or "きょうの話題" in q["text"])
-        self.assertNotIn("どんな音", q["text"])
+        pack = s.start()
+        self.assertIn(songish["title"], pack["text"])
+        self.assertTrue("今日の話題" in pack["text"] or "きょうの話" in pack["text"] or "きょうの話題" in pack["text"])
+        self.assertNotIn("どんな音", pack["text"])
         if "歌" in songish["title"] or "曲" in songish["title"]:
-            self.assertIn("聴いてた曲", q["text"])
-        self.assertIn("？", q["text"])
+            self.assertIn("聴いてた曲", pack["text"])
+        self.assertIn("？", pack["text"])
 
     def test_warmup_falls_back_to_ambient(self):
         warmup = {
@@ -96,10 +88,8 @@ class OpeningSplitAndTopicTests(unittest.TestCase):
             "source": "warmup",
         }
         s = FreeTalkSession(warmup, lang="ja", llm="mock", lottery=True)
-        s.start()
-        from tests.freetalk_helpers import give_name
-        q = give_name(s, "たろう")
-        self.assertIn("どんな音", q["text"])
+        pack = s.start()
+        self.assertIn("どんな音", pack["text"])
 
 
 class PaceDefaultsTests(unittest.TestCase):
@@ -134,25 +124,21 @@ class SampleOpeningTranscriptTests(unittest.TestCase):
         s = FreeTalkSession(song, lang="ja", llm="mock", lottery=False, cost_mode="free")
         open_pack = s.start()
         speeches = [e["text"] for e in open_pack["events"] if e.get("kind") == "speech"]
-        # Guest says 分かった → clarify
-        nudge = s.next_chunk(listener="分かった")
-        from tests.freetalk_helpers import give_name
-        named = give_name(s, "みどり")
+        # 名乗り依頼なし。開口に話題。最初の発話は通常会話
+        reply = s.next_chunk(listener="高校のころスピッツを聴いてました")
         sample = {
             "host_opening": speeches,
-            "guest_1": "分かった",
-            "host_clarify": nudge["text"],
-            "guest_2": "みどり",
-            "host_topic": named["text"],
+            "guest_1": "高校のころスピッツを聴いてました",
+            "host_reply": reply["text"],
         }
         self.assertEqual(sample["host_opening"][0], "ティーテンダー。")
         self.assertIn("十分くらいのラジオ", sample["host_opening"][1])
-        self.assertIn("偽名でも本名でも", sample["host_opening"][2])
-        self.assertIn("呼び名を一言で", sample["host_clarify"])
-        self.assertIn("思春期の歌", sample["host_topic"])
-        self.assertIn("聴いてた曲", sample["host_topic"])
-        self.assertNotIn("分かったさん", sample["host_topic"])
-        self.assertIn("きょうの話", sample["host_topic"])
+        topic_blob = "".join(sample["host_opening"][2:])
+        self.assertIn("思春期の歌", topic_blob)
+        self.assertIn("聴いてた曲", topic_blob)
+        self.assertIn("きょうの話", topic_blob)
+        self.assertNotIn("名乗って", topic_blob)
+        self.assertNotIn("呼び名を一言", sample["host_reply"])
 
 
 if __name__ == "__main__":

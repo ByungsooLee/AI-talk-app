@@ -233,12 +233,12 @@ class FreeTalkSession:
             self.lottery_chat_sec = 60
         self.lottery_stage = "off" if not self.lottery_enabled else "warmup"  # warmup|warn|drawn|off
         self.lottery_drawn_ids: set[str] = set()
-        # 開口：名乗り → 第一質問
-        self.opening_stage = "await_name" if self.lottery_enabled else "off"  # await_name|done|off
+        # 開口：あいさつ＋第一質問までアプリが出し、名乗り待ちはしない
+        self.opening_stage = "done" if self.lottery_enabled else "off"  # done|off（旧 await_name は廃止）
         self.guest_name: str | None = None
-        self.name_state = "unasked"  # unasked|candidate|confirmed|rejected
+        self.name_state = "unasked"  # unasked|candidate|confirmed|rejected（自発名乗りのみ）
         self._name_candidate: str | None = None
-        self.name_nudged = False
+        self.name_nudged = False  # 互換フィールド（名乗り聞き直しはしない）
         self.invite_nudge_count = 0
         self._nudge_lines_used: list[str] = []
         self._pending_llm_retry = False
@@ -900,23 +900,41 @@ class FreeTalkSession:
         return self._lottery_draw_pack(redraw=True)
 
     def _opening_radio_pack(self) -> dict:
-        """ジングル → タイトルコール → 短いあいさつ → 名乗り依頼（各1拍）。"""
-        intro = lottery_topics.intro_lines(self.lang)
+        """ジングル → タイトルコール → 短いあいさつ → 第一質問（名乗りは聞かない）。"""
         title = lottery_topics.title_call(self.lang)
-        greeting = intro.get("greeting") or lottery_topics.intro_greeting(self.lang)
-        name_invite = intro.get("name_invite") or lottery_topics.intro_name_invite(self.lang)
-        body = greeting + name_invite
-        text = title + body
+        greeting = lottery_topics.intro_greeting(self.lang)
+        # en/ko は題を一度翻訳してから第一質問を組み立てる
+        topic = dict(self.topic or {})
+        spoken = self._spoken_topic_title()
+        topic_for_open = topic
+        first_q: str
+        if self.lang != "ja":
+            if spoken:
+                topic_for_open = dict(topic, title=spoken)
+                first_q = lottery_topics.name_ack(self.lang, "", topic_for_open)
+            elif lottery_topics.topic_is_real(topic):
+                first_q = lottery_topics.topic_open_lines_no_title(self.lang, "")
+            else:
+                first_q = lottery_topics.name_ack(self.lang, "", topic_for_open)
+        else:
+            first_q = lottery_topics.name_ack(self.lang, "", topic_for_open)
+        self.opening_stage = "done"
+        text = title + greeting + first_q
         ai = {"provider": self._llm_name, "state": "lottery_intro", "calls": 0,
               "max_calls": self.max_calls, "paid": self._llm_is_paid}
         self.last_ai = ai
+        # 第一質問が長いとき文単位に分割（最初の音を早く）
+        q_parts = [s.strip() for s in re.split(r"(?<=[。．.!?！？])\s*", first_q) if s and s.strip()]
+        if not q_parts:
+            q_parts = [first_q]
         events = [
             {"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
              "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav", "role": "opening"},
             self._attach_aida({"kind": "speech", "text": title, "lang": self.lang}),
             self._attach_aida({"kind": "speech", "text": greeting, "lang": self.lang}),
-            self._attach_aida({"kind": "speech", "text": name_invite, "lang": self.lang}),
         ]
+        for part in q_parts:
+            events.append(self._attach_aida({"kind": "speech", "text": part, "lang": self.lang}))
         pack = {
             "kind": "chunk",
             "text": text,
@@ -924,6 +942,7 @@ class FreeTalkSession:
             "phase": "opening",
             "invite": True,
             "awaiting_listener": True,
+            "awaiting_guest": True,
             "wait_sec": DEFAULT_INVITE_WAIT_SEC,
             "lang": self.lang,
             "stt_lang": STT_LANG[self.lang],
@@ -933,7 +952,7 @@ class FreeTalkSession:
             "topic": {"id": self.topic.get("id"), "title": self.topic.get("title")},
             "ai": ai,
             "done": False,
-            "summary": "lottery_intro",
+            "summary": "opening_topic",
             "mode": "freetalk",
             "guest_name": self.guest_name,
             "opening_stage": self.opening_stage,
@@ -955,17 +974,8 @@ class FreeTalkSession:
         return self._commit_pack(pack)
 
     def _name_nudge_pack(self) -> dict:
-        text = lottery_topics.name_nudge(self.lang)
-        ai = dict(self.last_ai or {}, state="name_nudge", provider=self._llm_name)
-        pack = self._build_pack(
-            text, phase="opening", invite=True, ai=ai,
-            summary_update="name_nudge", commit=True,
-        )
-        pack["opening_stage"] = self.opening_stage
-        pack["guest_name"] = self.guest_name
-        pack["name_state"] = self.name_state
-        pack["invite_nudge"] = True
-        return pack
+        """互換：名乗り聞き直しは出さない。沈黙待ちパックへ落とす。"""
+        return self._keep_waiting_pack()
 
     def _resolve_guest_name(self, raw: str) -> str | None:
         """名乗り抽出。構造ルール →（曖昧時のみ）無料 LLM → ダメなら None。
@@ -1396,9 +1406,9 @@ class FreeTalkSession:
 
     # ---- public ----
     def start(self) -> dict:
-        """全モード共通：ジングル＋タイトルコール＋名乗り依頼のラジオ開口。
+        """全モード共通：ジングル＋タイトルコール＋あいさつ＋第一質問のラジオ開口。
 
-        冒頭くじは話題ボックス抽選のON/OFFのみ。開口そのものはくじ設定に依存しない。
+        呼び方・名乗りは聞かない。冒頭くじは話題ボックス抽選のON/OFFのみ。
         """
         self.started_at = self.clock()
         if self.lottery_enabled:
@@ -1411,7 +1421,7 @@ class FreeTalkSession:
                     "viewpoints": [], "questions": [], "tags": ["warmup"], "neta": [],
                     "source": "warmup",
                 }
-        self.opening_stage = "await_name"
+        self.opening_stage = "done"
         self.name_state = "unasked"
         self._name_candidate = None
         # live で有料不可なら開始時点で穏やかに締める（無料キーへは落とさない）
@@ -1478,38 +1488,11 @@ class FreeTalkSession:
                 force_phase = force_phase or "react"
                 just_heard = True
 
-        # 開口：名乗り待ち（締め要求中はスキップして締める）
-        # ゲストが言った名前は確認往復なしでそのまま使う。取れないときだけ短く聞き直す。
-        if self.opening_stage == "await_name" and not self.wrap_requested:
-            if silence and not just_heard:
-                if not self.name_nudged:
-                    self.name_nudged = True
-                    return self._name_nudge_pack()
-                # 2回目の沈黙 → 名前なしで話題へ（『あなた、ですね』は言わない）
-                self._use_default_guest_name()
-                if self.name_state == "unasked":
-                    self.name_state = "rejected"
-                return self._first_question_pack()
-            if just_heard:
-                raw_name = self._last_listener()
-                name = self._resolve_guest_name(raw_name)
-                if name:
-                    self.confirm_guest_name(name)
-                    return self._first_question_pack()
-                # はい／分かった等は名前ではない → もう一度短く聞く
-                if lottery_topics.is_not_a_name(raw_name, self.lang):
-                    self.reject_name_offer(raw_name)
-                if not self.name_nudged:
-                    self.name_nudged = True
-                    return self._name_nudge_pack()
-                self._use_default_guest_name()
-                if self.name_state not in ("confirmed", "rejected"):
-                    self.name_state = "rejected"
-                return self._first_question_pack()
-        elif self.opening_stage == "await_name" and self.wrap_requested:
+        # 名乗り待ちは廃止。開口は start 時点で done。
+        if self.opening_stage == "await_name":
             self.opening_stage = "done"
 
-        # C5: 開口後でも短い名乗りならそのまま確定（確認往復なし）
+        # ゲストが自発的に名乗ったときだけ採用（聞き直し・依頼はしない）
         if just_heard and self.opening_stage == "done" and self._name_is_unset():
             late = self._try_late_name(self._last_listener())
             if late:
