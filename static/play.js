@@ -168,11 +168,26 @@
     if (v === "1") return true;
     return isIOSLike(); // 未設定時 iOS は既定オン
   }
+  /**
+   * 聞き取りの入り口:
+   * - iPhone/iPad: 必ずアプリが getUserMedia で取る（Web Speech は入り口にしない）
+   * - それ以外: 設定の stt_engine（既定 device）。gemini_live なら同様にアプリ取得
+   * 転写は既存の無料 Gemini Transcribe Live（有料キーへは上げない）。
+   */
+  function defaultSttEngine() {
+    return isIOSLike() ? "gemini_live" : "device";
+  }
   function sttEngineChoice() {
+    // iPhone は設定 UI より前でも Live 固定（Web Speech を入り口にしない）
+    if (isIOSLike()) return "gemini_live";
     try {
       if ($("setSttEngine") && $("setSttEngine").value) return $("setSttEngine").value;
     } catch (_) {}
     return cfg("stt_engine") || "device";
+  }
+  /** アプリがマイクを取り、PCM を転写エンジンへ送る経路か（iPhone は常に true）。 */
+  function listeningUsesAppCapture() {
+    return isIOSLike() || sttEngineChoice() === "gemini_live";
   }
   function speechDbgLog(tag, data) {
     try { if (typeof Voice !== "undefined" && Voice.speechLog) Voice.speechLog(tag, data); } catch (_) {}
@@ -188,9 +203,14 @@
     speechDbgLog("audio_session", { type: "unavailable" });
     return null;
   }
-  /** 端末 Web Speech と並行して getUserMedia を握ると、メーターは動いても認識が無音になりうる。 */
+  /**
+   * 端末 Web Speech がマイクを専有する経路か。
+   * アプリ取得経路（iPhone / Live）では false。デスクトップ端末認識かつ barge オフのとき true
+   * （並行 getUserMedia で認識が無音になるのを防ぐ）。
+   */
   function deviceSttOwnsMic() {
-    return sttEngineChoice() !== "gemini_live" && !voiceBargeOn();
+    if (listeningUsesAppCapture()) return false;
+    return !voiceBargeOn();
   }
   function metricBump(key, extra) {
     try {
@@ -1932,7 +1952,8 @@
       }
     }
     function wantsLiveEngine() {
-      return sttEngineChoice() === "gemini_live";
+      // iPhone もアプリ取得→Live 転写（Web Speech 入り口禁止）
+      return listeningUsesAppCapture();
     }
     function useLiveEngine() {
       // Live 失敗後も wantsLive のまま → 端末認識へ黙って切り替えない
@@ -1941,15 +1962,15 @@
     function failLiveListening(reason, detail) {
       liveFailed = true;
       S.sttEngineUsed = "gemini_live";
-      const msg = reason || "Gemini Live認識を開始できませんでした";
+      const msg = reason || "聞き取り（アプリ取得→Live転写）を開始できませんでした";
       try {
         if ($("micNote")) $("micNote").textContent = msg;
       } catch (_) {}
       const d = String(detail || "").slice(0, 120);
-      micLog("live_fail", { reason: msg, detail: d });
-      log("stt_live_fail", { reason: msg, detail: d.slice(0, 80) });
-      timeline("live_fail", { reason: msg, detail: d.slice(0, 80) });
-      // 端末認識へはフォールバックしない（無音の Web Speech で問題を隠さない）
+      micLog("live_fail", { reason: msg, detail: d, ios: isIOSLike() });
+      log("stt_live_fail", { reason: msg, detail: d.slice(0, 80), ios: isIOSLike() });
+      timeline("live_fail", { reason: msg, detail: d.slice(0, 80), ios: isIOSLike() });
+      // 端末 Web Speech へはフォールバックしない（失敗を隠さない）
     }
     function liveCaptureReady() {
       return !!(stream && ringProc);
@@ -2208,19 +2229,26 @@
         };
         vadTimer = requestAnimationFrame(tick);
       } catch (e) {
-        $("micNote").textContent = "マイク不可";
+        try { $("micNote").textContent = "マイク不可"; } catch (_) {}
         log("mic_error", { e: String(e) });
+        if (wantsLiveEngine()) failLiveListening("マイクを取得できませんでした（getUserMedia）", e);
       }
     }
     /** 開始タップ（ユーザージェスチャ）内で呼ぶ。
-     *  端末認識: getUserMedia は開かず、可能なら SpeechRecognition をこのジェスチャで start。
-     *  Live/割り込み: getUserMedia だけジェスチャ内で取得。
+     *  iPhone / Live: getUserMedia をジェスチャ内で取得（聞き取りの入り口）。
+     *  デスクトップ端末認識: getUserMedia は開かず SpeechRecognition をジェスチャ内で start。
      *  使い捨ての SpeechRecognition warm はしない（PR#34）。 */
     function primeFromGesture() {
       ensureAudioSession();
+      if (listeningUsesAppCapture()) {
+        // iPhone 入り口: アプリがマイクを取る。Web Speech は起動しない。
+        warmUp();
+        micLog("prime_gesture", { engine: "gemini_live", gum: true, ios: isIOSLike() });
+        timeline("rec_prime_gesture", { engine: "gemini_live", gum: true, ios: isIOSLike() });
+        return;
+      }
       if (deviceSttOwnsMic()) {
-        // 二重キャプチャ禁止。自動聞き取りオン時のみ、ジェスチャ内で本認識を起動
-        // （/api/start 待ちの外でも Safari がマイクを結線しやすい）。PTT 時は押下時に開始。
+        // 二重キャプチャ禁止。自動聞き取りオン時のみ、ジェスチャ内で本認識を起動。
         releaseMicStreamForDeviceStt();
         let primed = false;
         try {
@@ -2281,8 +2309,8 @@
       return alts;
     }
     function startRec() {
-      // Live 選択時（失敗後も含む）は端末認識を起動しない。無音フォールバック禁止。
-      if (wantsLiveEngine()) return;
+      // アプリ取得経路（iPhone 含む）では端末 Web Speech を起動しない。無音フォールバック禁止。
+      if (wantsLiveEngine() || listeningUsesAppCapture()) return;
       const SR = speechRecAPI();
       if (!SR) {
         if (wantRec) {
@@ -2516,10 +2544,18 @@
     async function start() {
       liveFailed = false;
       S.sttEngine = sttEngineChoice();
-      S.sttEngineUsed = S.sttEngine === "gemini_live" ? "gemini_live" : "device";
+      S.sttEngineUsed = listeningUsesAppCapture() ? "gemini_live" : "device";
       ensureAudioSession();
-      if (deviceSttOwnsMic()) {
-        // 端末認識: getUserMedia は開かない。ジェスチャで既に startRec 済みなら維持。
+      if (listeningUsesAppCapture()) {
+        // iPhone / Live: getUserMedia → PCM → Gemini Live。Web Speech は使わない。
+        await warmUp();
+        await startVad();
+        if ($("setAutoMic").checked && !pushToTalkOn()) {
+          wantRec = true;
+          await startListeningEngine();
+        }
+      } else if (deviceSttOwnsMic()) {
+        // デスクトップ端末認識: getUserMedia は開かない。ジェスチャで既に startRec 済みなら維持。
         if ($("setAutoMic").checked && !pushToTalkOn()) {
           wantRec = true;
           if (!rec && !pausedForTts) startRec();
@@ -2539,6 +2575,7 @@
           ua: (navigator.userAgent || "").slice(0, 120),
           labels,
           stt: S.sttEngine,
+          app_capture: listeningUsesAppCapture(),
           device_owns_mic: deviceSttOwnsMic(),
           gum: !!stream,
           rec: !!rec,
@@ -2583,7 +2620,12 @@
       setState("listening"); userTurnBgm(true);
       wantRec = true;
       ensureAudioSession();
-      if (deviceSttOwnsMic()) {
+      if (listeningUsesAppCapture()) {
+        warmUp().then(() => startVad()).then(async () => {
+          const ok = await startListeningEngine();
+          if (ok && useLiveEngine()) beginLiveSpeechSegment();
+        });
+      } else if (deviceSttOwnsMic()) {
         releaseMicStreamForDeviceStt();
         startRec();
       } else {
@@ -3822,8 +3864,19 @@
       $("setPostTtsGuardMs").value = (g !== "" && g != null) ? String(g) : "";
     }
     if ($("setSttEngine")) {
-      const eng = cfg("stt_engine") || "device";
+      const eng = isIOSLike() ? "gemini_live" : (cfg("stt_engine") || "device");
       $("setSttEngine").value = (eng === "gemini_live") ? "gemini_live" : "device";
+      // iPhone では端末 Web Speech を入り口にしない（選択不可）
+      try {
+        for (const o of $("setSttEngine").options) {
+          if (o.value === "device") {
+            o.disabled = isIOSLike();
+            o.textContent = isIOSLike()
+              ? "端末の認識（iPhoneでは未使用・アプリがマイク取得）"
+              : "端末の認識（無料）";
+          }
+        }
+      } catch (_) {}
     }
     if ($("setWebAudioVoice")) {
       const wav = cfg("webaudio_voice");
@@ -4888,7 +4941,7 @@
     },
     nextUtteranceId, enqueueUtterance, flushVoiceUtterance,
     showListeningCue, setListeningIndicator, aiSpeakingGate, voiceGateBlocksFreshSpeech,
-    isIOSLike, sttEngineChoice, deviceSttOwnsMic,
+    isIOSLike, defaultSttEngine, sttEngineChoice, listeningUsesAppCapture, deviceSttOwnsMic,
     TEMPO_RATES, UTTERANCE_DEBOUNCE_MS, UTTERANCE_DEBOUNCE_SHORT_MS,
     LIVE_SEGMENT_SILENCE_MS, AI_SPEAK_GATE_START_MS, AI_SPEAK_GATE_END_MS,
     AI_SPEAK_GATE_END_OPENING_MS, ECHO_COMPARE_LIMIT, PARTIAL_ECHO_MAX_LEN,

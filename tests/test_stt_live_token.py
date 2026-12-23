@@ -183,7 +183,7 @@ class FrontendLiveContract(unittest.TestCase):
         self.assertNotIn("liveFallback", play)
         self.assertNotIn("if (!ok) startRec()", play)
         self.assertIn("wantsLiveEngine()", play)
-        self.assertIn("端末認識へはフォールバックしない", play)
+        self.assertIn("端末 Web Speech へはフォールバックしない", play)
         self.assertIn("端末認識へ黙って切り替えず", html)
         self.assertIn("Web Speech へ黙ってフォールバックしない", live_js)
 
