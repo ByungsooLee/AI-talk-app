@@ -292,7 +292,7 @@ class SttCorrectionTests(unittest.TestCase):
     def test_confirming_question_allowed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s._rejected_stt_terms = ["東部"]
-        ok = "いま『東部』って聞こえたんですが、合ってますか？"
+        ok = "いま『東部』って聞こえたんだけど、合ってる？"
         out, over = s._constrain_stt_premise(ok)
         self.assertEqual(out, ok)
         self.assertFalse(over)
@@ -460,7 +460,7 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s.opening_stage = "done"
         chunk = {
-            "text": "いま『頭部』って聞こえたんですが、合ってますか？",
+            "text": "いま『頭部』って聞こえたんだけど、合ってる？",
             "phase": "react", "invite": True, "unclear_word": "頭部",
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }
@@ -517,14 +517,14 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
             label_base="x", res={}, paid=False,
         )
         self.assertIn("『頭部』", out["text"])
-        self.assertIn("合ってますか", out["text"])
+        self.assertIn("合ってる", out["text"])
         self.assertEqual(extra.get("state"), "unclear_word_template")
 
     def test_confirmed_word_never_reconfirmed(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s._stt_confirmed_terms = ["ストーブ"]
         chunk = {
-            "text": "いま『ストーブ』って聞こえたんですが、合ってますか？",
+            "text": "いま『ストーブ』って聞こえたんだけど、合ってる？",
             "phase": "react", "invite": True, "unclear_word": "ストーブ",
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }
@@ -545,7 +545,7 @@ class SttConfirmExactSurfaceTests(unittest.TestCase):
     def test_echo_keeps_guest_surface_not_near_variant(self):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         guest = "頭部の音がしてるよ"
-        fixed = s._fix_quoted_surfaces_to_guest("いま『東部』って聞こえたんですが、合ってますか？", guest)
+        fixed = s._fix_quoted_surfaces_to_guest("いま『東部』って聞こえたんだけど、合ってる？", guest)
         self.assertIn("『頭部』", fixed)
         self.assertNotIn("東部", fixed)
 
