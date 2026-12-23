@@ -28,7 +28,8 @@ class RadioOpeningTests(unittest.TestCase):
         for lang in ("ja", "en", "ko"):
             intro = lottery_topics.intro_lines(lang)
             self.assertTrue(intro["invite"])
-            self.assertTrue(lottery_topics.title_call(lang))
+            self.assertEqual(lottery_topics.title_call(lang), "")
+            self.assertTrue(lottery_topics.intro_greeting(lang))
             self.assertTrue(lottery_topics.first_question(lang))
             self.assertTrue(lottery_topics.warn_lottery_line(lang))
 

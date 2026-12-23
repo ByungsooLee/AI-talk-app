@@ -240,14 +240,16 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertNotIn("一緒に置いてみたい", text)
         self.assertNotIn("学生のころに毎日聴いていたアルバム", text)
         self.assertNotRegex(text, r"(?i)tea\s*tender")
-        self.assertIn("ティーテンダー", text)
+        self.assertNotIn("ティーテンダー。", text)
         self.assertIn("AIが司会", text)
         self.assertNotIn("名乗ってください", text)
         self.assertIn("十分", text)
         self.assertIn(title, text)  # 第一質問に話題
         kinds = [e["kind"] for e in r["events"]]
         self.assertIn("jingle", kinds)
-        self.assertGreaterEqual(kinds.count("speech"), 3)  # title + greeting + topic Q
+        speeches = [e["text"] for e in r["events"] if e.get("kind") == "speech"]
+        self.assertGreaterEqual(len(speeches), 2)  # greeting + topic Q
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
         self.assertEqual(r.get("opening_stage"), "done")
         self.assertEqual(r["ai"]["provider"], "mock")
 

@@ -117,15 +117,14 @@ class ConversationHarnessE2ETests(unittest.TestCase):
 
 class OpeningEchoGateTests(unittest.TestCase):
     def test_opening_lines_in_echo_window(self):
-        open1 = "ティーテンダー。"
-        open2 = "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
-        open3 = "きょうの話は、思春期の歌。学生のころよく聴いてた曲、ありますか？"
-        recent = [open1, open2, open3]
+        open1 = "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
+        open2 = "きょうの話は、思春期の歌。学生のころよく聴いてた曲、ありますか？"
+        recent = [open1, open2]
         # ホスト文そのものはエコー（ほぼ全文一致）
-        self.assertTrue(is_echo(open3, open3, recent))
-        self.assertTrue(is_echo(open2, open3, recent))
+        self.assertTrue(is_echo(open2, open2, recent))
+        self.assertTrue(is_echo(open1, open2, recent))
         # 「分かりました」はホストに無いのでエコーではない
-        self.assertFalse(is_echo("分かりました", open3, recent))
+        self.assertFalse(is_echo("分かりました", open2, recent))
 
     def test_play_js_opening_gate_constants(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")

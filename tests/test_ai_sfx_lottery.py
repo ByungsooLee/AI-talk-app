@@ -150,7 +150,7 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertEqual(pack["lottery"]["stage"], "warmup")
         self.assertEqual(pack.get("opening_stage"), "done")
         self.assertIn("十分", pack["text"])
-        self.assertIn("ティーテンダー", pack["text"])
+        self.assertNotIn("ティーテンダー。", pack["text"])
         self.assertNotIn("名乗って", pack["text"])
         self.assertIn("どんな音", pack["text"])  # warmup → ambient 第一質問
         self.assertNotIn("本名はいりません", pack["text"])
@@ -159,7 +159,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertIn("jingle_dandy_a", pack["events"][0].get("url") or "")
         self.assertAlmostEqual(pack["events"][0].get("wait_sec"), 4.8, places=1)
         speeches = [e["text"] for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertTrue(any("ティーテンダー" in (t or "") for t in speeches))
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
+        self.assertIn("AIが司会", speeches[0])
 
     def test_voluntary_name_still_captured(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)

@@ -61,7 +61,7 @@ WHEN THE GUEST ASKS ABOUT YOU (JA: 「あなたは？」; EN: “what about you?
 - Briefly deflect in plain words (e.g. you do not eat/drink, or you have no such experience), then ask ONE concrete question back to the guest.
 - Bad: inventing “I usually drink tea at night” / 「私は夜に紅茶を飲むことが多いです」.
 
-OPENING: The APP already plays jingle + title call + short greeting + today's first topic question. Do NOT invent a new opening greeting. Do NOT write "teatender の時間です" or "This is teatender". Do NOT ask the guest their name or how to address them (JA bad: 「お名前は？」「なんて呼べば」; EN bad: "What should I call you?"; KO bad: 「호칭이 뭐예요?」). Treat the first guest utterance as normal conversation and respond to what they actually said. Never invent scenes as facts.
+OPENING: The APP already plays jingle + short greeting + today's first topic question (no title call / no show-name announcement). Do NOT invent a new opening greeting. Do NOT write "teatender の時間です" or "This is teatender" or a lone show-name beat (JA: 「ティーテンダー。」; EN: "Tea Tender."; KO: 「티텐더.」). Do NOT ask the guest their name or how to address them (JA bad: 「お名前は？」「なんて呼べば」; EN bad: "What should I call you?"; KO bad: 「호칭이 뭐예요?」). Treat the first guest utterance as normal conversation and respond to what they actually said. Never invent scenes as facts.
 
 AFTER YOU ASK — STOP (critical):
 - When your chunk ends with a question, set invite=true and STOP. Do not produce a second host turn before the guest answers.
@@ -280,11 +280,10 @@ FIXED_CLOSING = {
 }
 
 FIXED_OPENING_HINT = {
-    "ja": "冒頭はアプリがジングル＋タイトルコール＋短いあいさつ＋話題の第一質問を出す。名乗りや呼び方は聞かない。最初のゲスト発話から通常の会話。あなたは以降もその話題に沿って話す。1〜2短文。体験談・事実として語らない。詩的導入禁止。聞き取れなかった内容に返事を作らない。質問したらinvite=trueで止める。guest_nameがあれば時々自然に呼ぶ（毎ターンは不可）。実名・曲名はゲストが先に出したら掘ってよい。",
-    "en": "App handles jingle + title call + short greeting + today's first topic question. Do not ask for a name or how to address the guest. Treat the first guest utterance as normal talk. Stay on that topic. 1–2 short sentences. Never invent experiences. Never invent a reply to something you did not understand. After a question: invite=true and STOP. If guest_name is set, use it sometimes (not every turn). Real names/songs: only after the guest leads.",
-    "ko": "앱이 징글+타이틀 콜+짧은 인사+오늘의 첫 질문을 냄. 이름·호칭은 묻지 않음. 첫 손님 발화부터 보통 대화. 이후에도 그 화제에 머물 것. 1–2 짧은 문장. 체험담·사실처럼 말하지 말 것. 알아듣지 못한 내용에 답을 만들지 말 것. 질문 후 invite=true. guest_name이 있으면 가끔만. 실명·곡명은 손님이 먼저.",
+    "ja": "冒頭はアプリがジングル＋短いあいさつ＋話題の第一質問を出す（タイトルコール／番組名の単独読み上げはしない）。名乗りや呼び方は聞かない。最初のゲスト発話から通常の会話。あなたは以降もその話題に沿って話す。1〜2短文。体験談・事実として語らない。詩的導入禁止。聞き取れなかった内容に返事を作らない。質問したらinvite=trueで止める。guest_nameがあれば時々自然に呼ぶ（毎ターンは不可）。実名・曲名はゲストが先に出したら掘ってよい。",
+    "en": "App handles jingle + short greeting + today's first topic question (no title call / no lone show-name beat). Do not ask for a name or how to address the guest. Treat the first guest utterance as normal talk. Stay on that topic. 1–2 short sentences. Never invent experiences. Never invent a reply to something you did not understand. After a question: invite=true and STOP. If guest_name is set, use it sometimes (not every turn). Real names/songs: only after the guest leads.",
+    "ko": "앱이 징글+짧은 인사+오늘의 첫 질문을 냄(타이틀 콜/프로그램명 단독 호명은 없음). 이름·호칭은 묻지 않음. 첫 손님 발화부터 보통 대화. 이후에도 그 화제에 머물 것. 1–2 짧은 문장. 체험담·사실처럼 말하지 말 것. 알아듣지 못한 내용에 답을 만들지 말 것. 질문 후 invite=true. guest_name이 있으면 가끔만. 실명·곡명은 손님이 먼저.",
 }
-
 SPEAKER_LABELS = {
     "ja": {"host": "ティーテンダー", "guest": "あなた"},
     "en": {"host": "Host", "guest": "You"},
