@@ -900,8 +900,7 @@ class FreeTalkSession:
         return self._lottery_draw_pack(redraw=True)
 
     def _opening_radio_pack(self) -> dict:
-        """ジングル → タイトルコール → 短いあいさつ → 第一質問（名乗りは聞かない）。"""
-        title = lottery_topics.title_call(self.lang)
+        """ジングル → 短いあいさつ → 第一質問（タイトルコール・名乗りは出さない）。"""
         greeting = lottery_topics.intro_greeting(self.lang)
         # en/ko は題を一度翻訳してから第一質問を組み立てる
         topic = dict(self.topic or {})
@@ -919,7 +918,7 @@ class FreeTalkSession:
         else:
             first_q = lottery_topics.name_ack(self.lang, "", topic_for_open)
         self.opening_stage = "done"
-        text = title + greeting + first_q
+        text = greeting + first_q
         ai = {"provider": self._llm_name, "state": "lottery_intro", "calls": 0,
               "max_calls": self.max_calls, "paid": self._llm_is_paid}
         self.last_ai = ai
@@ -930,7 +929,6 @@ class FreeTalkSession:
         events = [
             {"kind": "jingle", "url": JINGLE_URL, "wait_sec": JINGLE_WAIT_SEC,
              "bgm_url": "/static/sfx/self/bgm_lazy_theme.wav", "role": "opening"},
-            self._attach_aida({"kind": "speech", "text": title, "lang": self.lang}),
             self._attach_aida({"kind": "speech", "text": greeting, "lang": self.lang}),
         ]
         for part in q_parts:
@@ -1406,7 +1404,7 @@ class FreeTalkSession:
 
     # ---- public ----
     def start(self) -> dict:
-        """全モード共通：ジングル＋タイトルコール＋あいさつ＋第一質問のラジオ開口。
+        """全モード共通：ジングル＋あいさつ＋第一質問のラジオ開口（タイトルコールなし）。
 
         呼び方・名乗りは聞かない。冒頭くじは話題ボックス抽選のON/OFFのみ。
         """

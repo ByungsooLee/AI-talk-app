@@ -64,7 +64,7 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         self.assertEqual(pack["phase"], "opening")
         self.assertEqual(pack.get("opening_stage"), "done")
         self.assertTrue(pack.get("invite"))
-        self.assertIn("ティーテンダー", text)
+        self.assertNotIn("ティーテンダー。", text)
         self.assertNotIn("名乗ってください", text)
         self.assertNotIn("呼び名を一言", text)
         self.assertIn("十分", text)
@@ -74,9 +74,9 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         kinds = [e["kind"] for e in pack["events"]]
         self.assertEqual(kinds[0], "jingle")
         speeches = [e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertGreaterEqual(len(speeches), 3)
-        self.assertTrue(any("ティーテンダー" in s for s in speeches))
-        self.assertIn("AIが司会", speeches[1])
+        self.assertGreaterEqual(len(speeches), 2)
+        self.assertFalse(any(s.strip() in ("ティーテンダー。", "Tea Tender.", "티텐더.") for s in speeches))
+        self.assertIn("AIが司会", speeches[0])
         self.assertFalse(any("名乗って" in s for s in speeches))
         lot = pack.get("lottery") or {}
         self.assertEqual(bool(lot.get("enabled")), lottery_enabled)
@@ -98,18 +98,17 @@ class RadioOpeningAllModesTests(unittest.TestCase):
             s = FreeTalkSession(self.snap, lang="ja", llm="mock", lottery=False, cost_mode=mode)
             self._assert_new_opening(s.start(), lottery_enabled=False)
 
-    def test_en_ko_title_call_spoken_forms(self):
-        self.assertEqual(lottery_topics.title_call("en"), "Tea Tender.")
-        self.assertEqual(lottery_topics.title_call("ko"), "티텐더.")
-        # Latin 一語 "teatender" は禁止（空白入り Tea Tender / 티텐더 は可）
-        self.assertNotRegex(lottery_topics.title_call("en"), r"(?i)teatender")
+    def test_en_ko_opening_has_no_title_call(self):
+        self.assertEqual(lottery_topics.title_call("en"), "")
+        self.assertEqual(lottery_topics.title_call("ko"), "")
+        self.assertEqual(lottery_topics.title_call("ja"), "")
         for lang in ("en", "ko"):
             s = FreeTalkSession(self.snap, lang=lang, llm="mock", lottery=False)
             pack = s.start()
             self.assertEqual(pack.get("opening_stage"), "done")
-            blob = pack["text"] + " " + " ".join(
-                e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"
-            )
+            speeches = [e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"]
+            self.assertFalse(any(s.strip() in ("Tea Tender.", "티텐더.", "ティーテンダー。") for s in speeches))
+            blob = pack["text"] + " " + " ".join(speeches)
             self.assertNotRegex(blob, r"(?i)(?<![\w])teatender(?![\w\s])|(?<![\w\s])teatender(?![\w])")
             self.assertNotIn("teatender", blob.lower().replace("tea tender", ""))
 
