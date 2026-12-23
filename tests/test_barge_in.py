@@ -29,7 +29,7 @@ class BargeInFrontendContract(unittest.TestCase):
         self.assertIn("既定オフ", self.html)
         self.assertIn('sens: "5"', self.js)
         self.assertIn("rebuildRecAfterGate", self.js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 600", self.js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 900", self.js)
 
     def test_vad_min_duration_and_fade(self):
         self.assertIn("BARGE_VAD_MS = 300", self.js)

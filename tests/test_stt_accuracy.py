@@ -26,16 +26,10 @@ def _tokenize_hint(s: str) -> list[str]:
     return out
 
 
-def _score_stt_alt(transcript: str, confidence: float | None, hint_text: str) -> float:
-    """play.js scoreSttAlt と揃えた純 Python 版（テスト用）。"""
-    conf = 0.5 if confidence is None else float(confidence)
-    hints = [w.lower() for w in _tokenize_hint(hint_text)]
-    norm = re.sub(r"\s+", "", (transcript or "").lower())
-    boost = 0.0
-    for w in hints:
-        if len(w) >= 2 and w in norm:
-            boost += 0.12
-    return conf + min(0.36, boost)
+def _score_stt_alt(transcript: str, confidence: float | None, host_text: str) -> float:
+    """play.js scoreSttAlt と揃えた純 Python 版（ホスト重なりで加点・減点なし）。"""
+    _ = transcript, host_text
+    return 0.5 if confidence is None else float(confidence)
 
 
 def _pick_best(alts: list[dict], hint: str) -> str:
@@ -100,21 +94,19 @@ class SttAccuracyFrontendContract(unittest.TestCase):
 
 
 class SttHeuristicPickTests(unittest.TestCase):
-    def test_prefers_stove_over_tobu_when_host_said_sound(self):
-        """ストーブ／東部：ホストが『音』を言っているとき信頼度同点なら話題語側を優先。"""
-        hint = "いま、そこはどんな音がしますか？"
+    def test_host_overlap_neither_boosted_nor_penalized(self):
+        """ホスト発話との語の重なりは加点も減点もしない。信頼度だけで決まる。"""
+        host = "ストーブの音、聞こえますか？"
         alts = [
-            {"transcript": "東部の音", "confidence": 0.72},
-            {"transcript": "ストーブの音", "confidence": 0.70},
-            {"transcript": "東方の音", "confidence": 0.55},
+            {"transcript": "ストーブの音", "confidence": 0.80},
+            {"transcript": "カフェラテ", "confidence": 0.78},
         ]
-        # 『音』は両方に含まれるが『ストーブ』はヒントに無い。confidence が高い東部が勝つ想定。
-        # ホスト文脈に『ストーブ』が無い場合は confidence 優先（誤認はプロンプトで確認）。
-        self.assertEqual(_pick_best(alts, hint), "東部の音")
-
-        # 話題タイトルや直前に『ストーブ／暖かい』があればストーブ側へ
-        hint2 = "暖かい部屋の音について話しています。ストーブ。"
-        self.assertEqual(_pick_best(alts, hint2), "ストーブの音")
+        # ホスト語を含む候補でも信頼度が高い方が勝つ
+        self.assertEqual(_pick_best(alts, host), "ストーブの音")
+        self.assertEqual(
+            _score_stt_alt("ストーブの音", 0.9, host),
+            _score_stt_alt("カフェラテ", 0.9, host),
+        )
 
     def test_confidence_wins_when_no_overlap(self):
         alts = [

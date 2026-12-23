@@ -130,7 +130,7 @@ class OpeningEchoGateTests(unittest.TestCase):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
         self.assertIn("ECHO_COMPARE_LIMIT = 4", js)
         self.assertIn("AI_SPEAK_GATE_END_OPENING_MS", js)
-        self.assertIn("AI_SPEAK_GATE_END_MS = 600", js)
+        self.assertIn("AI_SPEAK_GATE_END_MS = 900", js)
         self.assertIn("isNearFullContainmentEcho", js)
         self.assertIn("rebuildRecAfterGate", js)
         self.assertIn("openingStage", js)
