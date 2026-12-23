@@ -97,15 +97,16 @@ class OpeningNoNameAskTests(unittest.TestCase):
         self.assertEqual(pack.get("opening_stage"), "done")
         self.assertEqual(s.opening_stage, "done")
         text = pack.get("text") or ""
-        self.assertIn("ティーテンダー", text)
+        self.assertNotIn("ティーテンダー。", text)
         self.assertIn("十分", text)
         self.assertNotIn("名乗って", text)
         self.assertNotIn("呼び名を一言", text)
         self.assertIn(snap["title"], text)
         self.assertRegex(text, r"[？?]")
         speeches = [e["text"] for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertGreaterEqual(len(speeches), 3)
-        self.assertTrue(any("ティーテンダー" in (t or "") for t in speeches))
+        self.assertGreaterEqual(len(speeches), 2)
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
+        self.assertIn("AIが司会", speeches[0])
         self.assertFalse(any("名乗って" in (t or "") for t in speeches))
 
     def test_first_guest_utterance_is_normal_conversation(self):

@@ -55,13 +55,14 @@ class OpeningSplitAndTopicTests(unittest.TestCase):
         )
         pack = s.start()
         speeches = [e["text"] for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertGreaterEqual(len(speeches), 3)
-        self.assertIn("ティーテンダー", speeches[0])
+        self.assertGreaterEqual(len(speeches), 2)
         self.assertEqual(
-            speeches[1],
+            speeches[0],
             "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。",
         )
-        topic_blob = "".join(speeches[2:])
+        self.assertNotIn("ティーテンダー。", pack["text"])
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
+        topic_blob = "".join(speeches[1:])
         self.assertIn(s.topic["title"], topic_blob)
         self.assertNotIn("名乗って", topic_blob)
         self.assertNotIn("だいたい十分くらいのラジオ雑談", pack["text"])
@@ -131,9 +132,10 @@ class SampleOpeningTranscriptTests(unittest.TestCase):
             "guest_1": "高校のころスピッツを聴いてました",
             "host_reply": reply["text"],
         }
-        self.assertEqual(sample["host_opening"][0], "ティーテンダー。")
-        self.assertIn("十分くらいのラジオ", sample["host_opening"][1])
-        topic_blob = "".join(sample["host_opening"][2:])
+        self.assertIn("十分くらいのラジオ", sample["host_opening"][0])
+        self.assertNotEqual(sample["host_opening"][0], "ティーテンダー。")
+        self.assertFalse(any(t.strip() == "ティーテンダー。" for t in sample["host_opening"]))
+        topic_blob = "".join(sample["host_opening"][1:])
         self.assertIn("思春期の歌", topic_blob)
         self.assertIn("聴いてた曲", topic_blob)
         self.assertIn("きょうの話", topic_blob)

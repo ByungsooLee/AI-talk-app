@@ -146,16 +146,13 @@ def draw(lang: str = "ja", exclude_ids: set[str] | None = None, rng: random.Rand
 
 
 def title_call(lang: str) -> str:
-    """番組タイトルコール。読み上げ用（Latin teatender は入れない）。"""
-    if lang == "en":
-        return "Tea Tender."
-    if lang == "ko":
-        return "티텐더."
-    return "ティーテンダー。"
+    """旧・番組タイトルコール。開口では読まない（互換のため関数は残す）。常に空。"""
+    _ = lang
+    return ""
 
 
 def intro_greeting(lang: str) -> str:
-    """短い司会あいさつ（タイトルコールの次の1拍）。"""
+    """短い司会あいさつ（開口の先頭の1拍。タイトルコールは出さない）。"""
     if lang == "en":
         return "Hi. I'm an AI host for about ten minutes of radio chat. You can stop anytime."
     if lang == "ko":
@@ -170,7 +167,7 @@ def intro_name_invite(lang: str) -> str:
 
 
 def intro_lines(lang: str, topic: dict | None = None) -> dict[str, Any]:
-    """ラジオ開口本文：短いあいさつ＋第一質問（タイトルコールは別イベント）。
+    """ラジオ開口本文：短いあいさつ＋第一質問（タイトルコールは出さない）。
 
     呼び方・名乗りは聞かない。最初のゲスト発話は通常の会話として扱う。
     """
