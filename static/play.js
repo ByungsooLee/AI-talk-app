@@ -1220,8 +1220,11 @@
   }
   /** TTS 終了後に開いた新しい発話区間は、ポスト TTS 時間ゲートで落とさない。 */
   function voiceGateBlocksFreshSpeech() {
-    if (Voice.speaking() || S.state === "speaking") return true;
-    if (!(Date.now() < (S.aiSpeakUntil || 0))) return false;
+    // 再生中本体は常にブロック。ただし performChunk 後もしばらく S.state が
+    // speaking のまま残るため、それだけで落とすと直後の実発話が消える。
+    if (Voice.speaking()) return true;
+    const inSpeakWindow = S.state === "speaking" || Date.now() < (S.aiSpeakUntil || 0);
+    if (!inSpeakWindow) return false;
     try {
       if (Mic && Mic.freshSpeechAfterTts && Mic.freshSpeechAfterTts()) return false;
     } catch (_) {}
@@ -1709,7 +1712,10 @@
   }
 
   const Mic = (() => {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    // 都度参照（テスト差し替え・遅延 polyfill 対応）。初期キャプチャだと start 失敗試験が届かない。
+    function speechRecAPI() {
+      return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+    }
     let rec = null, stream = null, analyser = null, vadTimer = 0, aboveSince = 0, interim = "", wantRec = false, manual = false;
     let restartTimer = 0;
     let ringChunks = [];
@@ -1720,11 +1726,21 @@
     let pausedForTts = false;
     let ttsCaptureGen = 0;
     let segmentMeta = { gen: 0, duringTts: false };
+    let warmUpPromise = null;
     function micLog(m, d) { try { Voice.speechLog("mic_" + m, d); } catch (_) {} }
     function bumpRecogGen(reason) {
       recogGen += 1;
       timeline("recog_gen", { gen: recogGen, reason: reason || "" });
       return recogGen;
+    }
+    function clearSegmentMeta(why) {
+      segmentMeta = { gen: 0, duringTts: false };
+      timeline("segment_reset", {
+        why: why || "",
+        pausedForTts: !!pausedForTts,
+        tts_gen: ttsCaptureGen,
+        recog_gen: recogGen,
+      });
     }
     function pauseForTts(reason) {
       pausedForTts = true;
@@ -1738,6 +1754,10 @@
       pausedForTts = false;
       bumpRecogGen(reason || "tts_end");
       markAiSpeakEnd();
+      // TTS 中に開いた区間メタを残すと、speechstart が来ない端末で
+      // 以降の発話がすべて captured_during_tts になる。再開時に必ずクリアする。
+      // 遅延エコーは abort 後の stale myGen / ポストTTSゲート / isEcho で落とす。
+      clearSegmentMeta(reason || "tts_end");
       // 一時停止中に作られた／古い世代の認識が残っていたら捨てて作り直す
       if (rec) {
         try { rec.abort ? rec.abort() : rec.stop(); } catch (_) {}
@@ -1748,12 +1768,40 @@
         restartTimer = setTimeout(() => { restartTimer = 0; startRec(); }, 0);
       }
     }
-    function noteSegmentOpen() {
+    function noteSegmentOpen(source) {
+      // S.state === "speaking" は使わない。TTS 終了後もしばらく state が speaking のままだと
+      // 実発話の speechstart が duringTts 扱いになり、区間が毒化されたまま残る。
+      const during = !!(pausedForTts || Voice.speaking());
       segmentMeta = {
         gen: recogGen,
-        duringTts: !!(pausedForTts || Voice.speaking() || S.state === "speaking"),
+        duringTts: during,
         openedAt: Date.now(),
+        source: source || "unknown",
       };
+      timeline("segment_open", {
+        gen: segmentMeta.gen,
+        duringTts: during,
+        source: segmentMeta.source,
+        pausedForTts: !!pausedForTts,
+        voice_speaking: !!(Voice.speaking && Voice.speaking()),
+        state: S.state,
+      });
+    }
+    /** TTS 後の新しい結果で、古い／空の区間メタを開き直す（speechstart 欠落対策）。 */
+    function ensureSegmentForResult(kind) {
+      const live = !pausedForTts && !(Voice.speaking && Voice.speaking());
+      const stale = !!(
+        segmentMeta.duringTts
+        || (segmentMeta.gen && segmentMeta.gen <= ttsCaptureGen && ttsCaptureGen > 0)
+        || (segmentMeta.gen && segmentMeta.gen < recogGen)
+      );
+      if (!segmentMeta.gen || !segmentMeta.openedAt) {
+        noteSegmentOpen(kind === "final" ? "final_open" : "interim_open");
+        return;
+      }
+      if (live && stale) {
+        noteSegmentOpen(kind === "final" ? "final_refresh" : "interim_refresh");
+      }
     }
     function freshSpeechAfterTts() {
       const ended = S.aiSpeakEndedAt || 0;
@@ -1768,6 +1816,8 @@
           timeline("discarded", {
             reason: "captured_during_tts", kind, heard: String(heard || "").slice(0, 80),
             gen: segmentMeta.gen, tts_gen: ttsCaptureGen,
+            pausedForTts: !!pausedForTts,
+            segment_source: segmentMeta.source || null,
           });
           return true;
         }
@@ -1776,6 +1826,7 @@
             timeline("discarded", {
               reason: "stale_recog_gen", kind, heard: String(heard || "").slice(0, 80),
               gen: segmentMeta.gen, current: recogGen,
+              pausedForTts: !!pausedForTts,
             });
             return true;
           }
@@ -2081,25 +2132,30 @@
         log("mic_error", { e: String(e) });
       }
     }
-    /** iOS Safari など：最初のタップでマイク／認識を温める（先頭欠落防止）。 */
+    /** iOS Safari など：最初のタップでマイクを温める（先頭欠落防止）。
+     *  使い捨ての SpeechRecognition は起動しない。start→即 abort は本認識と競合し、
+     *  start() 失敗＋ rec 残留で以降の発話が永久に届かなくなるため。 */
     async function warmUp() {
-      if (S.micWarmed) return;
-      S.micWarmed = true;
-      await startVad();
-      if (!SR) return;
+      if (S.micWarmed) return warmUpPromise || Promise.resolve();
+      if (warmUpPromise) return warmUpPromise;
+      warmUpPromise = (async () => {
+        try {
+          await startVad();
+          micLog("warm", { vad: !!stream });
+          timeline("rec_warmup_done", {
+            vad: !!stream, pausedForTts: !!pausedForTts, sr: !!speechRecAPI(),
+          });
+        } catch (e) {
+          timeline("rec_warmup_fail", { error: String(e && e.message || e).slice(0, 120) });
+        } finally {
+          S.micWarmed = true;
+        }
+      })();
       try {
-        const w = new SR();
-        w.lang = sessionSttLang();
-        w.continuous = false;
-        w.interimResults = false;
-        w.maxAlternatives = 1;
-        w.onresult = () => {};
-        w.onerror = () => {};
-        w.onend = () => {};
-        try { w.start(); } catch (_) {}
-        setTimeout(() => { try { w.abort ? w.abort() : w.stop(); } catch (_) {} }, 120);
-        micLog("warm", { lang: w.lang });
-      } catch (_) {}
+        await warmUpPromise;
+      } finally {
+        warmUpPromise = null;
+      }
     }
     function collectAlts(result) {
       const alts = [];
@@ -2117,10 +2173,17 @@
     function startRec() {
       // Gemini Live 優先時は端末認識を起動しない（フォールバック時のみ）
       if (useLiveEngine()) return;
+      const SR = speechRecAPI();
       if (!SR || !wantRec) return;
       // TTS 停止中に起動すると世代がずれ、resume 後も stale のまま聞き取れなくなる
-      if (pausedForTts) return;
-      if (rec) return;
+      if (pausedForTts) {
+        timeline("rec_start_skip", { why: "pausedForTts", gen: recogGen, tts_gen: ttsCaptureGen });
+        return;
+      }
+      if (rec) {
+        timeline("rec_start_skip", { why: "rec_already", gen: recogGen });
+        return;
+      }
       const gen = S.recGen || 0;
       rec = new SR();
       const thisRec = rec;
@@ -2133,13 +2196,22 @@
         rec.onspeechstart = () => {
           if (myGen !== recogGen) return;
           speechOpenAt = Date.now();
-          noteSegmentOpen();
+          noteSegmentOpen("speechstart");
           noteSttResult("speechstart");
+          timeline("speechstart", {
+            gen: myGen,
+            pausedForTts: !!pausedForTts,
+            duringTts: !!segmentMeta.duringTts,
+            state: S.state,
+          });
         };
       } catch (_) {}
       rec.onresult = (ev) => {
         if (myGen !== recogGen) {
-          timeline("discarded", { reason: "stale_recog_gen", kind: "result", gen: myGen, current: recogGen });
+          timeline("discarded", {
+            reason: "stale_recog_gen", kind: "result", gen: myGen, current: recogGen,
+            pausedForTts: !!pausedForTts,
+          });
           return;
         }
         noteSttResult("result");
@@ -2173,14 +2245,21 @@
             fin += picked;
           } else {
             interim += (result[0] && result[0].transcript) || "";
-            if (!segmentMeta.gen) noteSegmentOpen();
           }
         }
         const heard = (fin || interim).trim();
+        const kind = fin.trim() ? "final" : "interim";
+        // speechstart が来ない端末でも、生きている認識世代の結果で区間を開く
+        ensureSegmentForResult(kind);
         if (fin.trim()) {
-          timeline("recognized", { heard: fin.trim().slice(0, 80), gen: myGen, engine: "device" });
+          timeline("recognized", {
+            heard: fin.trim().slice(0, 80), gen: myGen, engine: "device",
+            pausedForTts: !!pausedForTts,
+            segment_gen: segmentMeta.gen,
+            speechstart_seen: segmentMeta.source === "speechstart",
+          });
         }
-        if (hooks.shouldDiscardResult(fin.trim() ? "final" : "interim", heard)) {
+        if (hooks.shouldDiscardResult(kind, heard)) {
           interim = "";
           return;
         }
@@ -2240,7 +2319,28 @@
         rec.start();
         S.sttEngineUsed = "device";
         micLog("rec_start", { lang: rec.lang, maxAlternatives: STT_MAX_ALTS, engine: "device" });
-      } catch (_) {}
+        timeline("rec_start", {
+          lang: rec.lang, gen: myGen, engine: "device",
+          pausedForTts: !!pausedForTts, tts_gen: ttsCaptureGen,
+        });
+      } catch (e) {
+        // start 失敗なのに rec が残ると以降 startRec が早期 return し、永久に聞こえない
+        const err = String(e && e.message || e).slice(0, 160);
+        timeline("rec_start_fail", {
+          error: err, gen: myGen, pausedForTts: !!pausedForTts, tts_gen: ttsCaptureGen,
+        });
+        micLog("rec_start_fail", { error: err });
+        try { if (rec === thisRec) rec = null; } catch (_) { rec = null; }
+        // warmUp 使い捨て認識との競合など、短い再試行で回復できる場合がある
+        if (wantRec && S.running && !S.ended && !pausedForTts && !useLiveEngine()) {
+          if (restartTimer) { clearTimeout(restartTimer); restartTimer = 0; }
+          restartTimer = setTimeout(() => {
+            restartTimer = 0;
+            if (myGen !== recogGen || pausedForTts) return;
+            startRec();
+          }, 80);
+        }
+      }
     }
     async function start() {
       ensureAudioSession();
@@ -2328,7 +2428,7 @@
       start, shutdown, pushStart, pushEnd, setLang, isEcho, warmUp,
       pickBestSttAlt, scoreSttAlt, contextHintText, tokenizeHint, echoCompareTargets,
       beginLiveSpeechSegment, ensureLive, rebuildRecAfterGate, pauseForTts, resumeAfterTts, bumpRecogGen,
-      freshSpeechAfterTts,
+      freshSpeechAfterTts, noteSegmentOpen, ensureSegmentForResult, clearSegmentMeta,
       get shouldDiscardResult() { return hooks.shouldDiscardResult; },
       set shouldDiscardResult(fn) {
         if (typeof fn === "function") hooks.shouldDiscardResult = fn;
@@ -2338,6 +2438,7 @@
       get recogGen() { return recogGen; },
       get pausedForTts() { return pausedForTts; },
       get ttsCaptureGen() { return ttsCaptureGen; },
+      get segmentMeta() { return segmentMeta; },
     };
   })();
   function pushToTalkOn() {

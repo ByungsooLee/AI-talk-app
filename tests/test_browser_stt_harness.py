@@ -146,7 +146,8 @@ class BrowserSttHarnessTests(unittest.TestCase):
               window.__tt.S.lastSentUtterance = '';
               // ポスト TTS ガードは既定のまま（短縮・無効化しない）
               try { localStorage.removeItem('ttp_post_tts_guard_ms'); } catch (e) {}
-              window.__tt.Mic.start();
+              // warmUp / startRec 完了前に waitRec すると未初期化の認識に乗る
+              await window.__tt.Mic.start();
               await window.__waitRec(800);
             }"""
         )
@@ -158,14 +159,27 @@ class BrowserSttHarnessTests(unittest.TestCase):
             "utterance_id", "listeningIndicator", "timeline(", "SHORT_ACK_WORDS",
             "AI_SPEAK_GATE_END_MS = 900", "AI_SPEAK_GATE_END_OPENING_MS = 1200",
             "加点も減点もしない", "freshSpeechAfterTts", "voiceGateBlocksFreshSpeech",
-            "if (pausedForTts) return;",
+            "ensureSegmentForResult", "clearSegmentMeta", "rec_start_fail",
+            "segment_reset", "speechstart",
+            'timeline("rec_start_skip"',
             "if (rec !== thisRec) return;",
+            # 使い捨て SpeechRecognition の start/abort は本認識と競合するため使わない
+            "使い捨ての SpeechRecognition は起動しない",
         ):
             self.assertIn(needle, js)
+        # TTS 中は startRec を止める（pausedForTts 分岐は early-return + timeline）
+        self.assertIn("pausedForTts", js)
+        self.assertIn('why: "pausedForTts"', js)
+        self.assertNotIn("w.interimResults = false", js)
         self.assertNotIn("conf - Math.min(0.36, penalty)", js)
         self.assertNotIn("__testDisableDiscard", js)
         self.assertNotIn("__testDisableCancel", js)
         self.assertNotIn("__testDisableRestartAfterTts", js)
+        # S.state === "speaking" を duringTts 判定に使わない（終了後の張り付き毒化を防ぐ）
+        self.assertNotRegex(
+            js,
+            r"duringTts:\s*!!\(\s*pausedForTts\s*\|\|\s*Voice\.speaking\(\)\s*\|\|\s*S\.state\s*===\s*[\"']speaking[\"']",
+        )
         html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
         self.assertIn('id="setPostTtsGuardMs"', html)
 
@@ -266,6 +280,11 @@ class BrowserSttHarnessTests(unittest.TestCase):
                 browser.close()
 
     def test_during_tts_final_discarded_even_if_late(self):
+        """TTS 中に開いた区間の結果は捨てる。再開後の新認識へ遅延 final を流す旧モデルは廃止。
+
+        遅延エコー防衛は (1) pause 時 abort + stale myGen (2) ポストTTSゲート
+        (3) isEcho。resume 後に speechstart なしで届く実発話は通す（別テスト）。
+        """
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page()
@@ -279,39 +298,156 @@ class BrowserSttHarnessTests(unittest.TestCase):
                       await window.__waitRec(800);
                       window.__tt.S.state = 'speaking';
                       window.__tt.S.aiSpeakUntil = Date.now() + 5000;
-                      const e1 = window.__emitSR('ホストの質問のエコー漏れ', {
-                        final: false, speechstart: true,
-                      });
+                      // Voice.speaking 相当: pause 前に区間を duringTts で開く
                       window.__tt.Mic.pauseForTts('cap');
+                      // pause 中は startRec しないので、手動で duringTts 区間を模す
+                      window.__tt.Mic.noteSegmentOpen('speechstart');
+                      const discardedDuring = window.__tt.Mic.shouldDiscardResult(
+                        'final', 'ホストの質問のエコー漏れ'
+                      );
                       window.__tt.Mic.resumeAfterTts('cap_end');
                       window.__tt.S.state = 'talking';
                       await window.__waitRec(800);
                       if (!window.__fakeSRActive) window.__tt.Mic.start();
                       await window.__waitRec(800);
-                      await new Promise(r => setTimeout(r, 2000));
-                      const e2 = window.__emitSR('ホストの質問のエコー漏れ', {
-                        final: true, speechstart: false,
-                      });
-                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
-                      window.__tt.flushVoiceUtterance();
                       window.__lateOut = {
-                        e1, e2,
-                        pending: window.__pendingTexts(),
-                        buf: window.__tt.S.utteranceBuf,
-                        discarded: (window.__tt.timelineLog() || []).filter(
-                          e => e.phase === 'discarded' && e.reason === 'captured_during_tts'
+                        discardedDuring,
+                        metaAfterResume: JSON.parse(JSON.stringify(window.__tt.Mic.segmentMeta)),
+                        resets: (window.__tt.timelineLog() || []).filter(
+                          e => e.phase === 'segment_reset'
                         ),
                       };
                     }"""
                 )
-                page.wait_for_timeout(5000)
+                page.wait_for_timeout(2000)
                 out = page.evaluate("() => window.__lateOut")
-                leak = "ホストの質問のエコー漏れ"
-                self.assertTrue(out["e1"].get("ok"), out)
-                self.assertTrue(out["e2"].get("ok"), out)
-                self.assertFalse(any(leak in t for t in (out["pending"] or [])), out)
-                self.assertNotEqual(out.get("buf"), leak)
-                self.assertTrue(out["discarded"], out)
+                self.assertTrue(out["discardedDuring"], out)
+                self.assertEqual(out["metaAfterResume"].get("gen"), 0, out)
+                self.assertFalse(out["metaAfterResume"].get("duringTts"), out)
+                self.assertTrue(out["resets"], out)
+            finally:
+                browser.close()
+
+    def test_post_tts_final_without_speechstart_accepted(self):
+        """TTS 後、speechstart が欠落しても新認識の final は通る（張り付き毒化の回帰）。"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            try:
+                self._boot(page)
+                page.evaluate(
+                    """async () => {
+                      window.__tt.S.pending = [];
+                      window.__tt.S.utteranceBuf = '';
+                      window.__tt.S.lastSentUtterance = '';
+                      window.__tt.S.timelineLog = [];
+                      window.__tt.S.curSpeech = '今日の調子はどう？';
+                      // 以前の発話区間が TTS 世代以下で残っている状況を再現
+                      window.__tt.Mic.pauseForTts('poison');
+                      window.__tt.Mic.noteSegmentOpen('speechstart');
+                      window.__tt.Mic.resumeAfterTts('poison_end');
+                      window.__tt.S.state = 'talking';
+                      window.__tt.S.aiSpeakUntil = 0;
+                      await window.__waitRec(800);
+                      if (!window.__fakeSRActive) window.__tt.Mic.start();
+                      await window.__waitRec(800);
+                      const em = window.__emitSR('わりと元気です', {
+                        final: true, speechstart: false, confidence: 0.93,
+                      });
+                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                      window.__tt.flushVoiceUtterance();
+                      window.__noSsOut = {
+                        em,
+                        pending: window.__pendingTexts(),
+                        meta: JSON.parse(JSON.stringify(window.__tt.Mic.segmentMeta)),
+                        discardedTts: (window.__tt.timelineLog() || []).filter(
+                          e => e.phase === 'discarded' && e.reason === 'captured_during_tts'
+                        ),
+                        segmentOpen: (window.__tt.timelineLog() || []).filter(
+                          e => e.phase === 'segment_open'
+                        ),
+                      };
+                    }"""
+                )
+                page.wait_for_timeout(2000)
+                out = page.evaluate("() => window.__noSsOut")
+                self.assertTrue(out["em"].get("ok"), out)
+                self.assertTrue(any("わりと元気です" in t for t in (out["pending"] or [])), out)
+                self.assertFalse(out["discardedTts"], out)
+                self.assertFalse(out["meta"].get("duringTts"), out)
+                self.assertTrue(out["segmentOpen"], out)
+            finally:
+                browser.close()
+
+    def test_stale_rec_start_failure_clears_rec(self):
+        """rec.start 失敗時に rec を残さない（以降の startRec 早期 return 防止）。"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """async () => {
+                      window.__tt.S.timelineLog = [];
+                      const Orig = window.__FakeSR;
+                      let blows = 0;
+                      window.SpeechRecognition = window.webkitSpeechRecognition = function () {
+                        const inst = new Orig();
+                        const realStart = inst.start.bind(inst);
+                        inst.start = function () {
+                          if (blows < 1) {
+                            blows += 1;
+                            throw new Error('InvalidStateError: already started');
+                          }
+                          return realStart();
+                        };
+                        return inst;
+                      };
+                      window.__tt.Mic.pauseForTts('fail');
+                      // 失敗→クリア→80ms 再試行で復帰
+                      window.__tt.Mic.resumeAfterTts('fail_end');
+                      const recovered = await window.__waitRec(1200);
+                      const fails = (window.__tt.timelineLog() || []).filter(
+                        e => e.phase === 'rec_start_fail'
+                      );
+                      return { recovered, fails: fails.length, blows };
+                    }"""
+                )
+                self.assertGreaterEqual(out.get("blows") or 0, 1, out)
+                self.assertGreaterEqual(out.get("fails") or 0, 1, out)
+                self.assertTrue(out.get("recovered"), out)
+            finally:
+                browser.close()
+
+    def test_speechstart_while_state_speaking_not_poison(self):
+        """S.state が speaking のままでも Voice が止まっていれば duringTts にしない。"""
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            page = browser.new_page()
+            try:
+                self._boot(page)
+                out = page.evaluate(
+                    """async () => {
+                      window.__tt.Mic.pauseForTts('x');
+                      window.__tt.Mic.resumeAfterTts('y');
+                      window.__tt.S.state = 'speaking'; // performChunk 後の残り
+                      window.__tt.S.aiSpeakUntil = 0;
+                      await window.__waitRec(800);
+                      window.__emitSR('聞こえる？', { final: true, speechstart: true, confidence: 0.9 });
+                      if (window.__tt.S.utteranceTimer) clearTimeout(window.__tt.S.utteranceTimer);
+                      window.__tt.flushVoiceUtterance();
+                      return {
+                        meta: JSON.parse(JSON.stringify(window.__tt.Mic.segmentMeta)),
+                        pending: window.__pendingTexts(),
+                        discarded: (window.__tt.timelineLog() || []).filter(
+                          e => e.reason === 'captured_during_tts'
+                        ),
+                      };
+                    }"""
+                )
+                self.assertFalse(out["meta"].get("duringTts"), out)
+                self.assertTrue(any("聞こえる？" in t for t in (out["pending"] or [])), out)
+                self.assertFalse(out["discarded"], out)
             finally:
                 browser.close()
 
