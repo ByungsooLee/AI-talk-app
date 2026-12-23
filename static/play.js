@@ -146,6 +146,10 @@
     sttEngine: "device", sttEngineUsed: "device", redoCount: 0,
     speechMetrics: { echo_drops: 0, barge_ins: 0, stalls: 0, stt_latency_ms: [], redo: 0 },
     quality: { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 },
+    // 入力ゲート：認識文・確度・RMS 推移（音声本体は保存しない）
+    sttGateLog: [], clarifyCount: 0, turnId: 0,
+    lastSttConfidence: null, lastSttAlts: null,
+    rmsSpeechSamples: [], rmsSpeechSince: 0,
   };
   function isIOSLike() {
     try { return /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1); }
@@ -625,8 +629,10 @@
       const events = (S.events || []).filter((e) =>
         e && (e.type === "user_text" || e.type === "user_text_coalesced" || e.type === "utterance_hold_short"
           || e.type === "utterance_drop_short" || e.type === "echo_ignored" || e.type === "barge_in"
-          || e.type === "speak" || e.type === "stt_stall" || e.type === "user_text_too_short")
+          || e.type === "speak" || e.type === "stt_stall" || e.type === "user_text_too_short"
+          || e.type === "input_gate_reject" || e.type === "gate_clarify" || e.type === "utterance_hold_gate")
       ).slice(-120);
+      const gateTail = (S.sttGateLog || []).slice(-40).map((e) => JSON.stringify(e));
       const blob = [
         "# teatender speech debug " + new Date().toISOString(),
         "sid=" + (S.sid || ""),
@@ -635,6 +641,9 @@
         "",
         "# speechDebugLog",
         ...lines,
+        "",
+        "# input gate (no audio)",
+        ...gateTail,
         "",
         "# key events",
         ...events.map((e) => JSON.stringify(e)),
@@ -827,6 +836,202 @@
     if (/^[A-Za-z]$/.test(compact)) return true;
     return false;
   }
+  // 入力ゲート定数（speech/input_gate.py と同値）
+  const GATE_CONFIDENCE_REJECT = 0.35;
+  const GATE_CONFIDENCE_HOLD = 0.55;
+  const GATE_RMS_VOICE_FLOOR = 0.02;
+  const GATE_FLAT_NOISE_AVG_MIN = 0.08;
+  const GATE_FLAT_NOISE_RANGE_MAX = 0.045;
+  const GATE_SPEECH_PEAK_RATIO = 1.55;
+  const GATE_SPEECH_RANGE_MIN = 0.035;
+  const GATE_CLARIFY = {
+    ja: "ごめん、ちょっと聞き取れなかった。もう一度話してもらえる？",
+    en: "Sorry — I didn't quite catch that. Could you say it again?",
+    ko: "미안, 잘 못 들었어. 한 번만 더 말해 줄래?",
+  };
+  function compactUtterLen(text) {
+    return String(text || "").replace(/[\s　]/g, "").length;
+  }
+  function summarizeRmsSamples(samples) {
+    const arr = (samples || []).filter((x) => typeof x === "number" && !Number.isNaN(x));
+    if (!arr.length) return null;
+    let sum = 0, mn = arr[0], mx = arr[0];
+    for (const v of arr) {
+      sum += v;
+      if (v < mn) mn = v;
+      if (v > mx) mx = v;
+    }
+    return {
+      samples: arr.length,
+      min: +mn.toFixed(4),
+      max: +mx.toFixed(4),
+      avg: +(sum / arr.length).toFixed(4),
+    };
+  }
+  function classifyRms(rms) {
+    if (!rms || typeof rms !== "object") return "unknown";
+    const n = rms.samples | 0;
+    if (n < 3) return "unknown";
+    const avg = +rms.avg || 0;
+    const mn = rms.min != null ? +rms.min : avg;
+    const mx = rms.max != null ? +rms.max : avg;
+    const rng = Math.max(0, mx - mn);
+    if (mx < GATE_RMS_VOICE_FLOOR && avg < GATE_RMS_VOICE_FLOOR) return "none";
+    if (avg >= GATE_FLAT_NOISE_AVG_MIN && rng <= GATE_FLAT_NOISE_RANGE_MAX) return "flat_noise";
+    const peakRatio = avg > 1e-6 ? (mx / avg) : 0;
+    if (peakRatio >= GATE_SPEECH_PEAK_RATIO || rng >= GATE_SPEECH_RANGE_MIN) return "speech_like";
+    if (avg >= GATE_RMS_VOICE_FLOOR) return "weak";
+    return "none";
+  }
+  /** 認識結果を LLM に渡す前の判定（accept|hold|reject）。音声は扱わない。 */
+  function evaluateInputGate(transcript, opts) {
+    const o = opts || {};
+    const text = String(transcript || "").trim();
+    const rms = o.rms || null;
+    const rmsClass = classifyRms(rms);
+    const likelySpeech = rmsClass === "speech_like" || rmsClass === "weak";
+    const clarifyCount = o.clarifyCount | 0;
+    if (!text) {
+      return { decision: "reject", reason: "empty", clarify: false, rms_class: rmsClass, likely_speech: likelySpeech };
+    }
+    if (o.isFinal === false) {
+      return { decision: "hold", reason: "interim_only", clarify: false, rms_class: rmsClass, likely_speech: likelySpeech };
+    }
+    if (isTooShortUtterance(text)) {
+      return { decision: "hold", reason: "too_short", clarify: false, rms_class: rmsClass, likely_speech: likelySpeech };
+    }
+    if (rmsClass === "none") {
+      return { decision: "reject", reason: "no_voice_energy", clarify: false, rms_class: rmsClass, likely_speech: false };
+    }
+    if (rmsClass === "flat_noise") {
+      return { decision: "reject", reason: "flat_noise", clarify: false, rms_class: rmsClass, likely_speech: false };
+    }
+    let conf = o.confidence;
+    if (conf != null) {
+      conf = Number(conf);
+      if (Number.isNaN(conf)) conf = null;
+    }
+    if (conf != null) {
+      if (conf < GATE_CONFIDENCE_REJECT) {
+        return {
+          decision: "reject",
+          reason: "low_confidence",
+          clarify: !!(likelySpeech && clarifyCount < 1),
+          rms_class: rmsClass,
+          likely_speech: likelySpeech,
+        };
+      }
+      if (conf < GATE_CONFIDENCE_HOLD && compactUtterLen(text) < 8) {
+        return {
+          decision: "hold",
+          reason: "uncertain_short",
+          clarify: false,
+          rms_class: rmsClass,
+          likely_speech: likelySpeech,
+        };
+      }
+    }
+    if (rmsClass === "unknown" && conf == null && compactUtterLen(text) < 3) {
+      return {
+        decision: "hold",
+        reason: "thin_unknown",
+        clarify: false,
+        rms_class: rmsClass,
+        likely_speech: likelySpeech,
+      };
+    }
+    return {
+      decision: "accept",
+      reason: "ok",
+      clarify: false,
+      rms_class: rmsClass,
+      likely_speech: likelySpeech,
+    };
+  }
+  function pushGateLog(entry) {
+    if (!S.sttGateLog) S.sttGateLog = [];
+    S.sttGateLog.push(entry);
+    if (S.sttGateLog.length > 300) S.sttGateLog.shift();
+    try { renderGateLog(); } catch (_) {}
+  }
+  function renderGateLog() {
+    const el = $("gateLogBody");
+    if (!el) return;
+    const rows = (S.sttGateLog || []).slice(-14);
+    if (!rows.length) { el.textContent = "—"; return; }
+    el.textContent = rows.map((e, i) => {
+      const n = (S.sttGateLog.length - rows.length) + i + 1;
+      return "#" + n
+        + " " + (e.decision || "?")
+        + (e.reason ? ("/" + e.reason) : "")
+        + " conf=" + (e.confidence != null ? e.confidence : "—")
+        + " rms=" + (e.rms_class || "—")
+        + " llm=" + (e.llm_called ? "Y" : "N")
+        + " 「" + String(e.transcript || "").slice(0, 24) + "」";
+    }).join("\n");
+  }
+  function downloadGateJson() {
+    const payload = {
+      label: "入力ゲートログ",
+      note: "聞き取った文・確度・音量推移の要約・判定。マイク音声そのものは含みません。",
+      session_id: S.sid,
+      lang: S.lang,
+      stt_engine: S.sttEngineUsed || sttEngineChoice(),
+      started_at: S.startedAt || null,
+      exported_at: new Date().toISOString(),
+      clarify_count: S.clarifyCount || 0,
+      turns: S.sttGateLog || [],
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "teatender-stt-gate-" + (S.sid || "session").slice(0, 8) + ".json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  function downloadGateCsv() {
+    const rows = S.sttGateLog || [];
+    const cols = [
+      "turn_id", "ts", "stt_engine", "transcript", "confidence",
+      "rms_min", "rms_max", "rms_avg", "rms_samples", "rms_class",
+      "decision", "reason", "llm_called", "clarify", "alternatives",
+    ];
+    const esc = (v) => {
+      const s = v == null ? "" : String(v);
+      if (/[",\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+      return s;
+    };
+    const lines = [cols.join(",")];
+    for (const e of rows) {
+      const rms = e.rms || {};
+      lines.push([
+        e.turn_id, e.ts, e.stt_engine, e.transcript, e.confidence,
+        rms.min, rms.max, rms.avg, rms.samples, e.rms_class,
+        e.decision, e.reason, e.llm_called, e.clarify,
+        e.alternatives ? JSON.stringify(e.alternatives) : "",
+      ].map(esc).join(","));
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/csv" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "teatender-stt-gate-" + (S.sid || "session").slice(0, 8) + ".csv";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+  async function playGateClarifyOnce() {
+    if ((S.clarifyCount || 0) >= 1) return;
+    S.clarifyCount = (S.clarifyCount || 0) + 1;
+    const line = GATE_CLARIFY[S.lang] || GATE_CLARIFY.ja;
+    log("gate_clarify", { text: line, count: S.clarifyCount });
+    speechLog("gate_clarify", { text: line.slice(0, 40) });
+    add("sys", line);
+    try {
+      noteAiSpeech(line);
+      await Voice.speak(line, { onStart: () => setState("speaking") });
+      markAiSpeakEnd();
+    } catch (_) {}
+    setState("listening");
+  }
   function utteranceDebounceMs(buf) {
     const t = String(buf || "").trim().replace(/[\s　]/g, "");
     if (t.length < 8) return UTTERANCE_DEBOUNCE_SHORT_MS;
@@ -841,7 +1046,7 @@
     if (S.recentSpeech.length > 6) S.recentSpeech.shift();
   }
   function markAiSpeakEnd() {
-    const opening = S.openingStage === "await_name" || S.phase === "opening";
+    const opening = S.phase === "opening" || S.chunkIndex <= 1;
     const tail = opening ? AI_SPEAK_GATE_END_OPENING_MS : AI_SPEAK_GATE_END_MS;
     S.aiSpeakUntil = Date.now() + tail;
     // C3: 文字列エコーはゲート終了直後の3秒だけ
@@ -1554,6 +1759,12 @@
           if (rms > thr) {
             if (!aboveSince) aboveSince = Date.now();
             if (!highRmsSince) highRmsSince = Date.now();
+            // 入力ゲート用：発話候補中の RMS 推移（音声本体は保存しない）
+            try {
+              if (!S.rmsSpeechSamples) S.rmsSpeechSamples = [];
+              if (!S.rmsSpeechSince) S.rmsSpeechSince = Date.now();
+              if (S.rmsSpeechSamples.length < 240) S.rmsSpeechSamples.push(+rms.toFixed(4));
+            } catch (_) {}
             // ゲスト発話区間を Live に送る（VAD・リングプリロール）
             if (useLiveEngine() && Date.now() - aboveSince >= 120) {
               beginLiveSpeechSegment();
@@ -1602,6 +1813,15 @@
           } else {
             aboveSince = 0;
             highRmsSince = 0;
+            // 無音が続きバッファも空なら、次の発話用に RMS 窓をリセット
+            try {
+              if (!(S.utteranceBuf || "").trim() && S.rmsSpeechSamples && S.rmsSpeechSamples.length) {
+                if (!S.rmsSpeechSince || Date.now() - S.rmsSpeechSince > 900) {
+                  S.rmsSpeechSamples = [];
+                  S.rmsSpeechSince = 0;
+                }
+              }
+            } catch (_) {}
             if (liveSpeechOpen && Date.now() - (speechOpenAt || 0) > LIVE_SEGMENT_SILENCE_MS) {
               endLiveSpeechSegment();
             }
@@ -1675,16 +1895,24 @@
           if (result.isFinal) {
             const alts = collectAlts(result);
             const picked = pickBestSttAlt(alts, hint) || (result[0] && result[0].transcript) || "";
+            const altView = alts.map((a) => ({
+              t: (a.transcript || "").slice(0, 60),
+              c: a.confidence,
+              sc: +scoreSttAlt(a.transcript, a.confidence, hint).toFixed(3),
+            }));
             micLog("alts", {
               lang: rec.lang,
               engine: "device",
               picked: picked.slice(0, 80),
-              alts: alts.map((a) => ({
-                t: (a.transcript || "").slice(0, 60),
-                c: a.confidence,
-                sc: +scoreSttAlt(a.transcript, a.confidence, hint).toFixed(3),
-              })),
+              alts: altView,
             });
+            // ゲート用：選んだ候補の確度を保持
+            try {
+              const bestAlt = alts.find((a) => (a.transcript || "").trim() === picked.trim()) || alts[0];
+              S.lastSttConfidence = (bestAlt && typeof bestAlt.confidence === "number")
+                ? bestAlt.confidence : null;
+              S.lastSttAlts = altView;
+            } catch (_) {}
             fin += picked;
           } else {
             interim += (result[0] && result[0].transcript) || "";
@@ -1916,17 +2144,72 @@
     S.utteranceTimer = 0;
     const t = (S.utteranceBuf || "").trim();
     if (!t) { S.utteranceBuf = ""; return; }
-    // まだ短すぎる断片なら聞き続ける（名前の "D" / 「か」対策）
-    if (isTooShortUtterance(t)) {
+    const rms = summarizeRmsSamples(S.rmsSpeechSamples);
+    const conf = S.lastSttConfidence;
+    const gate = evaluateInputGate(t, {
+      confidence: conf,
+      rms,
+      clarifyCount: S.clarifyCount || 0,
+      isFinal: true,
+    });
+    // まだ短すぎる断片なら聞き続ける（名前の "D" / 「か」対策）— 既存 hold
+    if (gate.decision === "hold" && (gate.reason === "too_short" || isTooShortUtterance(t))) {
       S.shortHoldCount = (S.shortHoldCount || 0) + 1;
-      log("utterance_hold_short", { text: t, hold: S.shortHoldCount });
+      log("utterance_hold_short", { text: t, hold: S.shortHoldCount, gate });
       if (S.shortHoldCount >= 3) {
-        // 追加発話が来ない 1 文字は捨てる（誤認識を LLM に渡さない）
+        S.turnId = (S.turnId || 0) + 1;
+        pushGateLog({
+          turn_id: S.turnId,
+          ts: new Date().toISOString(),
+          stt_engine: S.sttEngineUsed || "device",
+          transcript: t,
+          confidence: conf,
+          rms,
+          rms_class: gate.rms_class,
+          decision: "reject",
+          reason: "drop_short",
+          llm_called: false,
+          clarify: false,
+          alternatives: S.lastSttAlts || null,
+        });
         log("utterance_drop_short", { text: t });
         speechLog("drop_short", { text: t.slice(0, 40) });
         S.utteranceBuf = "";
         S.shortHoldCount = 0;
+        S.rmsSpeechSamples = [];
+        S.rmsSpeechSince = 0;
         setState("talking");
+        return;
+      }
+      S.utteranceTimer = setTimeout(flushVoiceUtterance, UTTERANCE_DEBOUNCE_SHORT_MS);
+      setState("listening");
+      return;
+    }
+    if (gate.decision === "hold") {
+      S.shortHoldCount = (S.shortHoldCount || 0) + 1;
+      log("utterance_hold_gate", { text: t, hold: S.shortHoldCount, gate });
+      if (S.shortHoldCount >= 2) {
+        // 保留のまま続かない → 破棄（黙って聞き続ける）
+        S.turnId = (S.turnId || 0) + 1;
+        pushGateLog({
+          turn_id: S.turnId,
+          ts: new Date().toISOString(),
+          stt_engine: S.sttEngineUsed || "device",
+          transcript: t,
+          confidence: conf,
+          rms,
+          rms_class: gate.rms_class,
+          decision: "reject",
+          reason: gate.reason + "_timeout",
+          llm_called: false,
+          clarify: false,
+          alternatives: S.lastSttAlts || null,
+        });
+        S.utteranceBuf = "";
+        S.shortHoldCount = 0;
+        S.rmsSpeechSamples = [];
+        S.rmsSpeechSince = 0;
+        setState("listening");
         return;
       }
       S.utteranceTimer = setTimeout(flushVoiceUtterance, UTTERANCE_DEBOUNCE_SHORT_MS);
@@ -1938,6 +2221,8 @@
     if (Mic.isEcho(t)) {
       metricBump("echo_drops", { heard: t.slice(0, 80), engine: "flush" });
       log("echo_ignored", { heard: t, how: "voice", where: "flush" });
+      S.rmsSpeechSamples = [];
+      S.rmsSpeechSince = 0;
       setState("talking");
       return;
     }
@@ -1946,6 +2231,56 @@
       setState("talking");
       return;
     }
+    if (gate.decision === "reject") {
+      S.turnId = (S.turnId || 0) + 1;
+      const doClarify = !!gate.clarify && (S.clarifyCount || 0) < 1;
+      pushGateLog({
+        turn_id: S.turnId,
+        ts: new Date().toISOString(),
+        stt_engine: S.sttEngineUsed || "device",
+        transcript: t,
+        confidence: conf,
+        rms,
+        rms_class: gate.rms_class,
+        decision: "reject",
+        reason: gate.reason,
+        llm_called: false,
+        clarify: doClarify,
+        alternatives: S.lastSttAlts || null,
+      });
+      log("input_gate_reject", { text: t, gate, clarify: doClarify });
+      speechLog("gate_reject", { text: t.slice(0, 40), reason: gate.reason });
+      S.rmsSpeechSamples = [];
+      S.rmsSpeechSince = 0;
+      S.lastSttConfidence = null;
+      S.lastSttAlts = null;
+      if (doClarify) {
+        playGateClarifyOnce();
+      } else {
+        setState("listening");
+      }
+      return;
+    }
+    // accept
+    S.turnId = (S.turnId || 0) + 1;
+    pushGateLog({
+      turn_id: S.turnId,
+      ts: new Date().toISOString(),
+      stt_engine: S.sttEngineUsed || "device",
+      transcript: t,
+      confidence: conf,
+      rms,
+      rms_class: gate.rms_class,
+      decision: "accept",
+      reason: gate.reason,
+      llm_called: true,
+      clarify: false,
+      alternatives: S.lastSttAlts || null,
+    });
+    S.rmsSpeechSamples = [];
+    S.rmsSpeechSince = 0;
+    S.lastSttConfidence = null;
+    S.lastSttAlts = null;
     enqueueUtterance(t, "voice");
   }
   function onUserText(text, how) {
@@ -2506,7 +2841,7 @@
         continue;
       }
       // C1: awaiting_guest 中はホスト単独チャンクを取りに行かない
-      if (S.awaitingGuest || S.openingStage === "await_name") {
+      if (S.awaitingGuest) {
         const w = await awaitListenerAfterInvite({
           awaiting_guest: true,
           awaiting_listener: true,
@@ -2602,13 +2937,16 @@
       });
       S.sid = r.session_id; S.running = true; S.ended = false; S.paused = false; S.pending = []; S.cutPending = false;
       S.recentSpeech = []; S.curSpeech = ""; S.aiSpeakUntil = 0; S.bargeCooldownUntil = 0;
-      S.openingStage = r.opening_stage || "await_name"; S.phase = r.phase || "opening"; S.guestName = r.guest_name || null;
+      S.openingStage = r.opening_stage || "done"; S.phase = r.phase || "opening"; S.guestName = r.guest_name || null;
       applyChunkMeta(r);
       S.wrapPending = false; S.startedAt = Date.now();
       S.quality = { turns: 0, guest_chars: 0, ai_chars: 0, stt_sec: 0 };
       S.redoCount = 0;
       S.speechMetrics = { echo_drops: 0, barge_ins: 0, stalls: 0, stt_latency_ms: [], redo: 0 };
       S.measureLog = []; S.latencyGuestEndAt = 0; S.latencyPending = false; S.lastLatencyMs = null;
+      S.sttGateLog = []; S.clarifyCount = 0; S.turnId = 0;
+      S.lastSttConfidence = null; S.lastSttAlts = null;
+      S.rmsSpeechSamples = []; S.rmsSpeechSince = 0;
       S.aiSfxLog = []; S.humLog = [];
       S.humClipId = (r.hum && r.hum.clip_id) || null;
       S.humQueued = false; S.humManualPlaying = false; stopHum("session_start");
@@ -3112,6 +3450,9 @@
     }
     $("speechDebugClear").onclick = () => Voice.clearSpeechDebug();
     if ($("measureDownload")) $("measureDownload").onclick = downloadMeasureJson;
+    if ($("gateDownloadJson")) $("gateDownloadJson").onclick = downloadGateJson;
+    if ($("gateDownloadCsv")) $("gateDownloadCsv").onclick = downloadGateCsv;
+    renderGateLog();
     TryLab.render(st);
     $("vol").value = Math.round(Mixer.vol * 100);
     $("volVal").textContent = $("vol").value;

@@ -62,10 +62,11 @@ class RadioOpeningAllModesTests(unittest.TestCase):
     def _assert_new_opening(self, pack, *, lottery_enabled: bool):
         text = pack.get("text") or ""
         self.assertEqual(pack["phase"], "opening")
-        self.assertEqual(pack.get("opening_stage"), "await_name")
+        self.assertEqual(pack.get("opening_stage"), "done")
         self.assertTrue(pack.get("invite"))
         self.assertIn("ティーテンダー", text)
-        self.assertIn("名乗ってください", text)
+        self.assertNotIn("名乗ってください", text)
+        self.assertNotIn("呼び名を一言", text)
         self.assertIn("十分", text)
         self.assertNotRegex(text, r"(?i)tea\s*tender")
         self.assertNotIn("teatender の時間です", text)
@@ -73,10 +74,10 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         kinds = [e["kind"] for e in pack["events"]]
         self.assertEqual(kinds[0], "jingle")
         speeches = [e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertEqual(len(speeches), 3)
+        self.assertGreaterEqual(len(speeches), 3)
         self.assertTrue(any("ティーテンダー" in s for s in speeches))
         self.assertIn("AIが司会", speeches[1])
-        self.assertIn("偽名でも本名でも", speeches[2])
+        self.assertFalse(any("名乗って" in s for s in speeches))
         lot = pack.get("lottery") or {}
         self.assertEqual(bool(lot.get("enabled")), lottery_enabled)
 
@@ -105,25 +106,26 @@ class RadioOpeningAllModesTests(unittest.TestCase):
         for lang in ("en", "ko"):
             s = FreeTalkSession(self.snap, lang=lang, llm="mock", lottery=False)
             pack = s.start()
-            self.assertEqual(pack.get("opening_stage"), "await_name")
+            self.assertEqual(pack.get("opening_stage"), "done")
             blob = pack["text"] + " " + " ".join(
                 e.get("text") or "" for e in pack["events"] if e.get("kind") == "speech"
             )
             self.assertNotRegex(blob, r"(?i)(?<![\w])teatender(?![\w\s])|(?<![\w\s])teatender(?![\w])")
             self.assertNotIn("teatender", blob.lower().replace("tea tender", ""))
 
-    def test_name_then_first_question_lottery_off(self):
+    def test_opening_has_topic_lottery_off(self):
         s = FreeTalkSession(self.snap, lang="ja", llm="mock", lottery=False, cost_mode="free")
-        s.start()
-        from tests.freetalk_helpers import give_name
-        q = give_name(s, "ゆき")
-        self.assertEqual(s.guest_name, "ゆき")
+        q = s.start()
         self.assertIn(self.snap["title"], q["text"])
         self.assertTrue(
             "今日の話題" in q["text"] or "きょうの話" in q["text"] or "きょうの話題" in q["text"]
         )
         self.assertNotIn("どんな音", q["text"])
         self.assertEqual(s.opening_stage, "done")
+        # 自発名乗りはまだ採用できる
+        from tests.freetalk_helpers import give_name
+        give_name(s, "ゆき")
+        self.assertEqual(s.guest_name, "ゆき")
 
 
 class SttLangFreeModeTests(unittest.TestCase):
