@@ -219,6 +219,11 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("X、ですね", SYSTEM_PROMPT)  # C4: parrot opener banned in prompt
         self.assertIn("すごく分かります", SYSTEM_PROMPT)  # banned filler named in prompt
         self.assertIn("[ja guest-asked GOOD]", SYSTEM_PROMPT)
+        self.assertIn("TONE (hard — friend, not interviewer)", SYSTEM_PROMPT)
+        self.assertIn("くだけた話し言葉", SYSTEM_PROMPT)
+        self.assertIn("えー、それは焦るね。で、間に合ったの？", SYSTEM_PROMPT)
+        self.assertIn("それは焦りますね。そのあと、どうなりました？", SYSTEM_PROMPT)
+        self.assertNotIn("start in polite desu/masu", SYSTEM_PROMPT)
         self.assertNotIn("それで、何を話すの？", SYSTEM_PROMPT)  # E2E ja_04 と同じ見本を置かない
         self.assertNotIn("思春期の歌の話です", SYSTEM_PROMPT)
 

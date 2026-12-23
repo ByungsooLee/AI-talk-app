@@ -51,19 +51,19 @@ _JA_KANA_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF]")
 # 混雑待ち一言（連続同一を避けるためローテ）
 _WAIT_PLEASE_LINES = {
     "ja": (
-        "少し待ってくださいね。",
-        "いま混み合っています。少しだけお待ちを。",
-        "通信が遅れています。もう少々だけ。",
+        "ちょっと待ってね。",
+        "いま混んでる。少しだけ待って。",
+        "通信が遅れてる。もう少しだけ。",
     ),
     "en": (
-        "One moment — please wait a second.",
+        "One moment — hang on a sec.",
         "Hang on a second — still catching up.",
-        "Just a moment more, please.",
+        "Just a moment more.",
     ),
     "ko": (
-        "잠깐만 기다려 주세요.",
-        "잠깐만요. 조금만 기다려 주세요.",
-        "통신이 늦어요. 조금만 더요.",
+        "잠깐만.",
+        "잠깐, 조금만 기다려.",
+        "통신이 늦어. 조금만 더.",
     ),
 }
 
@@ -2244,8 +2244,8 @@ class FreeTalkSession:
         if self.lang == "en":
             return "Thanks for your time today. That's all for now. Take care."
         if self.lang == "ko":
-            return "오늘 시간 내 줘서 고마워요. 여기서 마칠게요."
-        return "きょうはお時間をいただき、ありがとう。ここまでにします。"
+            return "오늘 시간 내 줘서 고마워. 여기서 마칠게."
+        return "きょうはお時間くれてありがとう。ここまでにするね。"
 
     def _norm_closing_token(self, s: str) -> str:
         """大小・かな正規化（簡易）。"""
@@ -2440,14 +2440,14 @@ class FreeTalkSession:
             crumb = ""
         if lang == "en":
             if crumb:
-                return f"You said “{crumb}” — I'll hold onto that. That's all for today. Thanks for listening."
+                return f"You said “{crumb}” — I'll hold onto that. That's all for today. Thanks for talking."
             return self._neutral_closing()
         if lang == "ko":
             if crumb:
-                return f"「{crumb}」라고 해 주셨죠. 기억할게요. 오늘은 여기까지예요. 들어 줘서 고마워요."
+                return f"「{crumb}」라고 해 줬지. 기억할게. 오늘은 여기까지. 이야기해 줘서 고마워."
             return self._neutral_closing()
         if crumb:
-            return f"「{crumb}」という言葉が出てきましたね。きょうはここまで。聞いてくれて、ありがとう。"
+            return f"「{crumb}」って言葉、出てきたね。きょうはここまで。話してくれてありがとう。"
         return self._neutral_closing()
 
     def _safety_closing(self) -> str:
@@ -2462,31 +2462,31 @@ class FreeTalkSession:
         titled = re.search(r"[「『\"']([^」』\"']{1,40})[」』\"']", raw or "")
         if lang == "en":
             if titled:
-                return f"'{titled.group(1)}'. Which bit stuck with you back then?"
+                return f"'{titled.group(1)}' — which bit stuck with you back then?"
             if short:
                 bit = phrase or "that"
                 # 内容語を二択の中に残す（先頭エコーを strip されても欠けない）
-                return f"Does {bit} feel the same as before, or different for you now?"
+                return f"Does {bit} feel the same as before, or different now?"
             if phrase:
-                return f"{phrase}. What made that change for you?"
+                return f"Oh, {phrase}. What made that change for you?"
             return "What was different for you there?"
         if lang == "ko":
             if titled:
-                return f"'{titled.group(1)}'요. 그때 남았던 부분은 어디예요?"
+                return f"'{titled.group(1)}' — 그때 남았던 부분은 어디야?"
             if short:
                 bit = phrase or "그거"
-                return f"{bit}, 예전과 같아요, 아니면 지금 다른 느낌이에요?"
+                return f"{bit}, 예전과 같아, 아니면 지금 다른 느낌이야?"
             if phrase:
-                return f"{phrase}요. 그게 달라진 이유는, 당신에게는 뭐예요?"
-            return "당신에게는 뭐가 달랐어요?"
-        # ja — 『X、ですか』口ぐせを避ける
+                return f"{phrase}? 그게 달라진 이유, 너한테는 뭐야?"
+            return "너한테는 뭐가 달랐어?"
+        # ja — 『X、ですか』口ぐせを避け、フランクに
         if titled:
-            return f"当時の『{titled.group(1)}』で、いちばん残ったのはどのあたりでしたか？"
+            return f"当時の『{titled.group(1)}』で、いちばん残ったの、どのあたり？"
         if short:
-            return "じゃあ、いま聴き直すと何が残りますか？"
+            return "じゃあ、いま聴き直すと何が残る？"
         if phrase:
-            return f"{phrase}について、あなたにとっては何がメインですか？"
-        return "あなたにとっては、何が違ったんですか？"
+            return f"{phrase}について、あなたにとっては何がメイン？"
+        return "あなたにとっては、何が違ったの？"
 
     def _mock_chunk(self, phase: str, wrap_mode: str = "none") -> dict:
         theme = self._theme_plain()
@@ -2501,12 +2501,12 @@ class FreeTalkSession:
         if lang == "en":
             lines = {
                 "opening": (
-                    f"Hi. This is Tea Tender. I'm an AI, and this show is for exchanging views with you. "
+                    f"Hi. I'm an AI, and this is for exchanging views with you. "
                     f"Is there a moment when something like this comes up for you — {theme}? "
                     f"What crosses your mind in that moment?"
                 ),
                 "develop": (
-                    f"One angle people sometimes mention: {v0[:70]}. "
+                    f"One angle people sometimes bring up: {v0[:70]}. "
                     + (f"From what you said about {callback}, what feels different for you?"
                        if callback else "What feels different for you?")
                 ),
@@ -2521,40 +2521,40 @@ class FreeTalkSession:
         elif lang == "ko":
             lines = {
                 "opening": (
-                    f"안녕하세요. 티텐더예요. AI인 제가 말하고, 당신과 의견을 나누는 라디오입니다. "
-                    f"{theme} 같은 순간, 당신에게도 있나요. 그때 어떤 생각이 드나요?"
+                    f"안녕. AI인 내가 말하고, 너랑 의견을 나누는 자리야. "
+                    f"{theme} 같은 순간, 너한테도 있어? 그때 어떤 생각이 들어?"
                 ),
                 "develop": (
-                    f"이런 말도 있어요. {v0[:70]}. "
-                    + (f"아까 말한 {callback}에서는, 당신에게 뭐가 달랐어요?"
-                       if callback else "당신에게는 뭐가 달랐어요?")
+                    f"이런 말도 있어. {v0[:70]}. "
+                    + (f"아까 말한 {callback}에서는, 너한테 뭐가 달랐어?"
+                       if callback else "너한테는 뭐가 달랐어?")
                 ),
-                "invite": "당신에게는 뭐가 달랐어요?",
+                "invite": "너한테는 뭐가 달랐어?",
                 "react": self._mock_react(),
                 "drift": (
-                    f"아까 말한 {callback} 중에서, 남기고 싶은 건 뭐예요?"
-                    if callback else "이 이야기에서 남기고 싶은 건 뭐예요?"
+                    f"아까 말한 {callback} 중에서, 남기고 싶은 건 뭐야?"
+                    if callback else "이 이야기에서 남기고 싶은 건 뭐야?"
                 ),
                 "closing": self._soft_closing(),
             }
         else:
             lines = {
                 "opening": (
-                    "どうも、こんにちは。ティーテンダーの時間です。"
-                    "AIの私が話して、あなたと意見を交換するラジオ、ティーテンダーです。"
-                    f"{theme}、みたいな瞬間、ありますか。"
-                    "そのとき、いまの自分は何を思いますか？"
+                    "どうも。"
+                    "AIの私が話して、あなたと意見を交換する場だよ。"
+                    f"{theme}、みたいな瞬間、ある？"
+                    "そのとき、いまの自分は何を思う？"
                 ),
                 "develop": (
-                    f"参考までに、こんな見方もあります。{v0[:70]}。"
-                    + (f"さっきの「{callback}」では、あなたにとっては何が違いましたか？"
-                       if callback else "あなたにとっては、何が違いましたか？")
+                    f"参考までに、こんな見方もあるよ。{v0[:70]}。"
+                    + (f"さっきの「{callback}」では、あなたにとっては何が違ったの？"
+                       if callback else "あなたにとっては、何が違ったの？")
                 ),
-                "invite": "あなたにとっては、何が違いましたか？",
+                "invite": "あなたにとっては、何が違ったの？",
                 "react": self._mock_react(),
                 "drift": (
-                    f"さっきの「{callback}」から一つだけ残すなら、何ですか？"
-                    if callback else "この話から一つだけ残すなら、何ですか？"
+                    f"さっきの「{callback}」から一つだけ残すなら、何？"
+                    if callback else "この話から一つだけ残すなら、何？"
                 ),
                 "closing": self._soft_closing(),
             }
@@ -3060,8 +3060,8 @@ class FreeTalkSession:
         if self.lang == "en":
             return f"I heard '{heard}' — is that right?"
         if self.lang == "ko":
-            return f"지금 '{heard}'라고 들렸는데, 맞아요?"
-        return f"いま『{heard}』って聞こえたんですが、合ってますか？"
+            return f"지금 '{heard}'라고 들렸는데, 맞아?"
+        return f"いま『{heard}』って聞こえたんだけど、合ってる？"
 
     def _is_confirming_question_about(self, text: str, term: str) -> bool:
         """誤認識語が『確認の問い』の中だけに出ているか。"""
