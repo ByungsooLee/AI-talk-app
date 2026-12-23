@@ -171,6 +171,34 @@ class FrontendLiveContract(unittest.TestCase):
         self.assertIn("stall_restart", play)
         self.assertIn("webaudio_voice", play)
 
+    def test_no_silent_fallback_to_device_stt(self):
+        play = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        html = (ROOT / "static" / "play.html").read_text(encoding="utf-8")
+        live_js = (ROOT / "static" / "stt_live.js").read_text(encoding="utf-8")
+        self.assertIn("failLiveListening", play)
+        self.assertIn("stt_live_fail", play)
+        self.assertIn("live_fail", play)
+        # Live 失敗後に startRec を呼ぶ旧フォールバック経路は廃止
+        self.assertNotIn("stt_fallback", play)
+        self.assertNotIn("liveFallback", play)
+        self.assertNotIn("if (!ok) startRec()", play)
+        self.assertIn("wantsLiveEngine()", play)
+        self.assertIn("端末認識へはフォールバックしない", play)
+        self.assertIn("端末認識へ黙って切り替えず", html)
+        self.assertIn("Web Speech へ黙ってフォールバックしない", live_js)
+
+    def test_live_capture_requires_gum_and_pcm(self):
+        play = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
+        self.assertIn("liveCaptureReady", play)
+        self.assertIn("startListeningEngine", play)
+        # Live/barge 用 startVad では audioSession を実際の getUserMedia 呼び出しより先に
+        vad = play.split("async function startVad()")[1].split("function primeFromGesture")[0]
+        gum = vad.find("navigator.mediaDevices.getUserMedia")
+        session = vad.find("ensureAudioSession()")
+        self.assertGreaterEqual(gum, 0)
+        self.assertGreaterEqual(session, 0)
+        self.assertLess(session, gum)
+
 
 if __name__ == "__main__":
     unittest.main()

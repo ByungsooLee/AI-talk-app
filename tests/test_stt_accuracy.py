@@ -52,13 +52,16 @@ class SttAccuracyFrontendContract(unittest.TestCase):
     def test_keeps_browser_stt_default_and_optional_live(self):
         self.assertIn("window.SpeechRecognition || window.webkitSpeechRecognition", self.js)
         self.assertNotIn("whisper", self.js.lower())
-        # Gemini Live は設定で選択可（既定は端末認識）
+        # 既定は端末認識。Gemini Live は設定で選択可（失敗時の黙ったフォールバックはしない）
         self.assertIn("stt_engine", self.js)
+        self.assertIn('stt_engine: "device"', self.js)
         self.assertIn("gemini_live", self.js)
         live_js = (ROOT / "static" / "stt_live.js").read_text(encoding="utf-8")
         self.assertIn("/api/stt/token", live_js)
         self.assertIn("端末の認識（無料）", self.html)
         self.assertIn("Gemini Live認識", self.html)
+        self.assertIn("既定は端末の認識です", self.html)
+        self.assertNotIn("失敗時は端末の認識に戻します", self.html)
 
     def test_max_alternatives_and_lang(self):
         self.assertIn("STT_MAX_ALTS = 3", self.js)

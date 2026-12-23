@@ -1,6 +1,7 @@
 /* Gemini Transcribe Live 1 クライアント（一時トークン＋WebSocket・16kHz PCM）。
    公式: live-api/live-transcribe / ephemeral-tokens
-   未検証: 一部メッセージフィールド名はドキュメントに依拠（接続失敗時は Web Speech へフォールバック）。 */
+   未検証: 一部メッセージフィールド名はドキュメントに依拠。
+   接続失敗時は Web Speech へ黙ってフォールバックしない（呼び出し側が表示付きで失敗させる）。 */
 (() => {
   const TARGET_SR = 16000;
   const SESSION_ROTATE_MS = 8 * 60 * 1000;
