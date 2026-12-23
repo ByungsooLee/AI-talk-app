@@ -310,6 +310,15 @@
         <button type="button" id="measureDownload">計測JSONをダウンロード</button>
       </div>
     </details>
+    <details class="quota-box" id="gateLogBox">
+      <summary>聞き取りログ（入力ゲート）</summary>
+      <p class="hint">聞き取った文・確度・音量の要約・通過／破棄。マイク音声は保存しません。スマホから書き出せます。</p>
+      <pre id="gateLogBody" class="quota-body" aria-live="polite">—</pre>
+      <div class="notion-row">
+        <button type="button" id="gateDownloadJson">ゲートJSON</button>
+        <button type="button" id="gateDownloadCsv">ゲートCSV</button>
+      </div>
+    </details>
     <div id="log" class="log" aria-live="polite"></div>
   </section>
 

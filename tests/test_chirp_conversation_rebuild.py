@@ -115,13 +115,15 @@ class NameStateMachineTests(unittest.TestCase):
         self.assertNotIn("よろしい", pack.get("text") or "")
 
     def test_reject_ack_as_name(self):
+        """承認語は自発名乗りにもならない（聞き直しもしない）。"""
         s = FreeTalkSession(_TOPIC, llm="mock", lottery=True, cost_mode="free")
         s.start()
         self.assertEqual(s.name_state, "unasked")
         pack = s.next_chunk(listener="分かった")
-        self.assertEqual(s.name_state, "rejected")
         self.assertIsNone(s.guest_name)
-        self.assertTrue(pack.get("name_state") == "rejected" or s.name_state == "rejected")
+        self.assertNotEqual(s.name_state, "confirmed")
+        self.assertNotIn("呼び名を一言", pack.get("text") or "")
+        self.assertNotIn("名乗って", pack.get("text") or "")
 
 
 class ShortReplyBindTests(unittest.TestCase):
