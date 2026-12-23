@@ -107,7 +107,7 @@ class MisheardWordConfirmOnlyTests(unittest.TestCase):
         s = FreeTalkSession(SONG, lang="ja", llm="mock", lottery=False, cost_mode="free")
         s._stt_confirmed_terms = ["ストーブ"]
         chunk = {
-            "text": "いま『ストーブ』って聞こえたんですが、合ってますか？",
+            "text": "いま『ストーブ』って聞こえたんだけど、合ってる？",
             "phase": "react", "invite": True, "unclear_word": "ストーブ",
             "summary_update": "", "sfx": "none", "sfx_reason": "",
         }

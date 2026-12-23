@@ -117,7 +117,8 @@ class LotteryTopicsTests(unittest.TestCase):
 
     def test_intro_has_no_real_name_push(self):
         intro = lottery_topics.intro_lines("ja")
-        self.assertIn("偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。", intro["text"])
+        self.assertNotIn("名乗って", intro["text"])
+        self.assertNotIn("呼び名", intro["text"])
         self.assertNotIn("本名はいりません", intro["text"])
         self.assertNotIn("本名はいらなくて", intro["text"])
         self.assertTrue(intro["invite"])
@@ -147,48 +148,40 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         pack = sess.start()
         self.assertEqual(pack["phase"], "opening")
         self.assertEqual(pack["lottery"]["stage"], "warmup")
-        self.assertEqual(pack.get("opening_stage"), "await_name")
+        self.assertEqual(pack.get("opening_stage"), "done")
         self.assertIn("十分", pack["text"])
-        self.assertIn("ティーテンダー", pack["text"])
-        self.assertIn("偽名でも本名でも", pack["text"])
+        self.assertNotIn("ティーテンダー。", pack["text"])
+        self.assertNotIn("名乗って", pack["text"])
+        self.assertIn("どんな音", pack["text"])  # warmup → ambient 第一質問
         self.assertNotIn("本名はいりません", pack["text"])
         kinds = [e["kind"] for e in pack["events"]]
         self.assertEqual(kinds[0], "jingle")
         self.assertIn("jingle_dandy_a", pack["events"][0].get("url") or "")
         self.assertAlmostEqual(pack["events"][0].get("wait_sec"), 4.8, places=1)
         speeches = [e["text"] for e in pack["events"] if e.get("kind") == "speech"]
-        self.assertTrue(any("ティーテンダー" in (t or "") for t in speeches))
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
+        self.assertIn("AIが司会", speeches[0])
 
-    def test_guest_name_then_first_question(self):
+    def test_voluntary_name_still_captured(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)
-        sess.start()
-        pack = sess.next_chunk(listener="みどりです")
+        open_pack = sess.start()
+        self.assertIn("どんな音", open_pack["text"])
+        from tests.freetalk_helpers import give_name
+        pack = give_name(sess, "みどりです")
         self.assertEqual(sess.guest_name, "みどり")
         self.assertEqual(sess.opening_stage, "done")
-        self.assertIn("みどり", pack["text"])
-        # lottery warmup 中は ambient、実話題なら話題導入
-        self.assertTrue(
-            "どんな音" in pack["text"]
-            or "今日の話題" in pack["text"]
-            or "きょうの話題" in pack["text"]
-            or "きょうの話" in pack["text"]
-        )
+        self.assertNotIn("呼び名を一言", pack.get("text") or "")
         self.assertEqual(pack.get("guest_name"), "みどり")
 
-    def test_name_silence_nudge_then_skip(self):
+    def test_silence_does_not_ask_name(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True, lottery_chat_sec=60)
-        sess.start()
-        nudge = sess.next_chunk(silence=True)
-        self.assertTrue(
-            nudge.get("invite_nudge")
-            or "呼べ" in nudge["text"]
-            or "呼" in nudge["text"]
-            or "一言" in nudge["text"]
-        )
-        self.assertEqual(sess.opening_stage, "await_name")
-        q = sess.next_chunk(silence=True)
+        open_pack = sess.start()
         self.assertEqual(sess.opening_stage, "done")
-        self.assertTrue("どんな音" in q["text"] or "今日の話題" in q["text"] or "きょうの話" in q["text"])
+        self.assertIn("どんな音", open_pack["text"])
+        nudge = sess.next_chunk(silence=True)
+        blob = nudge.get("text") or ""
+        self.assertNotIn("呼び名を一言", blob)
+        self.assertNotIn("名乗って", blob)
         self.assertIn(sess.guest_name, (None, ""))
 
     def test_lottery_warn_then_draw(self):
@@ -202,7 +195,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         )
         sess.start()
         clock["t"] = 5.0
-        sess.next_chunk(listener="たろう")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "たろう")
         clock["t"] = 22.0  # warn at 20
         warn = sess.next_chunk(listener="きょうは晴れですね")
         self.assertEqual(warn["lottery"]["stage"], "warn")
@@ -240,7 +234,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=False, target_min=10)
         sess.start()
         # ラジオ開口の名乗りを済ませてから、質問後の促しを検証
-        sess.next_chunk(listener="みどり")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "みどり")
         nudge = sess.next_chunk(silence=True)
         self.assertTrue(nudge.get("invite_nudge") or "ゆっくり" in nudge["text"])
         self.assertTrue(nudge.get("awaiting_listener"))
@@ -249,7 +244,8 @@ class FreeTalkLotterySessionTests(unittest.TestCase):
         self.assertTrue(cont.get("keep_waiting") or (cont.get("hum") or {}).get("played"))
         self.assertTrue(cont.get("awaiting_listener"))
         listener_turns = [t for t in sess.turns if t.get("role") == "listener"]
-        self.assertEqual(len(listener_turns), 1)  # みどりのみ。沈黙で捏造しない
+        # 名乗り「みどり」のみ（確認往復なし）。沈黙で捏造しない
+        self.assertEqual([t.get("text") for t in listener_turns], ["みどり"])
 
 
 class FreeTalkAiSfxSessionTests(unittest.TestCase):
@@ -266,7 +262,8 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
-        sess.next_chunk(listener="ゆき")  # ラジオ開口の名乗りを終える
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "ゆき")
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):
@@ -295,7 +292,8 @@ class FreeTalkAiSfxSessionTests(unittest.TestCase):
             self.topic, lang="ja", llm="mock", lottery=False, ai_sfx_mode="normal", clock=now,
         )
         sess.start()
-        sess.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "ゆき")
         clock["t"] = 60.0
 
         def mock_chunk(phase, wrap_mode="none"):

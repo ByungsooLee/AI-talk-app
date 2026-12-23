@@ -104,7 +104,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(lp.GeminiClient(http=http, key_getter=lambda: "k").generate("s", "u")["text"], "なるほど。")
 
     def test_status_mapping(self):
-        for status, reason in ((429, "rate_limit"), (500, "server"), (503, "server"), (401, "auth"), (403, "auth"), (400, "bad_request")):
+        for status, reason in ((429, "rate_limit"), (402, "resource_exhausted"), (500, "server"), (503, "server"), (401, "auth"), (403, "auth"), (400, "bad_request")):
             with self.assertRaises(lp.LLMUnavailable) as cm:
                 lp.GeminiClient(http=FakeHTTP(err(status)), key_getter=lambda: "k").generate("s", "u")
             self.assertEqual(cm.exception.reason, reason, status)

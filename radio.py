@@ -151,8 +151,8 @@ def classify(reply):
 
 
 def build_payload(messages, max_tokens):
-    return {"model": MODEL, "messages": messages, "max_tokens": max_tokens,
-            "temperature": 0.8}
+    # temperature は送らない（Gemini 系は非推奨／無視される）
+    return {"model": MODEL, "messages": messages, "max_tokens": max_tokens}
 
 
 def print_payload(payload):

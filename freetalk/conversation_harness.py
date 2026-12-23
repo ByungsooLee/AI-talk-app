@@ -71,6 +71,7 @@ class ConversationHarness:
                     "opening_stage": pack.get("opening_stage"),
                     "guest_name": pack.get("guest_name"),
                     "invite": pack.get("invite"),
+                    "name_state": getattr(self.session, "name_state", None),
                 },
             ))
         return pack
@@ -148,35 +149,45 @@ class ConversationHarness:
         expect_default_name: bool = False,
         expect_name: str | None = None,
     ) -> dict:
-        """開口 → 名乗り試行 → 話題 → replies 往復。"""
-        self.start()
-        packs = []
+        """開口（あいさつ＋第一質問）→ 初回ゲスト発話 → replies 往復。
+
+        name_attempts は互換のため残す。名乗り依頼はしないので、短い自発名乗りなら
+        guest_name に載り、それ以外は通常の会話ターンとして扱う。
+        """
+        open_pack = self.start()
+        packs = [open_pack]
+        # 開口時点で話題の第一質問が出ていること
+        if self.session.opening_stage != "done":
+            raise AssertionError("opening_stage should be done at start")
+        open_text = open_pack.get("text") or ""
+        topic_title = (self.session.topic or {}).get("title") or ""
+        if topic_title and lottery_topics.topic_is_real(self.session.topic):
+            if (
+                topic_title not in open_text
+                and "きょうの話" not in open_text
+                and "Today's topic" not in open_text
+                and "오늘의 화제" not in open_text
+            ):
+                raise AssertionError(f"topic not in opening: {open_text!r}")
+        if _question_marks(open_text) < 1 and "？" not in open_text and "?" not in open_text:
+            if lottery_topics.topic_is_real(self.session.topic) or (self.session.topic or {}).get("source") == "warmup":
+                raise AssertionError(f"opening should ask one question: {open_text!r}")
+        for banned in ("名乗って", "呼び名を一言", "what should I call", "호칭을"):
+            if banned in open_text:
+                raise AssertionError(f"opening must not ask for a name: {banned!r}")
         for raw in name_attempts:
             packs.append(self.guest(raw))
         if expect_name:
             if self.session.guest_name != expect_name:
                 raise AssertionError(f"expected guest_name={expect_name!r}, got {self.session.guest_name!r}")
         if expect_default_name:
-            # C5: 既定名は状態に残さない（「あなた」等を呼ばない）
+            # 名乗りを聞かないので名前は空のまま（自発名乗りが無い限り）
             if self.session.guest_name not in (None, ""):
-                raise AssertionError(
-                    f"expected empty guest_name after failed name capture, got {self.session.guest_name!r}"
-                )
-            if self.session.opening_stage != "done":
-                raise AssertionError("opening should be done after default name")
-        # 話題が名前のあとに出ていること
-        if self.session.opening_stage == "done" and packs:
-            topic_title = (self.session.topic or {}).get("title") or ""
-            last = packs[-1].get("text") or ""
-            if topic_title and lottery_topics.topic_is_real(self.session.topic):
-                if topic_title not in last and "きょうの話" not in last and "Today's topic" not in last and "오늘의 화제" not in last:
-                    # ambient warmup は題が雑談でもよい
-                    if (self.session.topic or {}).get("source") != "warmup":
-                        raise AssertionError(f"topic not introduced after name: {last!r}")
-            if _question_marks(last) < 1 and "？" not in last and "?" not in last:
-                # 話題導入は必ず1問
-                if lottery_topics.topic_is_real(self.session.topic) or (self.session.topic or {}).get("source") == "warmup":
-                    raise AssertionError(f"topic line should ask one question: {last!r}")
+                # 短い断片が誤って名前になったら失敗
+                if any(lottery_topics.is_not_a_name(x, self.lang) for x in name_attempts):
+                    raise AssertionError(
+                        f"expected empty guest_name when guests were non-names, got {self.session.guest_name!r}"
+                    )
         for raw in replies:
             packs.append(self.guest(raw))
         self.assert_no_fabricated_name(name_attempts)

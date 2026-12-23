@@ -121,9 +121,9 @@ class SttPromptGuardTests(unittest.TestCase):
         self.assertIn("SPEECH RECOGNITION", SYSTEM_PROMPT)
         self.assertIn("unclear_word", SYSTEM_PROMPT)
         self.assertIn("katakana loanwords", SYSTEM_PROMPT)
-        self.assertIn("いま『X』って聞こえたんですが、合ってますか？", SYSTEM_PROMPT)
+        self.assertIn("いま『X』って聞こえたんだけど、合ってる？", SYSTEM_PROMPT)
         self.assertIn("I heard 'X'", SYSTEM_PROMPT)
-        self.assertIn("のことですか", SYSTEM_PROMPT)  # banned pattern called out
+        self.assertIn("のこと？", SYSTEM_PROMPT)  # clarify without stiff ですか
         self.assertIn("all languages", SYSTEM_PROMPT.lower())
         # 既存ルール維持
         self.assertIn("RECEIVE", SYSTEM_PROMPT)

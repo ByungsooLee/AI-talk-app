@@ -1,12 +1,18 @@
 """実測／推定の料金計算と、番組履歴からの簡易予測。
 
 為替: 1 USD = 161.87 JPY（固定・オーナー指定）。
-Gemini 3.8 Flash TTS: 2026-12-31 まで $9/1M chars、以降 $18/1M。
+Gemini 3.8 Flash TTS（音声トークン）:
+  音声 1 秒 = 25 トークン。
+  出力: 2026-12-31 まで $9/1M、以降 $18/1M。
+  テキスト入力: 2026-12-31 まで $0.50/1M、以降 $1.00/1M。
 Chirp: 月 1M 無料のあと $30/1M。
-その他 LLM 単価は usage.py の定数を流用（コール単位の推定）。
+Gemini 3.5 Flash-Lite（有料）: 入力 $0.30 / 出力 $2.50 per 1M tokens
+  （ai.google.dev / AI Studio pricing・2026-12-17 確認。円換算は推定）。
+コール単位の ¥0.8 はトークン不明時のフォールバックのみ。
 """
 from __future__ import annotations
 
+import math
 from datetime import date, datetime, timezone, timedelta
 from typing import Any
 
@@ -16,14 +22,35 @@ USD_JPY = 161.87
 CHIRP_USD_PER_1M = 30.0
 CHIRP_FREE_MONTHLY_CHARS = 1_000_000
 # Gemini 3.8 Flash TTS（公式料金・オーナー指定）
+GEMINI_TTS_AUDIO_TOKENS_PER_SEC = 25
 GEMINI_TTS_USD_PER_1M_UNTIL = 9.0
 GEMINI_TTS_USD_PER_1M_AFTER = 18.0
-GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで $9、翌日から $18
+GEMINI_TTS_PRICE_CUTOVER = date(2026, 12, 31)  # この日まで旧単価、翌日から新単価
+GEMINI_TTS_INPUT_USD_PER_1M_UNTIL = 0.50
+GEMINI_TTS_INPUT_USD_PER_1M_AFTER = 1.00
+# 予約見積: 文字あたり秒数を多めに（実際より高く）
+GEMINI_TTS_RESERVE_SEC_PER_CHAR = 0.15
+GEMINI_TTS_RESERVE_MIN_SEC = 1.0
+GEMINI_TTS_RESERVE_INPUT_PAD = 1.25  # 入力トークンをやや多めに
 
-# 予測の前提（オーナー目標）
+# Gemini 3.5 Flash-Lite paid tier（公式・推定円換算用）
+# Source: https://aistudio.google.com/docs/models/gemini-3.5-flash-lite (2026-12-17)
+GEMINI_FLASH_LITE_USD_PER_1M_INPUT = 0.30
+GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT = 2.50
+# コンテキストキャッシュ入力（公式のキャッシュ単価が無い場合は入力の約 10% を推定）
+GEMINI_FLASH_LITE_USD_PER_1M_CACHED_INPUT = 0.03
+# OpenAI GPT-6 Luna（usage.py / 公式確認済み）
+OPENAI_USD_PER_1M_INPUT = 0.10
+OPENAI_USD_PER_1M_OUTPUT = 0.50
+
+# 予測の前提（オーナー目標）。表示用ハード天井は 1500、アプリ停止は APP_MONTHLY_BUDGET_JPY。
 FORECAST_SHOWS = 60
 FORECAST_MIN_PER_SHOW = 10.0
-MONTHLY_CAP_JPY = float(getattr(usage_mod, "PAID_MONTHLY_BUDGET_JPY", 1500) or 1500)
+MONTHLY_CAP_JPY = float(
+    getattr(usage_mod, "APP_MONTHLY_BUDGET_JPY", None)
+    or getattr(usage_mod, "PAID_MONTHLY_BUDGET_JPY", 1500)
+    or 1500
+)
 MIN_SHOWS_FOR_STRONG_FORECAST = 5
 
 
@@ -36,6 +63,13 @@ def gemini_tts_usd_per_1m(on: date | None = None) -> float:
     if d <= GEMINI_TTS_PRICE_CUTOVER:
         return GEMINI_TTS_USD_PER_1M_UNTIL
     return GEMINI_TTS_USD_PER_1M_AFTER
+
+
+def gemini_tts_input_usd_per_1m(on: date | None = None) -> float:
+    d = on or tokyo_today()
+    if d <= GEMINI_TTS_PRICE_CUTOVER:
+        return GEMINI_TTS_INPUT_USD_PER_1M_UNTIL
+    return GEMINI_TTS_INPUT_USD_PER_1M_AFTER
 
 
 def yen_from_usd(usd: float) -> float:
@@ -52,16 +86,104 @@ def chirp_yen(chars: int, *, month_other_chars: int = 0) -> tuple[float, str]:
     return round(yen_from_usd(usd), 2), "measured"
 
 
-def gemini_tts_yen(chars: int, *, on: date | None = None) -> tuple[float, str]:
+def gemini_tts_audio_tokens_from_sec(sec: float) -> int:
+    """音声 1 秒 = 25 トークン（切り上げ）。"""
+    s = max(0.0, float(sec or 0))
+    if s <= 0:
+        return 0
+    return int(math.ceil(s * GEMINI_TTS_AUDIO_TOKENS_PER_SEC))
+
+
+def gemini_tts_reserve_estimate(chars: int) -> tuple[int, int]:
+    """予約用の保守的見積もり。(audio_tokens, input_tokens)。"""
     n = max(0, int(chars or 0))
-    usd = (n / 1_000_000.0) * gemini_tts_usd_per_1m(on)
-    return round(yen_from_usd(usd), 2), "measured"
+    est_sec = max(GEMINI_TTS_RESERVE_MIN_SEC, n * GEMINI_TTS_RESERVE_SEC_PER_CHAR)
+    audio_tokens = gemini_tts_audio_tokens_from_sec(est_sec)
+    input_tokens = max(1, int(math.ceil(n * GEMINI_TTS_RESERVE_INPUT_PAD))) if n else 1
+    return audio_tokens, input_tokens
+
+
+def gemini_tts_yen(
+    audio_tokens: int = 0,
+    *,
+    input_tokens: int = 0,
+    audio_sec: float | None = None,
+    input_chars: int | None = None,
+    on: date | None = None,
+    # 旧 API 互換: 文字数を渡された場合は予約と同程度の保守推定
+    chars: int | None = None,
+) -> tuple[float, str]:
+    """音声トークン（出力）＋テキスト入力トークンの両方を計上。
+
+    audio_sec があれば音声トークンを秒×25 で求める（実測優先）。
+    """
+    at = max(0, int(audio_tokens or 0))
+    if audio_sec is not None:
+        at = max(at, gemini_tts_audio_tokens_from_sec(audio_sec))
+    inn = max(0, int(input_tokens or 0))
+    if input_chars is not None and not inn:
+        inn = max(0, int(input_chars))
+    if chars is not None and not at and not inn:
+        at, inn = gemini_tts_reserve_estimate(int(chars or 0))
+        kind = "estimated"
+    else:
+        kind = "measured" if (at or inn) else "measured"
+    usd = (inn / 1_000_000.0) * gemini_tts_input_usd_per_1m(on) + (
+        at / 1_000_000.0
+    ) * gemini_tts_usd_per_1m(on)
+    return round(yen_from_usd(usd), 2), kind
 
 
 def llm_call_yen_estimated(paid_calls: int) -> tuple[float, str]:
-    """コール単位の既存推定（トークン単価が無いプロバイダ向け）。"""
+    """コール単位の既存推定（トークン単価が無い／未計測時のフォールバック）。"""
     yen = float(paid_calls or 0) * float(usage_mod.JPY_PER_PAID_LLM_CALL)
     return round(yen, 2), "estimated"
+
+
+def llm_rates_usd_per_1m(provider: str | None = None) -> tuple[float, float]:
+    """(input_usd_per_1m, output_usd_per_1m)。未知プロバイダは Flash-Lite 推定。"""
+    p = (provider or "gemini_paid").strip().lower()
+    if p in ("openai",):
+        return OPENAI_USD_PER_1M_INPUT, OPENAI_USD_PER_1M_OUTPUT
+    # gemini / gemini_paid / groq 等: Flash-Lite 公式単価を推定に使う
+    return GEMINI_FLASH_LITE_USD_PER_1M_INPUT, GEMINI_FLASH_LITE_USD_PER_1M_OUTPUT
+
+
+def llm_token_yen(
+    tin: int = 0,
+    tout: int = 0,
+    *,
+    provider: str | None = None,
+    tokens: int | None = None,
+    cached_tin: int = 0,
+) -> tuple[float, str]:
+    """トークン実測（または合計）からの推定円。tokens のみのときは入力扱い（保守的でないが単価は入力寄り）。
+
+    Flash-Lite 単価は公式 USD。円は USD_JPY 固定換算のため kind=estimated。
+    cached_tin はコンテキストキャッシュ入力（割引単価）。tin に含まれている場合は差し引く。
+    """
+    inn = max(0, int(tin or 0))
+    out = max(0, int(tout or 0))
+    cached = max(0, int(cached_tin or 0))
+    if not inn and not out and not cached and tokens:
+        # 合計のみ: 入力 70% / 出力 30% に按分（短い返事向けの粗い推定）
+        t = max(0, int(tokens))
+        inn, out = int(t * 0.7), t - int(t * 0.7)
+    if not inn and not out and not cached:
+        return 0.0, "estimated"
+    # usageMetadata では promptTokenCount にキャッシュ分が含まれることがある
+    billable_in = max(0, inn - cached) if cached else inn
+    in_u, out_u = llm_rates_usd_per_1m(provider)
+    cached_u = GEMINI_FLASH_LITE_USD_PER_1M_CACHED_INPUT
+    p = (provider or "").strip().lower()
+    if p in ("openai",):
+        cached_u = in_u * 0.5  # 不明時は半額推定
+    usd = (
+        (billable_in / 1_000_000.0) * in_u
+        + (out / 1_000_000.0) * out_u
+        + (cached / 1_000_000.0) * cached_u
+    )
+    return round(yen_from_usd(usd), 4), "estimated"
 
 
 def show_yen(
@@ -69,13 +191,30 @@ def show_yen(
     paid_llm_calls: int = 0,
     chirp_chars: int = 0,
     gemini_tts_chars: int = 0,
+    gemini_tts_audio_tokens: int = 0,
+    gemini_tts_input_tokens: int = 0,
     month_chirp_before: int = 0,
     on: date | None = None,
+    llm_in_tokens: int = 0,
+    llm_out_tokens: int = 0,
+    llm_provider: str | None = None,
 ) -> dict[str, Any]:
-    """1番組の円内訳。"""
-    llm_y, llm_k = llm_call_yen_estimated(paid_llm_calls)
+    """1番組の円内訳。トークンがあればトークン単価、なければコール推定。"""
+    if llm_in_tokens or llm_out_tokens:
+        llm_y, llm_k = llm_token_yen(llm_in_tokens, llm_out_tokens, provider=llm_provider)
+    else:
+        llm_y, llm_k = llm_call_yen_estimated(paid_llm_calls)
     chirp_y, chirp_k = chirp_yen(chirp_chars, month_other_chars=month_chirp_before)
-    gem_y, gem_k = gemini_tts_yen(gemini_tts_chars, on=on)
+    if gemini_tts_audio_tokens or gemini_tts_input_tokens:
+        gem_y, gem_k = gemini_tts_yen(
+            gemini_tts_audio_tokens,
+            input_tokens=gemini_tts_input_tokens,
+            on=on,
+        )
+    elif gemini_tts_chars:
+        gem_y, gem_k = gemini_tts_yen(chars=gemini_tts_chars, on=on)
+    else:
+        gem_y, gem_k = 0.0, "measured"
     total = round(llm_y + chirp_y + gem_y, 2)
     kinds = {llm_k, chirp_k, gem_k}
     overall = "measured" if kinds == {"measured"} else ("mixed" if "measured" in kinds else "estimated")
@@ -89,6 +228,7 @@ def show_yen(
         "gemini_tts_kind": gem_k,
         "kind": overall,
         "gemini_tts_usd_per_1m": gemini_tts_usd_per_1m(on),
+        "gemini_tts_input_usd_per_1m": gemini_tts_input_usd_per_1m(on),
         "usd_jpy": USD_JPY,
     }
 
@@ -243,6 +383,7 @@ def per_ai_table(shows: list[dict]) -> list[dict]:
             "thoughts_tokens": 0,
             "chirp_chars": 0,
             "gemini_tts_chars": 0,
+            "gemini_tts_audio_tokens": 0,
             "stt_sec": 0,
             "yen_total": 0.0,
             "show_min": 0.0,
@@ -256,6 +397,7 @@ def per_ai_table(shows: list[dict]) -> list[dict]:
         b["thoughts_tokens"] += int(s.get("thoughts_tokens") or 0)
         b["chirp_chars"] += int(s.get("chirp_chars") or 0)
         b["gemini_tts_chars"] += int(s.get("gemini_tts_chars") or 0)
+        b["gemini_tts_audio_tokens"] += int(s.get("gemini_tts_audio_tokens") or 0)
         b["stt_sec"] += float(s.get("stt_sec") or 0)
         b["yen_total"] += _safe_float(s.get("yen"))
         b["show_min"] += _safe_float(s.get("show_min"))
@@ -268,6 +410,7 @@ def per_ai_table(shows: list[dict]) -> list[dict]:
             paid_llm_calls=b["paid_llm_calls"],
             chirp_chars=b["chirp_chars"],
             gemini_tts_chars=b["gemini_tts_chars"],
+            gemini_tts_audio_tokens=b["gemini_tts_audio_tokens"],
         )
         units = unit_costs(
             yen=b["yen_total"],

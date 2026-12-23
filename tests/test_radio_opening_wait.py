@@ -28,14 +28,16 @@ class RadioOpeningTests(unittest.TestCase):
         for lang in ("ja", "en", "ko"):
             intro = lottery_topics.intro_lines(lang)
             self.assertTrue(intro["invite"])
-            self.assertTrue(lottery_topics.title_call(lang))
+            self.assertEqual(lottery_topics.title_call(lang), "")
+            self.assertTrue(lottery_topics.intro_greeting(lang))
             self.assertTrue(lottery_topics.first_question(lang))
             self.assertTrue(lottery_topics.warn_lottery_line(lang))
 
     def test_guest_name_in_llm_payload_path(self):
         sess = FreeTalkSession(self.topic, lang="ja", llm="mock", lottery=True)
         sess.start()
-        sess.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(sess, "ゆき")
         self.assertEqual(sess.guest_name, "ゆき")
         # 以降のモック生成でも guest_name がセッションに残る
         r = sess.next_chunk(listener="鳥の声がします")

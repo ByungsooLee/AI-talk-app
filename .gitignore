@@ -21,6 +21,9 @@ gvenv/
 # Local uploads / unpack scratch (never commit)
 uploads/
 
+# TeaTender v2 local SQLite
+v2/data/
+
 # Node
 node_modules/
 

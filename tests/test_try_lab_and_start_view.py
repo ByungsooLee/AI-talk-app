@@ -95,7 +95,7 @@ class LlmTryApiTests(unittest.TestCase):
         """開始 API は成功し、/play HTML はトーク用のまま（設定カード含む）。"""
         r = self._post("/api/start", {
             "engine": "freetalk", "lang": "ja", "llm": "mock",
-            "lottery": True, "cost_mode": "auto",
+            "lottery": True, "cost_mode": "free",
         })
         self.assertTrue(r.get("session_id"))
         self.assertTrue(r.get("events"))
@@ -135,7 +135,12 @@ class StartViewPlaywright(unittest.TestCase):
             try:
                 page.goto(self.base + "/play")
                 page.wait_for_selector("#startBtn")
-                page.evaluate("() => { localStorage.setItem('ttp_llm_free','mock'); localStorage.setItem('ttp_automic','0'); }")
+                page.evaluate("""() => {
+                  localStorage.setItem('ttp_llm_free','mock');
+                  localStorage.setItem('ttp_automic','0');
+                  localStorage.setItem('ttp_cost_mode','free');
+                  localStorage.setItem('ttp_scene_preset','custom');
+                }""")
                 page.reload()
                 page.wait_for_selector("#startBtn")
                 # ⚙ を開いたまま開始

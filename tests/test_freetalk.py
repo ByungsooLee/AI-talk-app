@@ -90,7 +90,8 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertTrue(r["events"])
         self.assertTrue(any(e["kind"] == "speech" for e in r["events"]))
         # 沈黙だけでは番組を進めない（ゲストの代わりに答えない）。実ゲスト発話で進行。
-        r = s.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        r = give_name(s, "ゆき")
         n = 0
         replies = [
             "朝の通勤でスピッツをよく聴いてました",
@@ -107,15 +108,15 @@ class FreeTalkSessionTests(unittest.TestCase):
     def test_listener_feeds_react(self):
         s = self._sess(lang="en", llm="mock", max_calls=10)
         s.start()
-        s.next_chunk("Alex")  # 名乗りを終えてから本編
+        from tests.freetalk_helpers import give_name
+        give_name(s, "Alex", ack="yes")  # 名乗りを終えてから本編
         r = s.next_chunk("I think about the future a lot")
         self.assertIn(r["phase"], ("react", "develop", "invite", "drift", "closing"))
         self.assertEqual(r["lang"], "en")
 
     def test_cap_uses_safety_closing(self):
         s = self._sess(lang="ja", llm="mock", max_calls=1, target_min=0)
-        s.start()  # ラジオ開口（calls はまだ 0）
-        s.next_chunk(listener="ゆき")  # 名乗り完了 → 最初の質問（calls 消費なし）
+        s.start()  # ラジオ開口（calls はまだ 0・LLMなし）
         s.next_chunk(listener="好きです")  # 1 回目の LLM（枠消化）
         r = s.next_chunk(listener="また話したい")  # 上限で安全締め
         self.assertTrue(r.get("done"))
@@ -130,7 +131,8 @@ class FreeTalkSessionTests(unittest.TestCase):
         r = s.start()
         self.assertEqual(r["wrap_mode"], "none")
         self.assertEqual(r["target_sec"], 600)
-        s.next_chunk(listener="ゆき")  # 開口の名乗りを終える
+        from tests.freetalk_helpers import give_name
+        give_name(s, "ゆき")
         clock.t = 100 + 601
         r = s.next_chunk(silence=True)
         self.assertEqual(r["wrap_mode"], "soft")
@@ -140,7 +142,8 @@ class FreeTalkSessionTests(unittest.TestCase):
         clock.t = 0
         s2 = self._sess(lang="ja", llm="mock", max_calls=48, target_min=10, clock=clock)
         s2.start()
-        s2.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(s2, "ゆき")
         clock.t = 601
         r = s2.next_chunk("電車の話が好きです")
         self.assertEqual(r["phase"], "react")
@@ -154,7 +157,8 @@ class FreeTalkSessionTests(unittest.TestCase):
     def test_request_wrap_button(self):
         s = self._sess(lang="en", llm="mock", max_calls=48, target_min=0)
         s.start()
-        s.next_chunk(listener="Alex")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "Alex", ack="yes")
         info = s.request_wrap()
         self.assertTrue(info["ok"])
         r = s.next_chunk(silence=True)
@@ -166,7 +170,8 @@ class FreeTalkSessionTests(unittest.TestCase):
         # C2: 同期プリフェッチは廃止（互換 no-op）
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
-        s.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "ゆき")
         s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")
         info = s.prepare_prefetch()
         self.assertTrue(info and info.get("disabled"))
@@ -176,7 +181,8 @@ class FreeTalkSessionTests(unittest.TestCase):
     def test_listener_with_disabled_prefetch(self):
         s = self._sess(lang="ja", llm="mock", max_calls=20)
         s.start()
-        s.next_chunk(listener="ゆき")
+        from tests.freetalk_helpers import give_name
+        give_name(s, "ゆき")
         s.next_chunk(listener="朝の通勤でよく聴いてた曲があるんです")
         self.assertTrue(s.prepare_prefetch())
         self.assertIsNone(s.prefetched)
@@ -213,6 +219,11 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertIn("X、ですね", SYSTEM_PROMPT)  # C4: parrot opener banned in prompt
         self.assertIn("すごく分かります", SYSTEM_PROMPT)  # banned filler named in prompt
         self.assertIn("[ja guest-asked GOOD]", SYSTEM_PROMPT)
+        self.assertIn("TONE (hard — friend, not interviewer)", SYSTEM_PROMPT)
+        self.assertIn("くだけた話し言葉", SYSTEM_PROMPT)
+        self.assertIn("えー、それは焦るね。で、間に合ったの？", SYSTEM_PROMPT)
+        self.assertIn("それは焦りますね。そのあと、どうなりました？", SYSTEM_PROMPT)
+        self.assertNotIn("start in polite desu/masu", SYSTEM_PROMPT)
         self.assertNotIn("それで、何を話すの？", SYSTEM_PROMPT)  # E2E ja_04 と同じ見本を置かない
         self.assertNotIn("思春期の歌の話です", SYSTEM_PROMPT)
 
@@ -234,21 +245,25 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertNotIn("一緒に置いてみたい", text)
         self.assertNotIn("学生のころに毎日聴いていたアルバム", text)
         self.assertNotRegex(text, r"(?i)tea\s*tender")
-        self.assertIn("ティーテンダー", text)
+        self.assertNotIn("ティーテンダー。", text)
         self.assertIn("AIが司会", text)
-        self.assertIn("名乗ってください", text)
+        self.assertNotIn("名乗ってください", text)
         self.assertIn("十分", text)
+        self.assertIn(title, text)  # 第一質問に話題
         kinds = [e["kind"] for e in r["events"]]
         self.assertIn("jingle", kinds)
-        self.assertGreaterEqual(kinds.count("speech"), 3)  # title + greeting + name invite
-        self.assertEqual(r.get("opening_stage"), "await_name")
+        speeches = [e["text"] for e in r["events"] if e.get("kind") == "speech"]
+        self.assertGreaterEqual(len(speeches), 2)  # greeting + topic Q
+        self.assertFalse(any((t or "").strip() == "ティーテンダー。" for t in speeches))
+        self.assertEqual(r.get("opening_stage"), "done")
         self.assertEqual(r["ai"]["provider"], "mock")
 
     def test_mock_react_short_reply_and_named_song(self):
         topic = topics.load_snapshot()["topics"][0]
         s = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20, lottery=False)
         s.start()
-        s.next_chunk("みどり")  # 名乗り
+        from tests.freetalk_helpers import give_name
+        give_name(s, "みどり")  # 名乗り
         r = s.next_chunk("ある")
         self.assertEqual(r["phase"], "react")
         self.assertTrue(r["invite"])
@@ -259,7 +274,7 @@ class FreeTalkSessionTests(unittest.TestCase):
         self.assertRegex(r["text"], r"[？?]")
         s2 = FreeTalkSession(topic, lang="ja", llm="mock", max_calls=20, lottery=False)
         s2.start()
-        s2.next_chunk("たろう")
+        give_name(s2, "たろう")
         r2 = s2.next_chunk("『帰り道』って曲、受験のころよく聴いてた")
         self.assertIn("帰り道", r2["text"])
         self.assertNotIn("発売", r2["text"])

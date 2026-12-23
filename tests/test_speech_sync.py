@@ -200,6 +200,8 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
                   localStorage.setItem('ttp_lang','ja');
+                  localStorage.setItem('ttp_cost_mode','free');
+                  localStorage.setItem('ttp_scene_preset','custom');
                   localStorage.setItem('ttp_rate','92');
                   localStorage.setItem('ttp_pitch','85');
                 }"""
@@ -284,6 +286,8 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
                   localStorage.setItem('ttp_lang','ja');
+                  localStorage.setItem('ttp_cost_mode','free');
+                  localStorage.setItem('ttp_scene_preset','custom');
                   localStorage.setItem('ttp_speechdbg','1');
                   localStorage.setItem('ttp_rate','92');
                   localStorage.setItem('ttp_pitch','85');
@@ -374,6 +378,8 @@ class SpeechCaptionSync(unittest.TestCase):
                   localStorage.setItem('ttp_llm','mock');
                   localStorage.setItem('ttp_voice','browser');
                   localStorage.setItem('ttp_lang','ja');
+                  localStorage.setItem('ttp_cost_mode','free');
+                  localStorage.setItem('ttp_scene_preset','custom');
                   localStorage.setItem('ttp_speechdbg','1');
                 }"""
             )

@@ -146,16 +146,13 @@ def draw(lang: str = "ja", exclude_ids: set[str] | None = None, rng: random.Rand
 
 
 def title_call(lang: str) -> str:
-    """番組タイトルコール。読み上げ用（Latin teatender は入れない）。"""
-    if lang == "en":
-        return "Tea Tender."
-    if lang == "ko":
-        return "티텐더."
-    return "ティーテンダー。"
+    """旧・番組タイトルコール。開口では読まない（互換のため関数は残す）。常に空。"""
+    _ = lang
+    return ""
 
 
 def intro_greeting(lang: str) -> str:
-    """短い司会あいさつ（タイトルコールの次の1拍）。"""
+    """短い司会あいさつ（開口の先頭の1拍。タイトルコールは出さない）。"""
     if lang == "en":
         return "Hi. I'm an AI host for about ten minutes of radio chat. You can stop anytime."
     if lang == "ko":
@@ -164,27 +161,31 @@ def intro_greeting(lang: str) -> str:
 
 
 def intro_name_invite(lang: str) -> str:
-    """名乗り依頼（文言固定）。"""
-    if lang == "en":
-        return (
-            "Please introduce yourself however you like — a nickname or your real name is fine. "
-            "I'll call you the way you prefer."
-        )
-    if lang == "ko":
-        return "가명이든 본명이든, 편하게 자신을 소개해 주세요. 저도 편하게 부를게요."
-    return "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
+    """旧・名乗り依頼。開口では使わない（互換のため関数は残す）。常に空。"""
+    _ = lang
+    return ""
 
 
-def intro_lines(lang: str) -> dict[str, Any]:
-    """ラジオ開口本文：短いあいさつ＋名乗り依頼（タイトルコールは別イベント）。"""
-    text = intro_greeting(lang) + intro_name_invite(lang)
+def intro_lines(lang: str, topic: dict | None = None) -> dict[str, Any]:
+    """ラジオ開口本文：短いあいさつ＋第一質問（タイトルコールは出さない）。
+
+    呼び方・名乗りは聞かない。最初のゲスト発話は通常の会話として扱う。
+    """
+    greeting = intro_greeting(lang)
+    first_q = name_ack(lang, "", topic)
+    text = greeting + first_q
     for bad in FORBIDDEN_NAME_PHRASES:
         if bad in text:
             raise ValueError(f"forbidden phrase in intro: {bad}")
+    # 呼び方を聞く文言を開口に入れない
+    for banned in ("名乗って", "呼び名", "what should I call", "호칭을"):
+        if banned in text:
+            raise ValueError(f"name-ask phrase in intro: {banned}")
     return {
         "text": text,
-        "greeting": intro_greeting(lang),
-        "name_invite": intro_name_invite(lang),
+        "greeting": greeting,
+        "name_invite": "",
+        "first_question": first_q,
         "phase": "opening",
         "invite": True,
     }
@@ -280,12 +281,9 @@ def name_ack(lang: str, name: str, topic: dict | None = None) -> str:
 
 
 def name_nudge(lang: str) -> str:
-    """名乗りが取れなかったときの短い再確認（一言で）。"""
-    if lang == "en":
-        return "In one word — what should I call you?"
-    if lang == "ko":
-        return "호칭을 한마디로 알려 주세요."
-    return "呼び名を一言で教えてください。"
+    """旧・名乗り再確認。呼び方は聞かない方針のため空（呼び出し側も使わない）。"""
+    _ = lang
+    return ""
 
 
 def default_guest_name(lang: str = "ja") -> str:

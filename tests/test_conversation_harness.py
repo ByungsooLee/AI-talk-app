@@ -50,16 +50,17 @@ class StructuralNameJudgeTests(unittest.TestCase):
 
 
 class ConversationHarnessE2ETests(unittest.TestCase):
-    def test_wakari_mashita_nudge_then_default(self):
+    def test_wakari_mashita_no_name_nudge(self):
         h = ConversationHarness(SONG_TOPIC, lang="ja", llm="mock", lottery=False)
         out = h.run_opening_to_exchanges(
-            ["分かりました", "分かりました"],
+            ["分かりました"],
             ["学生のころよく聴いてた曲があります", "スピッツが好きでした"],
             expect_default_name=True,
         )
         self.assertIn(out["guest_name"], (None, ""))
         host = "\n".join(h.host_lines())
-        self.assertIn("呼び名を一言で", host)
+        self.assertNotIn("呼び名を一言で", host)
+        self.assertNotIn("名乗って", host)
         self.assertNotIn("分かりましたさん", host)
         self.assertNotIn("あなた、ですね", host)
         self.assertIn("思春期の歌", host)
@@ -85,10 +86,12 @@ class ConversationHarnessE2ETests(unittest.TestCase):
             expect_name="みどり",
         )
         host = "\n".join(h.host_lines())
-        self.assertIn("みどりさん", host)
+        # 話題は開口で出す。自発名乗りは guest_name に載る（開口では呼ばない）
+        self.assertEqual(h.session.guest_name, "みどり")
         self.assertIn("きょうの話", host)
         self.assertIn("思春期の歌", host)
         self.assertIn("？", host)
+        self.assertNotIn("呼び名を一言", host)
 
     def test_llm_assist_used_when_ambiguous(self):
         """ルールで落とせず曖昧なときだけ無料 LLM。モッククライアントを注入。"""
@@ -114,15 +117,14 @@ class ConversationHarnessE2ETests(unittest.TestCase):
 
 class OpeningEchoGateTests(unittest.TestCase):
     def test_opening_lines_in_echo_window(self):
-        open1 = "ティーテンダー。"
-        open2 = "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
-        open3 = "偽名でも本名でも、好きなように自分を名乗ってください。私も好きに呼びます。"
-        recent = [open1, open2, open3]
+        open1 = "どうも。AIが司会の、十分くらいのラジオです。いつでもやめて大丈夫です。"
+        open2 = "きょうの話は、思春期の歌。学生のころよく聴いてた曲、ありますか？"
+        recent = [open1, open2]
         # ホスト文そのものはエコー（ほぼ全文一致）
-        self.assertTrue(is_echo(open3, open3, recent))
-        self.assertTrue(is_echo(open2, open3, recent))
-        # 「分かりました」はホストに無いのでエコーではない（名前誤判定の原因は別）
-        self.assertFalse(is_echo("分かりました", open3, recent))
+        self.assertTrue(is_echo(open2, open2, recent))
+        self.assertTrue(is_echo(open1, open2, recent))
+        # 「分かりました」はホストに無いのでエコーではない
+        self.assertFalse(is_echo("分かりました", open2, recent))
 
     def test_play_js_opening_gate_constants(self):
         js = (ROOT / "static" / "play.js").read_text(encoding="utf-8")
@@ -174,6 +176,7 @@ class HostEchoNeverBecomesGuestTurnTests(unittest.TestCase):
         self.assertTrue(again.get("awaiting_guest") or again.get("awaiting_listener"))
         # 沈黙で listener ターンが増えない・ホストが受け取り台詞を作らない
         listeners = [t for t in h.session.turns if t.get("role") == "listener"]
+        # 自発名乗り「みどり」のみ
         self.assertEqual([t["text"] for t in listeners], ["みどり"])
         self.assertEqual(listeners_before, ["みどり"])
         for t in h.session.turns:
